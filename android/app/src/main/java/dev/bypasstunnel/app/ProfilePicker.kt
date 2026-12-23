@@ -49,7 +49,9 @@ object ProfilePicker {
                 val name = view.findViewById<TextView>(R.id.tvName)
                 val ping = view.findViewById<TextView>(R.id.tvPing)
 
-                dot.setBackgroundColor(context.getColor(if (isSelected) R.color.accent_primary else R.color.divider))
+                dot.backgroundTintList = android.content.res.ColorStateList.valueOf(
+                    context.getColor(if (isSelected) R.color.accent_primary else R.color.divider)
+                )
                 name.text = item.displayName()
                 name.setTextColor(context.getColor(if (isSelected) R.color.accent_primary else R.color.text_primary))
                 name.paint.isFakeBoldText = isSelected

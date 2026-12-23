@@ -187,7 +187,7 @@ class HomeFragment : Fragment() {
 
         when (state) {
             TunnelState.Idle -> {
-                binding.dotStatus.setBackgroundColor(ctx.getColor(R.color.divider))
+                binding.dotStatus.backgroundTintList = android.content.res.ColorStateList.valueOf(ctx.getColor(R.color.divider))
                 binding.tvStatus.text = getString(R.string.status_idle)
                 binding.tvStatus.setTextColor(ctx.getColor(R.color.text_primary))
                 binding.btnToggle.text = getString(R.string.action_connect)
@@ -220,7 +220,7 @@ class HomeFragment : Fragment() {
             }
 
             is TunnelState.Connecting -> {
-                binding.dotStatus.setBackgroundColor(activeColor)
+                binding.dotStatus.backgroundTintList = android.content.res.ColorStateList.valueOf(activeColor)
                 binding.tvStatus.text = getString(R.string.status_connecting)
                 binding.tvStatus.setTextColor(activeColor)
                 binding.tvDetail.text = state.label
@@ -229,7 +229,7 @@ class HomeFragment : Fragment() {
             }
 
             is TunnelState.Connected -> {
-                binding.dotStatus.setBackgroundColor(activeColor)
+                binding.dotStatus.backgroundTintList = android.content.res.ColorStateList.valueOf(activeColor)
                 binding.tvStatus.text = getString(R.string.status_connected)
                 binding.tvStatus.setTextColor(activeColor)
                 binding.tvDetail.text = buildString {
@@ -277,7 +277,7 @@ class HomeFragment : Fragment() {
             }
 
             is TunnelState.Error -> {
-                binding.dotStatus.setBackgroundColor(ctx.getColor(R.color.status_error))
+                binding.dotStatus.backgroundTintList = android.content.res.ColorStateList.valueOf(ctx.getColor(R.color.status_error))
                 binding.tvStatus.text = getString(R.string.status_idle)
                 binding.tvStatus.setTextColor(ctx.getColor(R.color.text_primary))
                 binding.btnToggle.text = getString(R.string.action_connect)

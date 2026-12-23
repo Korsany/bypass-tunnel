@@ -137,7 +137,7 @@ class AutoTunnelFragment : Fragment() {
         binding.chipDohGoogle.setOnClickListener { binding.etDohEndpoints.setText(AppSettings.GOOGLE_DOH) }
         binding.chipDohQuad9.setOnClickListener { binding.etDohEndpoints.setText(AppSettings.QUAD9_DOH) }
 
-        // Save all editable text settings
+        // Save all editable text settings and auto-restart if active
         binding.btnSaveAll.setOnClickListener {
             val updated = settingsStore.load().copy(
                 routingMode = modeFromChecked(binding.chipGroupMode.checkedChipId),
@@ -148,7 +148,13 @@ class AutoTunnelFragment : Fragment() {
                 dohEndpoints = binding.etDohEndpoints.text?.toString()?.trim().orEmpty().ifBlank { AppSettings.DEFAULT_DOH_ENDPOINTS },
             )
             settingsStore.save(updated)
-            toast("Сохранено (переподключи туннель, если он уже работает)")
+            val active = BypassVpnService.state.value
+            if (active is TunnelState.Connected || active is TunnelState.Connecting) {
+                BypassVpnService.start(requireContext(), profileStore.selectedProfile())
+                toast("Сохранено — туннель перезапускается")
+            } else {
+                toast("Настройки сохранены")
+            }
         }
     }
 

@@ -289,7 +289,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="Для YouTube лучше сначала DPI (быстрее и без задержки VPN); если видео всё равно режется — включай AmneziaWG.\nИсточник стратегий: пресеты из strategies.list (zapret-stable), адаптированные под non-root ciadpi."
+                    android:text="Для YouTube лучше сначала DPI (быстрее и без задержки VPN); если видео всё равно режется — включай AmneziaWG.\nВстроены готовые наборы стратегий, адаптированные под non-root ciadpi."
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
 

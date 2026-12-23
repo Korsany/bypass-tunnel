@@ -47,7 +47,8 @@
                         android:id="@+id/dotStatus"
                         android:layout_width="10dp"
                         android:layout_height="10dp"
-                        android:background="@color/divider" />
+                        android:background="@drawable/bg_dot"
+                        android:backgroundTint="@color/divider" />
 
                     <TextView
                         android:id="@+id/tvStatus"
