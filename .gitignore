@@ -1,0 +1,25 @@
+# Build outputs
+*.apk
+*.aab
+*.aar
+*.so
+*.a
+*.o
+build/
+.gradle/
+local.properties
+.idea/
+*.iml
+
+# Secrets and user configs
+*.conf
+*.zip
+!examples/*.conf
+secrets.json
+*.jks
+*.keystore
+
+# OS / editor
+.DS_Store
+*.swp
+*~
