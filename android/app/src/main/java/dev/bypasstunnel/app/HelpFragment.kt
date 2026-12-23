@@ -88,6 +88,25 @@ class HelpFragment : Fragment() {
             }
         }
 
+        binding.btnDownloadTiktokMod.setOnClickListener {
+            com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Внешний файл (TikTok Mod)")
+                .setMessage(
+                    "Вы переходите к скачиванию стороннего APK.\n\n" +
+                        "Разработчик Bypass Tunnel никак не связан с этим модом, не проверяет его содержимое " +
+                        "и не несёт ответственности за любые происшествия, блокировки или ущерб."
+                )
+                .setNegativeButton("Отмена", null)
+                .setPositiveButton("Перейти") { _, _ ->
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(TIKTOK_MOD_URL)))
+                }
+                .show()
+        }
+
+        binding.btnOpenGoogleAi.setOnClickListener {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(GOOGLE_AI_MODE_URL)))
+        }
+
         binding.btnOpenGame.setOnClickListener {
             startActivity(Intent(requireContext(), GameActivity::class.java))
         }
@@ -112,6 +131,8 @@ class HelpFragment : Fragment() {
 
     companion object {
         private const val BASE_AWG_ASSET = "awg-configs-base.zip"
+        private const val TIKTOK_MOD_URL = "https://dl.yze.ee/TikTok_You-5.3-48.2.4.apk"
+        private const val GOOGLE_AI_MODE_URL = "https://www.google.com/search?udm=50"
         private const val FLOWSEAL_GUIDE_URL =
             "https://github.com/Flowseal/tg-ws-proxy/blob/main/docs/RU/CfWorker.md"
 
