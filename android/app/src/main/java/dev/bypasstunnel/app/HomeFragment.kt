@@ -27,6 +27,7 @@ class HomeFragment : Fragment() {
     private lateinit var settingsStore: SettingsStore
     private var profiles: List<AwgProfile> = emptyList()
     private var selected: AwgProfile? = null
+    private val profileExporter = ProfileExportHelper(this)
 
     private val importLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@registerForActivityResult
@@ -61,7 +62,14 @@ class HomeFragment : Fragment() {
                 importLauncher.launch(arrayOf("*/*"))
                 return@setOnClickListener
             }
-            ProfilePicker.show(requireContext(), profiles, selected) { profile ->
+            ProfilePicker.show(
+                context = requireContext(),
+                profiles = profiles,
+                current = selected,
+                store = store,
+                exporter = profileExporter,
+                onChanged = { reloadProfiles() },
+            ) { profile ->
                 selected = profile
                 store.selectProfile(profile)
                 renderProfileCard(profile)

@@ -20,12 +20,14 @@ android {
         applicationId = "dev.bypasstunnel.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.0.3"
+        versionCode = 6
+        versionName = "1.1.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
+
+        resourceConfigurations += listOf("ru", "en")
     }
 
     signingConfigs {
@@ -70,6 +72,15 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
+        }
+        resources {
+            excludes += setOf(
+                "DebugProbesKt.bin",
+                "META-INF/*.version",
+                "META-INF/AL2.0",
+                "META-INF/LGPL2.1",
+                "META-INF/*.kotlin_module",
+            )
         }
     }
 }

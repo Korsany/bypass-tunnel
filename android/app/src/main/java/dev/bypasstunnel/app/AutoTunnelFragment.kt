@@ -28,6 +28,7 @@ class AutoTunnelFragment : Fragment() {
     private lateinit var settingsStore: SettingsStore
     private lateinit var profileStore: ProfileStore
     private var presetIds: List<String> = emptyList()
+    private val profileExporter = ProfileExportHelper(this)
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         _binding = FragmentAutoBinding.inflate(inflater, container, false)
@@ -82,10 +83,23 @@ class AutoTunnelFragment : Fragment() {
                 toast("Сначала импортируйте профиль на вкладке «Главная»")
                 return@setOnClickListener
             }
-            ProfilePicker.show(requireContext(), profiles, profileStore.selectedProfile(profiles)) { picked ->
+            ProfilePicker.show(
+                context = requireContext(),
+                profiles = profiles,
+                current = profileStore.selectedProfile(profiles),
+                store = profileStore,
+                exporter = profileExporter,
+                onChanged = { refreshAwgSummary() },
+            ) { picked ->
                 profileStore.selectProfile(picked)
                 refreshAwgSummary()
                 toast("Выбран: ${picked.displayName()}")
+            }
+        }
+
+        binding.btnOpenWarpGen.setOnClickListener {
+            WarpGenDialog.show(requireContext(), viewLifecycleOwner.lifecycleScope, profileStore) {
+                refreshAwgSummary()
             }
         }
 

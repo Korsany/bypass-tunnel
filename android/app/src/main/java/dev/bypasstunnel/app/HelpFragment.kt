@@ -10,13 +10,39 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
 import core.Core
 import dev.bypasstunnel.app.databinding.FragmentHelpBinding
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class HelpFragment : Fragment() {
     private var _binding: FragmentHelpBinding? = null
     private val binding get() = _binding!!
+
+    private val saveZipLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        viewLifecycleOwner.lifecycleScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    requireContext().assets.open(BASE_AWG_ASSET).use { input ->
+                        requireContext().contentResolver.openOutputStream(uri)?.use { output ->
+                            input.copyTo(output)
+                        } ?: error("Не удалось открыть файл для записи")
+                    }
+                }
+            }.onSuccess {
+                Toast.makeText(requireContext(), "Архив awg-configs-base.zip сохранён", Toast.LENGTH_SHORT).show()
+            }.onFailure { err ->
+                Toast.makeText(requireContext(), "Ошибка: ${err.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         _binding = FragmentHelpBinding.inflate(inflater, container, false)
@@ -24,6 +50,30 @@ class HelpFragment : Fragment() {
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        val profileStore = ProfileStore(requireContext())
+
+        binding.btnImportBaseAwg.setOnClickListener {
+            viewLifecycleOwner.lifecycleScope.launch {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        profileStore.importFromAsset(requireContext(), BASE_AWG_ASSET)
+                    }
+                }.onSuccess { loaded ->
+                    Toast.makeText(requireContext(), "Добавлено профилей: ${loaded.size}", Toast.LENGTH_SHORT).show()
+                }.onFailure { err ->
+                    Toast.makeText(requireContext(), "Ошибка импорта: ${err.message}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        binding.btnSaveBaseAwg.setOnClickListener {
+            saveZipLauncher.launch(BASE_AWG_ASSET)
+        }
+
+        binding.btnOpenWarpGenHelp.setOnClickListener {
+            WarpGenDialog.show(requireContext(), viewLifecycleOwner.lifecycleScope, profileStore) { }
+        }
+
         binding.btnCopyWorkerCode.setOnClickListener {
             val cm = requireContext().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             cm.setPrimaryClip(ClipData.newPlainText("cf-worker.js", FLOWSEAL_WORKER_JS))
@@ -61,6 +111,7 @@ class HelpFragment : Fragment() {
     }
 
     companion object {
+        private const val BASE_AWG_ASSET = "awg-configs-base.zip"
         private const val FLOWSEAL_GUIDE_URL =
             "https://github.com/Flowseal/tg-ws-proxy/blob/main/docs/RU/CfWorker.md"
 

@@ -17,6 +17,7 @@ import (
 	"bypass-tunnel/core/pkg/probe"
 	"bypass-tunnel/core/pkg/router"
 	"bypass-tunnel/core/pkg/tgws"
+	"bypass-tunnel/core/pkg/warpgen"
 )
 
 // Protector is implemented on Android by calling VpnService.protect(fd).
@@ -431,6 +432,34 @@ func AutoSelectDPIJSON(listenAddr, socketDir string, timeoutMs int, protector Pr
 		return "", mErr
 	}
 	return string(data), err
+}
+
+// GenerateWarpConfigJSON registers a fresh Cloudflare WARP profile and returns
+// JSON {"name":"...","config":"..."}.
+func GenerateWarpConfigJSON(profileType, dnsPreset string, includeIPv6 bool, protector Protector) (string, error) {
+	var protectFn warpgen.ProtectFunc
+	if protector != nil {
+		protectFn = protector.Protect
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	name, text, err := warpgen.Generate(ctx, warpgen.Options{
+		ProfileType: profileType,
+		DNSPreset:   dnsPreset,
+		IncludeIPv6: includeIPv6,
+		Protect:     protectFn,
+	})
+	if err != nil {
+		return "", err
+	}
+	data, err := json.Marshal(struct {
+		Name   string `json:"name"`
+		Config string `json:"config"`
+	}{Name: name, Config: text})
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
 }
 
 // Stop shuts down active tunnels, DPI proxy, DoH, and tg-ws-proxy services and resets engine state.

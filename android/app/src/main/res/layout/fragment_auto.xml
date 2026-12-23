@@ -142,6 +142,19 @@
                     android:textColor="@color/accent_primary"
                     app:cornerRadius="12dp"
                     app:strokeColor="@color/divider" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnOpenWarpGen"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:minHeight="44dp"
+                    android:text="Сгенерировать свой WARP / AWG"
+                    android:textAllCaps="false"
+                    android:textColor="@color/accent_primary"
+                    app:backgroundTint="@color/accent_primary_container"
+                    app:cornerRadius="12dp" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
