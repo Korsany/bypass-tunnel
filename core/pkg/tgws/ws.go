@@ -27,6 +27,8 @@ const (
 	wsMaxMsgLen = 16 * 1024 * 1024
 )
 
+var tlsSessionCache = tls.NewLRUClientSessionCache(64)
+
 type wsConn struct {
 	raw     net.Conn
 	br      *bufio.Reader
@@ -44,11 +46,14 @@ func dialWS(ctx context.Context, ip, domain, path string, timeout time.Duration,
 	}
 	if tc, ok := tcpConn.(*net.TCPConn); ok {
 		_ = tc.SetNoDelay(true)
+		_ = tc.SetReadBuffer(256 * 1024)
+		_ = tc.SetWriteBuffer(256 * 1024)
 	}
 
 	tlsConn := tls.Client(tcpConn, &tls.Config{
-		ServerName: domain,
-		MinVersion: tls.VersionTLS12,
+		ServerName:         domain,
+		MinVersion:         tls.VersionTLS12,
+		ClientSessionCache: tlsSessionCache,
 	})
 	_ = tlsConn.SetDeadline(time.Now().Add(timeout))
 	if err := tlsConn.HandshakeContext(ctx); err != nil {
@@ -69,7 +74,7 @@ func dialWS(ctx context.Context, ip, domain, path string, timeout time.Duration,
 		return nil, err
 	}
 
-	br := bufio.NewReaderSize(tlsConn, 32*1024)
+	br := bufio.NewReaderSize(tlsConn, 64*1024)
 	statusLine, err := br.ReadString('\n')
 	if err != nil {
 		_ = tlsConn.Close()
