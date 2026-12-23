@@ -1,46 +1,297 @@
-// Package core exposes the unified engine API for Android (gomobile/JNI) and desktop targets.
+// Package core exposes the unified engine API for Android (gomobile) and desktop targets.
 package core
 
-import "sync"
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
 
-// Status describes the current engine state.
-type Status struct {
-	Running bool
-	Mode    string
-	Profile string
+	"bypass-tunnel/core/pkg/awg"
+	"bypass-tunnel/core/pkg/config"
+	"bypass-tunnel/core/pkg/doh"
+	"bypass-tunnel/core/pkg/tgws"
+)
+
+// Protector is implemented on Android by calling VpnService.protect(fd).
+type Protector interface {
+	Protect(fd int) bool
+}
+
+// ProfileInfo is a JSON-serializable summary of a parsed AmneziaWG profile.
+type ProfileInfo struct {
+	Name     string   `json:"name"`
+	Address  []string `json:"address"`
+	DNS      []string `json:"dns"`
+	MTU      int      `json:"mtu"`
+	Endpoint string   `json:"endpoint"`
+	Routes   []string `json:"routes"`
 }
 
 var (
-	mu      sync.RWMutex
-	running bool
-	mode    = "idle"
-	profile = ""
+	mu       sync.RWMutex
+	tunnel   = &awg.Tunnel{}
+	dohSrv   *doh.Resolver
+	tgwsSrv  *tgws.Proxy
+	mode     = "idle"
+	profile  = ""
 )
 
-// Start initializes the engine with a JSON configuration payload.
-func Start(configJSON string) error {
+// ParseAwgConfigJSON parses an AmneziaWG .conf text and returns its ProfileInfo as JSON.
+func ParseAwgConfigJSON(name, configText string) (string, error) {
+	cfg, err := config.ParseAwgConf(name, []byte(configText))
+	if err != nil {
+		return "", err
+	}
+	return marshalProfileInfo(cfg)
+}
+
+// ListProfilesFromZip parses all .conf files in a .zip archive and returns a JSON array of ProfileInfo.
+func ListProfilesFromZip(zipPath string) (string, error) {
+	cfgs, err := config.ParseAwgZip(zipPath)
+	if err != nil {
+		return "", err
+	}
+	infos := make([]ProfileInfo, 0, len(cfgs))
+	for _, cfg := range cfgs {
+		infos = append(infos, toProfileInfo(cfg))
+	}
+	data, err := json.Marshal(infos)
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
+}
+
+// ReadProfileFromZip extracts the named .conf profile from a zip archive as JSON metadata.
+func ReadProfileFromZip(zipPath, profileName string) (string, error) {
+	cfg, err := findProfileInZip(zipPath, profileName)
+	if err != nil {
+		return "", err
+	}
+	return marshalProfileInfo(cfg)
+}
+
+// StartAWG starts an AmneziaWG tunnel on tunFD using raw .conf text.
+// Ownership of tunFD transfers to the Go core (pass ParcelFileDescriptor.detachFd()).
+func StartAWG(tunFD int, name, configText string, protector Protector) error {
+	cfg, err := config.ParseAwgConf(name, []byte(configText))
+	if err != nil {
+		return err
+	}
+	return startAWGConfig(tunFD, cfg, "", protector)
+}
+
+// StartAWGFromZip starts an AmneziaWG tunnel on tunFD using a named profile from a .zip archive.
+// If profileName is empty, the first profile in the archive is used.
+func StartAWGFromZip(tunFD int, zipPath, profileName string, protector Protector) error {
+	cfg, err := findProfileInZip(zipPath, profileName)
+	if err != nil {
+		return err
+	}
+	return startAWGConfig(tunFD, cfg, "", protector)
+}
+
+// ResolveEndpoint resolves a host:port WireGuard endpoint to numeric ip:port.
+// Call this before establishing the Android TUN interface when routing all traffic.
+func ResolveEndpoint(endpoint string) (string, error) {
+	return config.ResolveEndpoint(endpoint)
+}
+
+// StartAWGWithEndpoint starts an AmneziaWG tunnel using a pre-resolved numeric ip:port endpoint.
+func StartAWGWithEndpoint(tunFD int, name, configText, resolvedEndpoint string, protector Protector) error {
+	cfg, err := config.ParseAwgConf(name, []byte(configText))
+	if err != nil {
+		return err
+	}
+	return startAWGConfig(tunFD, cfg, resolvedEndpoint, protector)
+}
+
+// StartAWGFromZipWithEndpoint starts an AmneziaWG tunnel from a zip profile using a pre-resolved numeric ip:port endpoint.
+func StartAWGFromZipWithEndpoint(tunFD int, zipPath, profileName, resolvedEndpoint string, protector Protector) error {
+	cfg, err := findProfileInZip(zipPath, profileName)
+	if err != nil {
+		return err
+	}
+	return startAWGConfig(tunFD, cfg, resolvedEndpoint, protector)
+}
+
+func startAWGConfig(tunFD int, cfg *config.AwgConfig, resolvedEndpoint string, protector Protector) error {
+	if tunFD < 0 {
+		return errors.New("invalid tun fd")
+	}
+
+	var protectFn awg.ProtectFunc
+	if protector != nil {
+		protectFn = protector.Protect
+	}
+
+	if err := tunnel.Start(tunFD, cfg, resolvedEndpoint, protectFn); err != nil {
+		return err
+	}
+
 	mu.Lock()
-	defer mu.Unlock()
-	running = true
-	mode = "stub"
-	profile = configJSON
+	mode = "awg"
+	profile = cfg.Name
+	mu.Unlock()
 	return nil
 }
 
-// Stop shuts down active tunnels and local proxies.
-func Stop() error {
+// StartDoH starts the local UDP+TCP DoH stub resolver on listenAddr (default "127.0.0.1:5335").
+// endpointsCSV is an optional comma-separated list of HTTPS DoH URLs.
+// Returns the actual bound address.
+func StartDoH(listenAddr, endpointsCSV string, protector Protector) (string, error) {
+	var protectFn doh.ProtectFunc
+	if protector != nil {
+		protectFn = protector.Protect
+	}
+
+	var endpoints []string
+	if strings.TrimSpace(endpointsCSV) != "" {
+		for _, part := range strings.Split(endpointsCSV, ",") {
+			if s := strings.TrimSpace(part); s != "" {
+				endpoints = append(endpoints, s)
+			}
+		}
+	}
+
+	resolver, err := doh.NewResolver(doh.Config{
+		Endpoints: endpoints,
+		Protect:   protectFn,
+	})
+	if err != nil {
+		return "", err
+	}
+	addr, err := resolver.StartServer(listenAddr)
+	if err != nil {
+		return "", err
+	}
+
 	mu.Lock()
-	defer mu.Unlock()
-	running = false
+	old := dohSrv
+	dohSrv = resolver
+	mu.Unlock()
+	if old != nil {
+		old.Stop()
+	}
+	return addr, nil
+}
+
+// StopDoH stops the local DoH stub resolver.
+func StopDoH() {
+	mu.Lock()
+	old := dohSrv
+	dohSrv = nil
+	mu.Unlock()
+	if old != nil {
+		old.Stop()
+	}
+}
+
+// IsDoHRunning reports whether the local DoH stub resolver is running.
+func IsDoHRunning() bool {
+	mu.RLock()
+	srv := dohSrv
+	mu.RUnlock()
+	return srv != nil && srv.IsRunning()
+}
+
+// ResolveDoH resolves host to an IPv4 address using the active DoH resolver (or default endpoints).
+func ResolveDoH(host string) (string, error) {
+	mu.RLock()
+	srv := dohSrv
+	mu.RUnlock()
+	if srv == nil {
+		var err error
+		srv, err = doh.NewResolver(doh.Config{})
+		if err != nil {
+			return "", err
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return srv.LookupIPv4(ctx, host)
+}
+
+// StartTGWS starts the embedded Telegram MTProto-over-WebSocket proxy on listenAddr (default "127.0.0.1:1443").
+// Returns the tg://proxy link for Telegram.
+func StartTGWS(listenAddr, secretHex string, protector Protector) (string, error) {
+	var protectFn tgws.ProtectFunc
+	if protector != nil {
+		protectFn = protector.Protect
+	}
+
+	proxy, err := tgws.NewProxy(tgws.Config{
+		ListenAddr: listenAddr,
+		SecretHex:  strings.TrimSpace(secretHex),
+		Protect:    protectFn,
+	})
+	if err != nil {
+		return "", err
+	}
+	link, err := proxy.Start()
+	if err != nil {
+		return "", err
+	}
+
+	mu.Lock()
+	old := tgwsSrv
+	tgwsSrv = proxy
+	mu.Unlock()
+	if old != nil {
+		old.Stop()
+	}
+	return link, nil
+}
+
+// StopTGWS stops the embedded Telegram WebSocket proxy.
+func StopTGWS() {
+	mu.Lock()
+	old := tgwsSrv
+	tgwsSrv = nil
+	mu.Unlock()
+	if old != nil {
+		old.Stop()
+	}
+}
+
+// IsTGWSRunning reports whether the Telegram WebSocket proxy is active.
+func IsTGWSRunning() bool {
+	mu.RLock()
+	srv := tgwsSrv
+	mu.RUnlock()
+	return srv != nil && srv.IsRunning()
+}
+
+// TGWSProxyLink returns the active tg://proxy link, or empty string if stopped.
+func TGWSProxyLink() string {
+	mu.RLock()
+	srv := tgwsSrv
+	mu.RUnlock()
+	if srv == nil {
+		return ""
+	}
+	return srv.ProxyLink()
+}
+
+// Stop shuts down active tunnels, DoH, and tg-ws-proxy services and resets engine state.
+func Stop() error {
+	tunnel.Stop()
+	StopTGWS()
+	StopDoH()
+	mu.Lock()
 	mode = "idle"
+	profile = ""
+	mu.Unlock()
 	return nil
 }
 
 // IsRunning reports whether the tunnel engine is currently active.
 func IsRunning() bool {
-	mu.RLock()
-	defer mu.RUnlock()
-	return running
+	return tunnel.IsRunning()
 }
 
 // CurrentMode returns the active routing mode name.
@@ -48,4 +299,50 @@ func CurrentMode() string {
 	mu.RLock()
 	defer mu.RUnlock()
 	return mode
+}
+
+// CurrentProfile returns the name of the active profile, if any.
+func CurrentProfile() string {
+	mu.RLock()
+	defer mu.RUnlock()
+	return profile
+}
+
+func findProfileInZip(zipPath, profileName string) (*config.AwgConfig, error) {
+	cfgs, err := config.ParseAwgZip(zipPath)
+	if err != nil {
+		return nil, err
+	}
+	if profileName == "" {
+		return cfgs[0], nil
+	}
+	for _, cfg := range cfgs {
+		if cfg.Name == profileName {
+			return cfg, nil
+		}
+	}
+	return nil, fmt.Errorf("profile %q not found in %s", profileName, zipPath)
+}
+
+func toProfileInfo(cfg *config.AwgConfig) ProfileInfo {
+	routes := cfg.Peer.AllowedIPs
+	if len(routes) == 0 {
+		routes = []string{"0.0.0.0/0"}
+	}
+	return ProfileInfo{
+		Name:     cfg.Name,
+		Address:  cfg.Interface.Address,
+		DNS:      cfg.Interface.DNS,
+		MTU:      cfg.Interface.MTU,
+		Endpoint: cfg.Peer.Endpoint,
+		Routes:   routes,
+	}
+}
+
+func marshalProfileInfo(cfg *config.AwgConfig) (string, error) {
+	data, err := json.Marshal(toProfileInfo(cfg))
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
 }

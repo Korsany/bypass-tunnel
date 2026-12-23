@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Bypass Tunnel</string>
+    <string name="status_idle">Отключено</string>
+    <string name="status_connecting">Подключение…</string>
+    <string name="status_connected">Подключено</string>
+    <string name="action_connect">Подключить</string>
+    <string name="action_disconnect">Отключить</string>
+    <string name="action_import">Импорт .conf / .zip</string>
+    <string name="hint_no_profiles">Импортируйте AmneziaWG .conf или .zip архив</string>
+    <string name="label_profile">Профиль</string>
+    <string name="notif_channel_name">Состояние туннеля</string>
+    <string name="notif_title">Bypass Tunnel</string>
+</resources>
