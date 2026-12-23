@@ -46,7 +46,6 @@ class MainActivity : AppCompatActivity() {
             when (item.itemId) {
                 R.id.nav_home -> switchTab(HomeFragment())
                 R.id.nav_auto -> switchTab(AutoTunnelFragment())
-                R.id.nav_pro -> switchTab(ProFragment())
                 R.id.nav_help -> switchTab(HelpFragment())
                 else -> return@setOnItemSelectedListener false
             }

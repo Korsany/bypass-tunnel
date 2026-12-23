@@ -89,7 +89,7 @@ class BypassVpnService : VpnService() {
 
             var tgwsLink = ""
             if (settings.enableTgws) {
-                tgwsLink = Core.startTGWS(settings.tgwsAddr, "", protector)
+                tgwsLink = Core.startTGWS(settings.tgwsAddr, "", settings.tgwsCfWorkers, protector)
             }
 
             var dpiActivePreset = ""

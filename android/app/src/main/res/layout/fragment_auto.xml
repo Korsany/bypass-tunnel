@@ -24,15 +24,82 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="Включай и настраивай каждый модуль отдельно"
+            android:text="Каждый модуль можно включать и настраивать отдельно"
             android:textColor="@color/text_secondary"
             android:textSize="13sp" />
+
+        <!-- Routing Mode Card (moved from removed Pro tab) -->
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            app:cardBackgroundColor="@color/bg_card"
+            app:cardCornerRadius="16dp"
+            app:cardElevation="0dp"
+            app:strokeColor="@color/divider"
+            app:strokeWidth="1dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Схема маршрутизации"
+                    android:textColor="@color/text_primary"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <com.google.android.material.chip.ChipGroup
+                    android:id="@+id/chipGroupMode"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    app:selectionRequired="true"
+                    app:singleSelection="true">
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipSmart"
+                        style="@style/Widget.Material3.Chip.Filter"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Smart" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipAwgAll"
+                        style="@style/Widget.Material3.Chip.Filter"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Весь VPN" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipDpiOnly"
+                        style="@style/Widget.Material3.Chip.Filter"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Без VPN" />
+                </com.google.android.material.chip.ChipGroup>
+
+                <TextView
+                    android:id="@+id/tvPolicyPreview"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:fontFamily="monospace"
+                    android:lineSpacingMultiplier="1.2"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
 
         <!-- AmneziaWG card -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
+            android:layout_marginTop="12dp"
             app:cardBackgroundColor="@color/bg_card"
             app:cardCornerRadius="16dp"
             app:cardElevation="0dp"
@@ -55,16 +122,30 @@
                     android:textStyle="bold" />
 
                 <TextView
+                    android:id="@+id/tvAwgCurrent"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="Зашифрованный туннель для всего телефона или сервисов Claude/Gemini. Профиль выбирается на главной."
+                    android:text="Нужен для Claude/Gemini и если DPI не спасает YouTube (чуть выше пинг, но стабильнее)."
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPickAwg"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:minHeight="44dp"
+                    android:text="Выбрать профиль AmneziaWG"
+                    android:textAllCaps="false"
+                    android:textColor="@color/accent_primary"
+                    app:cornerRadius="12dp"
+                    app:strokeColor="@color/divider" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Telegram tg-ws-proxy card -->
+        <!-- Telegram tg-ws-proxy + Cloudflare Workers card -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -91,18 +172,54 @@
                     android:textStyle="bold" />
 
                 <TextView
-                    android:id="@+id/tvTgwsHint"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="Локальный MTProto через WebSocket (127.0.0.1:1443). После включения нажми кнопку ниже — Telegram сам добавит прокси."
+                    android:text="Цепочка: kws*.web.telegram.org → Cloudflare Worker → прямой TCP. Можно держать включённым без VPN."
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
+
+                <com.google.android.material.textfield.TextInputLayout
+                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:hint="Cloudflare Worker домен (опционально, через запятую)"
+                    app:boxStrokeColor="@color/accent_primary"
+                    app:hintTextColor="@color/accent_primary">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/etTgwsWorkers"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:hint="my-worker.username.workers.dev"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13sp" />
+                </com.google.android.material.textfield.TextInputLayout>
+
+                <com.google.android.material.textfield.TextInputLayout
+                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:hint="@string/label_tgws_addr"
+                    app:boxStrokeColor="@color/accent_primary"
+                    app:hintTextColor="@color/accent_primary">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/etTgwsAddr"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13sp" />
+                </com.google.android.material.textfield.TextInputLayout>
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
+                    android:layout_marginTop="10dp"
                     android:orientation="horizontal">
 
                     <com.google.android.material.button.MaterialButton
@@ -161,7 +278,7 @@
                     android:id="@+id/swDpi"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Обход DPI (ciadpi)"
+                    android:text="YouTube и Roblox (ciadpi)"
                     android:textColor="@color/text_primary"
                     android:textSize="15sp"
                     android:textStyle="bold" />
@@ -170,7 +287,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="Локальный SOCKS5 (127.0.0.1:1080) без root для YouTube и Roblox."
+                    android:text="Для YouTube лучше сначала DPI (быстрее и без задержки VPN); если видео всё равно режется — включай AmneziaWG.\nИсточник стратегий: пресеты из strategies.list (zapret-stable), адаптированные под non-root ciadpi."
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
 
@@ -192,6 +309,42 @@
                         android:textSize="14sp" />
                 </com.google.android.material.textfield.TextInputLayout>
 
+                <com.google.android.material.textfield.TextInputLayout
+                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:hint="Свои флаги ciadpi или ID пресета"
+                    app:boxStrokeColor="@color/accent_primary"
+                    app:hintTextColor="@color/accent_primary">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/etDpiCustom"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp" />
+                </com.google.android.material.textfield.TextInputLayout>
+
+                <com.google.android.material.textfield.TextInputLayout
+                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:hint="@string/label_dpi_addr"
+                    app:boxStrokeColor="@color/accent_primary"
+                    app:hintTextColor="@color/accent_primary">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/etDpiAddr"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13sp" />
+                </com.google.android.material.textfield.TextInputLayout>
+
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnAutoSelectDpi"
                     style="@style/Widget.Material3.Button.TonalButton"
@@ -206,10 +359,18 @@
                     app:cornerRadius="12dp" />
 
                 <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="Автоподбор перебирает пресеты по очереди и проверяет YouTube, googlevideo и Roblox через 127.0.0.1:1080, оставляя самый быстрый рабочий."
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp" />
+
+                <TextView
                     android:id="@+id/tvAutoLog"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
+                    android:layout_marginTop="8dp"
                     android:fontFamily="monospace"
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp"
@@ -247,10 +408,68 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="Локальный DNS-over-HTTPS (127.0.0.1:5335) с кэшем и защитой от подмены провайдером."
+                    android:text="Шифрует DNS-запросы по HTTPS (127.0.0.1:5335), чтобы провайдер не подменял и не блокировал адреса сайтов."
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
+
+                <com.google.android.material.chip.ChipGroup
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp">
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipDohCf"
+                        style="@style/Widget.Material3.Chip.Assist"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Cloudflare" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipDohGoogle"
+                        style="@style/Widget.Material3.Chip.Assist"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Google" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipDohQuad9"
+                        style="@style/Widget.Material3.Chip.Assist"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Quad9" />
+                </com.google.android.material.chip.ChipGroup>
+
+                <com.google.android.material.textfield.TextInputLayout
+                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:hint="@string/label_doh_endpoints"
+                    app:boxStrokeColor="@color/accent_primary"
+                    app:hintTextColor="@color/accent_primary">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/etDohEndpoints"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp" />
+                </com.google.android.material.textfield.TextInputLayout>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnSaveAll"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="16dp"
+            android:layout_marginBottom="8dp"
+            android:text="Сохранить настройки"
+            android:textAllCaps="false"
+            android:textColor="@color/accent_on_primary"
+            android:textStyle="bold"
+            app:backgroundTint="@color/accent_primary"
+            app:cornerRadius="14dp" />
     </LinearLayout>
 </ScrollView>

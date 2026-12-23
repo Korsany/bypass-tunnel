@@ -26,6 +26,7 @@ class AutoTunnelFragment : Fragment() {
     private val binding get() = _binding!!
 
     private lateinit var settingsStore: SettingsStore
+    private lateinit var profileStore: ProfileStore
     private var presetIds: List<String> = emptyList()
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
@@ -35,8 +36,24 @@ class AutoTunnelFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         settingsStore = SettingsStore(requireContext())
+        profileStore = ProfileStore(requireContext())
         val current = settingsStore.load()
 
+        // Routing mode
+        when (current.routingMode) {
+            "awg_all" -> binding.chipAwgAll.isChecked = true
+            "dpi_only" -> binding.chipDpiOnly.isChecked = true
+            else -> binding.chipSmart.isChecked = true
+        }
+        updatePolicyPreview(current.routingMode)
+        binding.chipGroupMode.setOnCheckedStateChangeListener { _, checkedIds ->
+            val mode = modeFromChecked(checkedIds.firstOrNull())
+            updatePolicyPreview(mode)
+            settingsStore.save(settingsStore.load().copy(routingMode = mode))
+            runCatching { Core.setPolicyJSON(Core.getPolicyJSON(mode)) }
+        }
+
+        // Switches
         binding.swAwg.isChecked = current.enableAwg
         binding.swDoh.isChecked = current.enableDoh
         binding.swTgws.isChecked = current.enableTgws
@@ -57,22 +74,29 @@ class AutoTunnelFragment : Fragment() {
         binding.swTgws.setOnCheckedChangeListener { _, _ -> saveToggles() }
         binding.swDpi.setOnCheckedChangeListener { _, _ -> saveToggles() }
 
-        loadPresets(current.dpiPresetOrArgs)
-
-        binding.actvDpiPreset.setOnItemClickListener { _, _, position, _ ->
-            presetIds.getOrNull(position)?.let { id ->
-                settingsStore.save(settingsStore.load().copy(dpiPresetOrArgs = id))
+        // AWG profile picker
+        refreshAwgSummary()
+        binding.btnPickAwg.setOnClickListener {
+            val profiles = profileStore.listAll()
+            if (profiles.isEmpty()) {
+                toast("Сначала импортируйте профиль на вкладке «Главная»")
+                return@setOnClickListener
+            }
+            ProfilePicker.show(requireContext(), profiles, profileStore.selectedProfile(profiles)) { picked ->
+                profileStore.selectProfile(picked)
+                refreshAwgSummary()
+                toast("Выбран: ${picked.displayName()}")
             }
         }
 
-        binding.btnAutoSelectDpi.setOnClickListener {
-            runAutoSelect()
-        }
+        // Telegram CF Workers + address
+        binding.etTgwsWorkers.setText(current.tgwsCfWorkers)
+        binding.etTgwsAddr.setText(current.tgwsAddr)
 
         binding.btnCopyTg.setOnClickListener {
             val link = Core.tgwsProxyLink()
             if (link.isBlank()) {
-                toast("Сначала запустите туннель с tg-ws-proxy")
+                toast("Сначала включи туннель с tg-ws-proxy")
                 return@setOnClickListener
             }
             val cm = requireContext().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -83,7 +107,7 @@ class AutoTunnelFragment : Fragment() {
         binding.btnOpenTg.setOnClickListener {
             val link = Core.tgwsProxyLink()
             if (link.isBlank()) {
-                toast("Сначала запустите туннель с tg-ws-proxy")
+                toast("Сначала включи туннель с tg-ws-proxy")
                 return@setOnClickListener
             }
             runCatching {
@@ -92,6 +116,81 @@ class AutoTunnelFragment : Fragment() {
                 toast("Не найден клиент Telegram для tg://proxy")
             }
         }
+
+        // DPI presets + custom args
+        binding.etDpiAddr.setText(current.dpiAddr)
+        binding.etDpiCustom.setText(current.dpiPresetOrArgs)
+        loadPresets(current.dpiPresetOrArgs)
+
+        binding.actvDpiPreset.setOnItemClickListener { _, _, position, _ ->
+            presetIds.getOrNull(position)?.let { id ->
+                binding.etDpiCustom.setText(id)
+                settingsStore.save(settingsStore.load().copy(dpiPresetOrArgs = id))
+            }
+        }
+
+        binding.btnAutoSelectDpi.setOnClickListener { runAutoSelect() }
+
+        // DoH presets + custom URLs
+        binding.etDohEndpoints.setText(current.dohEndpoints)
+        binding.chipDohCf.setOnClickListener { binding.etDohEndpoints.setText(AppSettings.CLOUDFLARE_DOH) }
+        binding.chipDohGoogle.setOnClickListener { binding.etDohEndpoints.setText(AppSettings.GOOGLE_DOH) }
+        binding.chipDohQuad9.setOnClickListener { binding.etDohEndpoints.setText(AppSettings.QUAD9_DOH) }
+
+        // Save all editable text settings
+        binding.btnSaveAll.setOnClickListener {
+            val updated = settingsStore.load().copy(
+                routingMode = modeFromChecked(binding.chipGroupMode.checkedChipId),
+                tgwsCfWorkers = binding.etTgwsWorkers.text?.toString()?.trim().orEmpty(),
+                tgwsAddr = binding.etTgwsAddr.text?.toString()?.trim().orEmpty().ifBlank { "127.0.0.1:1443" },
+                dpiAddr = binding.etDpiAddr.text?.toString()?.trim().orEmpty().ifBlank { "127.0.0.1:1080" },
+                dpiPresetOrArgs = binding.etDpiCustom.text?.toString()?.trim().orEmpty().ifBlank { "general_alt12" },
+                dohEndpoints = binding.etDohEndpoints.text?.toString()?.trim().orEmpty().ifBlank { AppSettings.DEFAULT_DOH_ENDPOINTS },
+            )
+            settingsStore.save(updated)
+            toast("Сохранено (переподключи туннель, если он уже работает)")
+        }
+    }
+
+    private fun refreshAwgSummary() {
+        val current = profileStore.selectedProfile()
+        binding.tvAwgCurrent.text = if (current == null) {
+            "Профиль не выбран. Нужен для Claude/Gemini и если DPI не спасает YouTube."
+        } else {
+            "Выбран: ${current.displayName()} (${current.summaryLine()})\nДля YouTube DPI быстрее; AWG стабильнее при сильной блокировке."
+        }
+    }
+
+    private fun modeFromChecked(id: Int?): String = when (id) {
+        R.id.chipAwgAll -> "awg_all"
+        R.id.chipDpiOnly -> "dpi_only"
+        else -> "smart"
+    }
+
+    private fun updatePolicyPreview(mode: String) {
+        val text = runCatching {
+            val policy = JSONObject(Core.getPolicyJSON(mode))
+            val services = policy.optJSONArray("services")
+            val defaultAction = actionLabel(policy.optString("default_action"))
+            buildString {
+                if (services != null) {
+                    for (i in 0 until services.length()) {
+                        val s = services.getJSONObject(i)
+                        appendLine("${s.optString("title").padEnd(10)} → ${actionLabel(s.optString("action"))}")
+                    }
+                }
+                append("Остальное  → $defaultAction")
+            }.trim()
+        }.getOrElse { "Ошибка политики: ${it.message}" }
+        binding.tvPolicyPreview.text = text
+    }
+
+    private fun actionLabel(action: String): String = when (action) {
+        "tgws" -> "tg-ws-proxy"
+        "dpi" -> "ciadpi (DPI)"
+        "awg" -> "AmneziaWG (VPN)"
+        "direct" -> "напрямую"
+        else -> action
     }
 
     private fun loadPresets(selectedPreset: String) {
@@ -117,18 +216,19 @@ class AutoTunnelFragment : Fragment() {
 
     private fun runAutoSelect() {
         val settings = settingsStore.load()
+        val addr = binding.etDpiAddr.text?.toString()?.trim().orEmpty().ifBlank { settings.dpiAddr }
         binding.btnAutoSelectDpi.isEnabled = false
         binding.tvAutoLog.visibility = View.VISIBLE
-        binding.tvAutoLog.text = "Подбор пресета ciadpi…"
+        binding.tvAutoLog.text = "Перебор пресетов ciadpi (YouTube, googlevideo, Roblox)…"
         viewLifecycleOwner.lifecycleScope.launch {
             val (winner, logText) = withContext(Dispatchers.IO) {
                 runCatching {
-                    val json = Core.autoSelectDPIJSON(settings.dpiAddr, requireContext().cacheDir.absolutePath, 4000, null)
+                    val json = Core.autoSelectDPIJSON(addr, requireContext().cacheDir.absolutePath, 4000, null)
                     val obj = JSONObject(json)
                     val best = obj.optString("winner")
                     val reports = obj.optJSONArray("reports") ?: JSONArray()
                     val text = buildString {
-                        if (best.isNotBlank()) appendLine("Победитель: $best\n")
+                        if (best.isNotBlank()) appendLine("Лучший: $best\n")
                         for (i in 0 until reports.length()) {
                             val r = reports.getJSONObject(i)
                             appendLine("${r.optString("preset_id").padEnd(15)} ${r.optInt("passed")}/${r.optInt("total")}  ${r.optLong("avg_latency_ms")}ms")
@@ -142,6 +242,7 @@ class AutoTunnelFragment : Fragment() {
                 binding.btnAutoSelectDpi.isEnabled = true
                 if (winner.isNotBlank()) {
                     settingsStore.save(settingsStore.load().copy(dpiPresetOrArgs = winner))
+                    binding.etDpiCustom.setText(winner)
                     loadPresets(winner)
                 }
             }

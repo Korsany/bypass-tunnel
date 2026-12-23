@@ -26,12 +26,13 @@ type Protector interface {
 
 // ProfileInfo is a JSON-serializable summary of a parsed AmneziaWG profile.
 type ProfileInfo struct {
-	Name     string   `json:"name"`
-	Address  []string `json:"address"`
-	DNS      []string `json:"dns"`
-	MTU      int      `json:"mtu"`
-	Endpoint string   `json:"endpoint"`
-	Routes   []string `json:"routes"`
+	Name       string   `json:"name"`
+	Address    []string `json:"address"`
+	DNS        []string `json:"dns"`
+	MTU        int      `json:"mtu"`
+	Endpoint   string   `json:"endpoint"`
+	Routes     []string `json:"routes"`
+	AwgVersion string   `json:"awg_version"`
 }
 
 var (
@@ -222,17 +223,29 @@ func ResolveDoH(host string) (string, error) {
 }
 
 // StartTGWS starts the embedded Telegram MTProto-over-WebSocket proxy on listenAddr (default "127.0.0.1:1443").
+// cfWorkersCSV is an optional comma/whitespace-separated list of Cloudflare Worker domains for fallback.
 // Returns the tg://proxy link for Telegram.
-func StartTGWS(listenAddr, secretHex string, protector Protector) (string, error) {
+func StartTGWS(listenAddr, secretHex, cfWorkersCSV string, protector Protector) (string, error) {
 	var protectFn tgws.ProtectFunc
 	if protector != nil {
 		protectFn = protector.Protect
 	}
 
+	var workers []string
+	if strings.TrimSpace(cfWorkersCSV) != "" {
+		normalized := strings.NewReplacer(",", " ", ";", " ", "\n", " ", "\r", " ").Replace(cfWorkersCSV)
+		for _, part := range strings.Fields(normalized) {
+			if part != "" {
+				workers = append(workers, part)
+			}
+		}
+	}
+
 	proxy, err := tgws.NewProxy(tgws.Config{
-		ListenAddr: listenAddr,
-		SecretHex:  strings.TrimSpace(secretHex),
-		Protect:    protectFn,
+		ListenAddr:      listenAddr,
+		SecretHex:       strings.TrimSpace(secretHex),
+		CFWorkerDomains: workers,
+		Protect:         protectFn,
 	})
 	if err != nil {
 		return "", err
@@ -473,13 +486,22 @@ func toProfileInfo(cfg *config.AwgConfig) ProfileInfo {
 	if len(routes) == 0 {
 		routes = []string{"0.0.0.0/0"}
 	}
+	ic := cfg.Interface
+	ver := "WG"
+	switch {
+	case ic.S3 > 0 || ic.S4 > 0 || ic.I1 != "" || ic.I2 != "" || ic.I3 != "" || ic.I4 != "" || ic.I5 != "":
+		ver = "AWG v2"
+	case ic.Jc > 0 || ic.S1 > 0 || ic.S2 > 0 || ic.H1 != "" || ic.H2 != "":
+		ver = "AWG v1"
+	}
 	return ProfileInfo{
-		Name:     cfg.Name,
-		Address:  cfg.Interface.Address,
-		DNS:      cfg.Interface.DNS,
-		MTU:      cfg.Interface.MTU,
-		Endpoint: cfg.Peer.Endpoint,
-		Routes:   routes,
+		Name:       cfg.Name,
+		Address:    ic.Address,
+		DNS:        ic.DNS,
+		MTU:        ic.MTU,
+		Endpoint:   cfg.Peer.Endpoint,
+		Routes:     routes,
+		AwgVersion: ver,
 	}
 }
 

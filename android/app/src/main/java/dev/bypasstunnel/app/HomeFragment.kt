@@ -6,7 +6,6 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.widget.ArrayAdapter
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.Fragment
@@ -57,12 +56,21 @@ class HomeFragment : Fragment() {
             importLauncher.launch(arrayOf("*/*"))
         }
 
-        binding.actvProfile.setOnItemClickListener { _, _, position, _ ->
-            profiles.getOrNull(position)?.let { profile ->
+        binding.cardPickProfile.setOnClickListener {
+            if (profiles.isEmpty()) {
+                importLauncher.launch(arrayOf("*/*"))
+                return@setOnClickListener
+            }
+            ProfilePicker.show(requireContext(), profiles, selected) { profile ->
                 selected = profile
                 store.selectProfile(profile)
-                renderProfileMeta(profile)
+                renderProfileCard(profile)
+                renderState(BypassVpnService.state.value)
             }
+        }
+
+        binding.tvModeBadge.setOnClickListener {
+            (activity as? MainActivity)?.openTab(R.id.nav_auto)
         }
 
         binding.btnToggle.setOnClickListener {
@@ -80,11 +88,8 @@ class HomeFragment : Fragment() {
             }
         }
 
-        binding.btnProbe.setOnClickListener {
-            runProbe()
-        }
+        binding.btnProbe.setOnClickListener { runProbe() }
 
-        // Clickable module cards
         binding.cardModTg.setOnClickListener {
             val link = Core.tgwsProxyLink()
             if (link.isNotBlank()) {
@@ -114,7 +119,7 @@ class HomeFragment : Fragment() {
     override fun onResume() {
         super.onResume()
         if (_binding != null) {
-            renderState(BypassVpnService.state.value)
+            reloadProfiles()
         }
     }
 
@@ -152,25 +157,29 @@ class HomeFragment : Fragment() {
             if (_binding == null) return@launch
             profiles = loaded
             selected = store.selectedProfile(loaded)
-            binding.actvProfile.setAdapter(
-                ArrayAdapter(requireContext(), android.R.layout.simple_dropdown_item_1line, loaded.map { it.name })
-            )
-            binding.actvProfile.setText(selected?.name.orEmpty(), false)
-            binding.profileInputLayout.isEnabled = loaded.isNotEmpty()
-            renderProfileMeta(selected)
+            renderProfileCard(selected)
             renderState(BypassVpnService.state.value)
+        }
+    }
+
+    private fun renderProfileCard(profile: AwgProfile?) {
+        if (profile == null) {
+            binding.tvProfileName.text = "Не выбран"
+            binding.tvProfileMeta.text = getString(R.string.hint_no_profiles)
+        } else {
+            binding.tvProfileName.text = profile.displayName()
+            binding.tvProfileMeta.text = profile.summaryLine()
         }
     }
 
     private fun renderState(state: TunnelState) {
         val ctx = context ?: return
         val settings = settingsStore.load()
-        val modeLabel = when (settings.routingMode) {
+        binding.tvModeBadge.text = when (settings.routingMode) {
             "awg_all" -> "AWG All"
             "dpi_only" -> "DPI Only"
             else -> "Smart"
         }
-        binding.tvModeBadge.text = modeLabel
 
         val activeColor = ctx.getColor(R.color.accent_primary)
         val idleColor = ctx.getColor(R.color.text_secondary)
@@ -182,21 +191,29 @@ class HomeFragment : Fragment() {
                 binding.tvStatus.setTextColor(ctx.getColor(R.color.text_primary))
                 binding.btnToggle.text = getString(R.string.action_connect)
                 binding.btnToggle.isEnabled = true
-                binding.tvDetail.text = if (selected != null) {
-                    "Готово к запуску • ${selected!!.name}"
+
+                val enabled = buildList {
+                    if (settings.enableAwg) add("VPN")
+                    if (settings.enableTgws) add("TG-WS")
+                    if (settings.enableDpi) add("DPI")
+                    if (settings.enableDoh) add("DoH")
+                }
+                binding.tvDetail.text = if (enabled.isEmpty()) {
+                    "Все модули выключены — открой «Модули»"
                 } else {
-                    getString(R.string.hint_no_profiles)
+                    "Будет запущено: ${enabled.joinToString(" + ")}"
                 }
 
-                binding.tvModTgState.text = if (settings.enableTgws) "Готов" else "Выкл"
+                binding.tvModTgState.text = if (settings.enableTgws) "Вкл при старте" else "Выкл"
                 binding.tvModTgState.setTextColor(idleColor)
-                binding.tvModTgDesc.text = "Нажми, чтобы настроить или включить"
+                val workerHint = if (settings.tgwsCfWorkers.isNotBlank()) " + CF Worker" else ""
+                binding.tvModTgDesc.text = "WS$workerHint • работает отдельно от VPN"
 
                 binding.tvModDpiState.text = if (settings.enableDpi) settings.dpiPresetOrArgs else "Выкл"
                 binding.tvModDpiState.setTextColor(idleColor)
-                binding.tvModDpiDesc.text = "YouTube и Roblox • нажми для настройки"
+                binding.tvModDpiDesc.text = "Быстрее VPN; если тормозит — AWG"
 
-                binding.tvModAwgState.text = if (settings.enableAwg) "Готов" else "Выкл"
+                binding.tvModAwgState.text = if (settings.enableAwg || settings.enableDoh) "Готов" else "Выкл"
                 binding.tvModAwgState.setTextColor(idleColor)
                 binding.tvModAwgDesc.text = buildAwgSummary(settings)
             }
@@ -224,7 +241,7 @@ class HomeFragment : Fragment() {
                 if (state.tgwsLink.isNotBlank()) {
                     binding.tvModTgState.text = "Открыть →"
                     binding.tvModTgState.setTextColor(activeColor)
-                    binding.tvModTgDesc.text = "Активен на ${settings.tgwsAddr} • нажми для подключения в TG"
+                    binding.tvModTgDesc.text = "Активен (${settings.tgwsAddr}) • нажми для TG"
                 } else {
                     binding.tvModTgState.text = "Выкл"
                     binding.tvModTgState.setTextColor(idleColor)
@@ -274,16 +291,6 @@ class HomeFragment : Fragment() {
         if (settings.enableAwg) parts += "AmneziaWG"
         if (settings.enableDoh) parts += "DoH DNS"
         return if (parts.isEmpty()) "Выключено" else parts.joinToString(" + ")
-    }
-
-    private fun renderProfileMeta(profile: AwgProfile?) {
-        if (profile == null) {
-            binding.tvProfileMeta.visibility = View.GONE
-            return
-        }
-        val dns = if (profile.dns.isNotEmpty()) profile.dns.joinToString(", ") else "auto"
-        binding.tvProfileMeta.text = "Сервер: ${profile.endpoint}  •  DNS: $dns"
-        binding.tvProfileMeta.visibility = View.VISIBLE
     }
 
     private fun showError(message: String) {

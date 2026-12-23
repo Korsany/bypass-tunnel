@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -38,25 +40,28 @@ var (
 
 // Config configures the embedded local Telegram MTProto-over-WebSocket proxy.
 type Config struct {
-	ListenAddr string // e.g. "127.0.0.1:1443"
-	SecretHex  string // 16-byte hex secret; random if empty
-	TestDC     bool
-	Protect    ProtectFunc
-	DialTimeout time.Duration
+	ListenAddr      string   // e.g. "127.0.0.1:1443"
+	SecretHex       string   // 16-byte hex secret; random if empty
+	CFWorkerDomains []string // optional Cloudflare Worker domains (fallback via /apiws?dst=&dc=)
+	TestDC          bool
+	Protect         ProtectFunc
+	DialTimeout     time.Duration
 }
 
-// Proxy accepts local Telegram MTProto connections and tunnels them to kws*.web.telegram.org via WSS.
+// Proxy accepts local Telegram MTProto connections and tunnels them to kws*.web.telegram.org via WSS,
+// falling back to configured Cloudflare Workers and then direct protected TCP.
 type Proxy struct {
-	mu      sync.Mutex
-	ln      net.Listener
-	wg      sync.WaitGroup
-	secret  []byte
-	secretH string
-	listen  string
-	testDC  bool
-	protect ProtectFunc
-	timeout time.Duration
-	running bool
+	mu              sync.Mutex
+	ln              net.Listener
+	wg              sync.WaitGroup
+	secret          []byte
+	secretH         string
+	listen          string
+	cfWorkerDomains []string
+	testDC          bool
+	protect         ProtectFunc
+	timeout         time.Duration
+	running         bool
 }
 
 // NewProxy constructs a new tg-ws-proxy instance.
@@ -83,12 +88,13 @@ func NewProxy(cfg Config) (*Proxy, error) {
 	}
 
 	return &Proxy{
-		secret:  secret,
-		secretH: hex.EncodeToString(secret),
-		listen:  cfg.ListenAddr,
-		testDC:  cfg.TestDC,
-		protect: cfg.Protect,
-		timeout: cfg.DialTimeout,
+		secret:          secret,
+		secretH:         hex.EncodeToString(secret),
+		listen:          cfg.ListenAddr,
+		cfWorkerDomains: append([]string(nil), cfg.CFWorkerDomains...),
+		testDC:          cfg.TestDC,
+		protect:         cfg.Protect,
+		timeout:         cfg.DialTimeout,
 	}, nil
 }
 
@@ -189,7 +195,7 @@ func (p *Proxy) handleClient(client net.Conn) {
 		return
 	}
 
-	// Prefer WebSocket tunnel to kws*.web.telegram.org.
+	// Prefer direct WebSocket tunnel to kws*.web.telegram.org.
 	if ws, wsErr := p.dialTelegramWS(ch.dcID, ch.isMedia); wsErr == nil {
 		defer ws.Close()
 		rh, err := generateRelayHandshake(ch.protoTag, ch.dcIdx)
@@ -203,7 +209,21 @@ func (p *Proxy) handleClient(client net.Conn) {
 		return
 	}
 
-	// Fallback: direct protected TCP to Telegram DC IP:443.
+	// Secondary fallback: Cloudflare Worker WS relay (/apiws?dst=<dcIP>&dc=<dc>).
+	if ws, wsErr := p.dialCFWorker(ch.dcID); wsErr == nil {
+		defer ws.Close()
+		rh, err := generateRelayHandshake(ch.protoTag, ch.dcIdx)
+		if err != nil {
+			return
+		}
+		if err := ws.WriteBinary(rh.initPacket); err != nil {
+			return
+		}
+		bridgeClientWS(client, ws, ch, rh)
+		return
+	}
+
+	// Final fallback: direct protected TCP to Telegram DC IP:443.
 	dcIP := p.resolveDirectIP(ch.dcID)
 	if dcIP == "" {
 		return
@@ -247,6 +267,42 @@ func (p *Proxy) dialTelegramWS(dcID int, isMedia bool) (*wsConn, error) {
 			return ws, nil
 		}
 		lastErr = err
+	}
+	return nil, lastErr
+}
+
+func (p *Proxy) dialCFWorker(dcID int) (*wsConn, error) {
+	if len(p.cfWorkerDomains) == 0 || p.testDC {
+		return nil, errors.New("no CF worker domains configured")
+	}
+	fallbackDst := p.resolveDirectIP(dcID)
+	if fallbackDst == "" {
+		return nil, fmt.Errorf("unknown DC %d", dcID)
+	}
+	q := url.Values{}
+	q.Set("dst", fallbackDst)
+	q.Set("dc", strconv.Itoa(dcID))
+	path := "/apiws?" + q.Encode()
+
+	var lastErr error
+	for _, rawDomain := range p.cfWorkerDomains {
+		domain := strings.TrimSpace(rawDomain)
+		domain = strings.TrimPrefix(domain, "https://")
+		domain = strings.TrimPrefix(domain, "http://")
+		domain = strings.TrimSuffix(domain, "/")
+		if domain == "" {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), p.timeout)
+		ws, err := dialWS(ctx, domain, domain, path, p.timeout, p.protect)
+		cancel()
+		if err == nil {
+			return ws, nil
+		}
+		lastErr = err
+	}
+	if lastErr == nil {
+		lastErr = errors.New("no valid CF worker domain")
 	}
 	return nil, lastErr
 }

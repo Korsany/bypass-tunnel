@@ -17,7 +17,15 @@ data class AwgProfile(
     val mtu: Int,
     val endpoint: String,
     val routes: List<String>,
-)
+    val awgVersion: String = "AWG",
+) {
+    fun displayName(): String = name.removeSuffix(".conf")
+
+    fun summaryLine(): String {
+        val dnsStr = if (dns.isNotEmpty()) dns.joinToString(", ") else "auto"
+        return "$awgVersion • $endpoint • DNS: $dnsStr"
+    }
+}
 
 class ProfileStore(context: Context) {
     private val profilesDir = File(context.filesDir, "profiles").apply { mkdirs() }
@@ -102,6 +110,7 @@ class ProfileStore(context: Context) {
         mtu = obj.optInt("mtu", 0),
         endpoint = obj.getString("endpoint"),
         routes = obj.optStringList("routes"),
+        awgVersion = obj.optString("awg_version", "AWG"),
     )
 
     private fun JSONObject.optStringList(key: String): List<String> {

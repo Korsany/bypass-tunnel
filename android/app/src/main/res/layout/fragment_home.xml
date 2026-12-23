@@ -65,6 +65,8 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:background="@color/accent_primary_container"
+                        android:clickable="true"
+                        android:focusable="true"
                         android:paddingHorizontal="10dp"
                         android:paddingVertical="4dp"
                         android:text="Smart"
@@ -89,45 +91,79 @@
                     android:layout_marginTop="16dp"
                     android:text="@string/action_connect"
                     android:textAllCaps="false"
+                    android:textColor="@color/accent_on_primary"
                     android:textSize="15sp"
                     android:textStyle="bold"
                     app:backgroundTint="@color/accent_primary"
-                    app:cornerRadius="14dp"
-                    android:textColor="@color/accent_on_primary" />
+                    app:cornerRadius="14dp" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Profile selector -->
-        <com.google.android.material.textfield.TextInputLayout
-            android:id="@+id/profileInputLayout"
-            style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
+        <!-- Clickable AWG Profile Picker Card -->
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/cardPickProfile"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:hint="@string/label_profile"
-            app:boxStrokeColor="@color/accent_primary"
-            app:hintTextColor="@color/accent_primary">
+            android:layout_marginTop="14dp"
+            android:clickable="true"
+            android:focusable="true"
+            app:cardBackgroundColor="@color/bg_card"
+            app:cardCornerRadius="14dp"
+            app:cardElevation="0dp"
+            app:strokeColor="@color/divider"
+            app:strokeWidth="1dp">
 
-            <AutoCompleteTextView
-                android:id="@+id/actvProfile"
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:inputType="none"
-                android:textColor="@color/text_primary"
-                android:textSize="14sp" />
-        </com.google.android.material.textfield.TextInputLayout>
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:padding="14dp">
 
-        <TextView
-            android:id="@+id/tvProfileMeta"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:paddingHorizontal="4dp"
-            android:textColor="@color/text_secondary"
-            android:textSize="12sp"
-            android:visibility="gone" />
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
 
-        <!-- Action buttons (single-line, never clipped) -->
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Профиль AmneziaWG (VPN)"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp" />
+
+                    <TextView
+                        android:id="@+id/tvProfileName"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="Не выбран"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvProfileMeta"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="@string/hint_no_profiles"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Сменить ›"
+                    android:textColor="@color/accent_primary"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Action buttons -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -169,12 +205,12 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="20dp"
-            android:text="Модули и быстрые действия"
+            android:text="Активные модули (можно отключать по одному)"
             android:textColor="@color/text_secondary"
             android:textSize="12sp"
             android:textStyle="bold" />
 
-        <!-- Clickable module rows -->
+        <!-- Telegram card -->
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/cardModTg"
             android:layout_width="match_parent"
@@ -214,7 +250,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="Нажмите, чтобы открыть прокси в Telegram"
+                        android:text="WS + CF Worker • работает даже без VPN"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp" />
                 </LinearLayout>
@@ -230,6 +266,7 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
+        <!-- DPI card -->
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/cardModDpi"
             android:layout_width="match_parent"
@@ -259,7 +296,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Обход DPI (ciadpi)"
+                        android:text="YouTube и Roblox (ciadpi)"
                         android:textColor="@color/text_primary"
                         android:textSize="14sp"
                         android:textStyle="bold" />
@@ -269,7 +306,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="YouTube и Roblox • нажмите для настройки"
+                        android:text="Быстрее VPN; если тормозит — переключи на AWG"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp" />
                 </LinearLayout>
@@ -285,6 +322,7 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
+        <!-- AWG + DoH card -->
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/cardModAwg"
             android:layout_width="match_parent"
@@ -324,7 +362,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="VPN-туннель и шифрование DNS"
+                        android:text="VPN для Claude/Gemini и шифрованный DNS"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp" />
                 </LinearLayout>
