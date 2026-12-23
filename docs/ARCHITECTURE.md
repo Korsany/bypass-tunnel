@@ -29,13 +29,12 @@
   - Ориентир дизайна: **WG Tunnel** (flat dark charcoal + muted sage/teal-green акценты, крупные rounded свитчеры, outlined text fields, чипы, 4 вкладки в нижнем баре: Главная / Auto-tunnel / Pro / Справка).
 
 ## Инструменты на машине
-- Есть: `java 21`, `gcc`, `clang`, `git`, `ANDROID_HOME=/opt/android-sdk` (`ndk`, `cmake`, `platforms`, `build-tools`, `platform-tools`, `cmdline-tools`).
-- Нужно поставить: `go`, `gomobile` (для сборки `.aar` / `c-shared` ядра).
+- Есть: `java 21`, `go 1.27.5` (`~/.local/go`), `gomobile` / `gobind`, `gcc`, `clang`, `git`, `ANDROID_HOME=/opt/android-sdk` (`ndk 28.2.13676358`, `cmake`, `platforms`, `build-tools`, `platform-tools`, `cmdline-tools`).
 
 ## Этапы
 0. Скелет проекта (готово).
-1. Поставить `go` + `gomobile`, собрать `core.aar`, поднять `VpnService` + `amneziawg-go` (импорт `awg-configs.zip`).
-2. `tg-ws-proxy` + `DoH`.
-3. `ciadpi` через CGo + пресеты стратегий под `strategies.list`.
-4. `Auto-Probe` + `Policy Router` (TG / YouTube / Claude / Gemini).
-5. Material 3 UI (Simple + Auto-tunnel + Pro), оптимизация размера APK.
+1. `go` + `gomobile`, `core.aar`, `VpnService` + `amneziawg-go/v3` (импорт `.conf` / `.zip`) — готово.
+2. `tg-ws-proxy` + `DoH` (stdlib Go, `protect(fd)`) — готово.
+3. `ciadpi` v17.3 через CGo + пресеты стратегий под `strategies.list` — готово (`core.aar` ~3.2 МБ на `arm64-v8a`).
+4. `Auto-Probe` + `Policy Router` (TG / YouTube / Claude / Gemini / Roblox) — готово.
+5. Material 3 UI (4 вкладки: Главная / Auto-tunnel / Pro / Справка), связка сервисов — готово. Дальше: финальная сборка APK, проверка размера (`R8`, `arm64-v8a`) и тест на устройстве.
