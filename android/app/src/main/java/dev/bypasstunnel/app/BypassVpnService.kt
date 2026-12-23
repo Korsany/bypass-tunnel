@@ -66,7 +66,8 @@ class BypassVpnService : VpnService() {
     private fun startAll(sourcePath: String?, isZip: Boolean, profileName: String) {
         try {
             runCatching { Core.stop() }
-            val settings = SettingsStore(this).load()
+            val settingsStore = SettingsStore(this)
+            val settings = settingsStore.load()
             val protector = Protector { fd -> protect(fd.toInt()) }
 
             // Apply routing policy first.
@@ -89,7 +90,8 @@ class BypassVpnService : VpnService() {
 
             var tgwsLink = ""
             if (settings.enableTgws) {
-                tgwsLink = Core.startTGWS(settings.tgwsAddr, "", settings.tgwsCfWorkers, protector)
+                val secret = settingsStore.getOrCreateTgwsSecret()
+                tgwsLink = Core.startTGWS(settings.tgwsAddr, secret, settings.tgwsCfWorkers, protector)
             }
 
             var dpiActivePreset = ""

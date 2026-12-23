@@ -45,6 +45,18 @@ class SettingsStore(context: Context) {
         autoStart = prefs.getBoolean("auto_start", false),
     )
 
+    fun getOrCreateTgwsSecret(): String {
+        val existing = prefs.getString("tgws_secret", "").orEmpty().trim()
+        if (existing.length == 32 && existing.all { it in '0'..'9' || it in 'a'..'f' }) {
+            return existing
+        }
+        val bytes = ByteArray(16)
+        java.security.SecureRandom().nextBytes(bytes)
+        val hex = bytes.joinToString("") { "%02x".format(it) }
+        prefs.edit().putString("tgws_secret", hex).apply()
+        return hex
+    }
+
     fun save(settings: AppSettings) {
         prefs.edit()
             .putString("routing_mode", settings.routingMode)
