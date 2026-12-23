@@ -1,18 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Solid dark charcoal + muted teal/green palette (WG Tunnel Material 3 reference) -->
-    <color name="bg_surface">#181C1B</color>
-    <color name="bg_card">#202624</color>
-    <color name="bg_nav">#141817</color>
-    <color name="divider">#2C3331</color>
+    <!-- Unified solid dark charcoal + muted teal palette (no purple accents) -->
+    <color name="bg_surface">#121615</color>
+    <color name="bg_card">#1A201F</color>
+    <color name="bg_card_elevated">#212927</color>
+    <color name="bg_nav">#101413</color>
+    <color name="divider">#2A3331</color>
 
-    <color name="accent_primary">#80CBC4</color>
-    <color name="accent_primary_container">#1F3B38</color>
-    <color name="accent_on_primary">#10201E</color>
+    <color name="accent_primary">#78C6BE</color>
+    <color name="accent_primary_container">#1E3835</color>
+    <color name="accent_on_primary">#0D1B1A</color>
 
     <color name="text_primary">#E8EEEC</color>
-    <color name="text_secondary">#9BA6A2</color>
+    <color name="text_secondary">#95A3A0</color>
 
-    <color name="status_active">#66BB6A</color>
+    <color name="status_active">#78C6BE</color>
+    <color name="status_ok">#66BB6A</color>
     <color name="status_error">#E57373</color>
 </resources>

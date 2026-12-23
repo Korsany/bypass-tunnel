@@ -77,6 +77,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    fun openTab(itemId: Int) {
+        binding.bottomNav.selectedItemId = itemId
+    }
+
     private fun switchTab(fragment: Fragment) {
         supportFragmentManager.beginTransaction()
             .replace(R.id.fragmentContainer, fragment)

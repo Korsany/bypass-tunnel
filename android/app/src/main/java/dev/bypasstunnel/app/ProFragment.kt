@@ -68,17 +68,26 @@ class ProFragment : Fragment() {
         val text = runCatching {
             val policy = JSONObject(Core.getPolicyJSON(mode))
             val services = policy.optJSONArray("services")
+            val defaultAction = actionLabel(policy.optString("default_action"))
             buildString {
-                appendLine("mode = ${policy.optString("mode")} | default = ${policy.optString("default_action")}")
                 if (services != null) {
                     for (i in 0 until services.length()) {
                         val s = services.getJSONObject(i)
-                        appendLine("• ${s.optString("title").padEnd(10)} -> ${s.optString("action")}")
+                        appendLine("${s.optString("title").padEnd(10)} → ${actionLabel(s.optString("action"))}")
                     }
                 }
+                append("Остальное  → $defaultAction")
             }.trim()
         }.getOrElse { "Ошибка политики: ${it.message}" }
         binding.tvPolicyPreview.text = text
+    }
+
+    private fun actionLabel(action: String): String = when (action) {
+        "tgws" -> "tg-ws-proxy"
+        "dpi" -> "ciadpi (DPI)"
+        "awg" -> "AmneziaWG (VPN)"
+        "direct" -> "напрямую"
+        else -> action
     }
 
     override fun onDestroyView() {
