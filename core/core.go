@@ -13,6 +13,7 @@ import (
 	"bypass-tunnel/core/pkg/awg"
 	"bypass-tunnel/core/pkg/config"
 	"bypass-tunnel/core/pkg/doh"
+	"bypass-tunnel/core/pkg/dpi"
 	"bypass-tunnel/core/pkg/tgws"
 )
 
@@ -33,11 +34,12 @@ type ProfileInfo struct {
 
 var (
 	mu       sync.RWMutex
-	tunnel   = &awg.Tunnel{}
-	dohSrv   *doh.Resolver
-	tgwsSrv  *tgws.Proxy
-	mode     = "idle"
-	profile  = ""
+	tunnel    = &awg.Tunnel{}
+	dpiEngine = &dpi.Engine{}
+	dohSrv    *doh.Resolver
+	tgwsSrv   *tgws.Proxy
+	mode      = "idle"
+	profile   = ""
 )
 
 // ParseAwgConfigJSON parses an AmneziaWG .conf text and returns its ProfileInfo as JSON.
@@ -277,9 +279,46 @@ func TGWSProxyLink() string {
 	return srv.ProxyLink()
 }
 
-// Stop shuts down active tunnels, DoH, and tg-ws-proxy services and resets engine state.
+// StartDPI starts the embedded ciadpi SOCKS5 DPI-desync proxy on listenAddr (default "127.0.0.1:1080").
+// presetOrArgs accepts a preset ID from DPIPresetsJSON() or custom ciadpi CLI flags.
+// socketDir should be a writable cache directory on Android for the protect(fd) Unix socket.
+func StartDPI(listenAddr, presetOrArgs, socketDir string, protector Protector) error {
+	var protectFn dpi.ProtectFunc
+	if protector != nil {
+		protectFn = protector.Protect
+	}
+	return dpiEngine.Start(listenAddr, presetOrArgs, socketDir, protectFn)
+}
+
+// StopDPI shuts down the embedded ciadpi proxy.
+func StopDPI() {
+	dpiEngine.Stop()
+}
+
+// IsDPIRunning reports whether ciadpi is currently running.
+func IsDPIRunning() bool {
+	return dpiEngine.IsRunning()
+}
+
+// DPIActivePreset returns the active ciadpi preset ID or "custom".
+func DPIActivePreset() string {
+	return dpiEngine.ActivePreset()
+}
+
+// DPIListenAddr returns the SOCKS5 listen address of the active ciadpi proxy.
+func DPIListenAddr() string {
+	return dpiEngine.ListenAddr()
+}
+
+// DPIPresetsJSON returns the built-in ciadpi strategy presets as JSON.
+func DPIPresetsJSON() (string, error) {
+	return dpi.PresetsJSON()
+}
+
+// Stop shuts down active tunnels, DPI proxy, DoH, and tg-ws-proxy services and resets engine state.
 func Stop() error {
 	tunnel.Stop()
+	StopDPI()
 	StopTGWS()
 	StopDoH()
 	mu.Lock()
