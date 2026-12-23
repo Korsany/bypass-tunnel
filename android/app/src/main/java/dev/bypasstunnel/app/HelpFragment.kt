@@ -23,6 +23,9 @@ class HelpFragment : Fragment() {
         return binding.root
     }
 
+    private var easterTaps = 0
+    private var lastTapMs = 0L
+
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         binding.btnCopyWorkerCode.setOnClickListener {
             val cm = requireContext().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -35,6 +38,18 @@ class HelpFragment : Fragment() {
                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(FLOWSEAL_GUIDE_URL)))
             }.onFailure {
                 Toast.makeText(requireContext(), "Не удалось открыть браузер", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        binding.tvEngineInfo.setOnClickListener {
+            val now = System.currentTimeMillis()
+            easterTaps = if (now - lastTapMs <= 1500L) easterTaps + 1 else 1
+            lastTapMs = now
+            if (easterTaps >= 5) {
+                easterTaps = 0
+                runCatching {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(FRUIT_NINJA_URL)))
+                }
             }
         }
     }
@@ -59,6 +74,8 @@ class HelpFragment : Fragment() {
     companion object {
         private const val FLOWSEAL_GUIDE_URL =
             "https://github.com/Flowseal/tg-ws-proxy/blob/main/docs/RU/CfWorker.md"
+        private const val FRUIT_NINJA_URL =
+            "https://github.com/Korsany/fruit-ninja-rust"
 
         private const val FLOWSEAL_WORKER_JS = """import { connect } from "cloudflare:sockets";
 
