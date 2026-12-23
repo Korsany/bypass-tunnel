@@ -21,10 +21,7 @@ data class AwgProfile(
 ) {
     fun displayName(): String = name.removeSuffix(".conf")
 
-    fun summaryLine(): String {
-        val dnsStr = if (dns.isNotEmpty()) dns.joinToString(", ") else "auto"
-        return "$awgVersion • $endpoint • DNS: $dnsStr"
-    }
+    fun summaryLine(): String = ""
 }
 
 class ProfileStore(context: Context) {

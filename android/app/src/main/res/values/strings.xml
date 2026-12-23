@@ -9,8 +9,8 @@
     <string name="action_import">Импорт</string>
     <string name="action_probe">Проверить</string>
     <string name="action_autoselect_dpi">Автоподбор стратегии</string>
-    <string name="action_copy_tg_link">Копировать ссылку</string>
-    <string name="action_open_tg_link">Открыть в Telegram</string>
+    <string name="action_copy_tg_link">Копировать</string>
+    <string name="action_open_tg_link">Открыть TG</string>
     <string name="action_save">Сохранить</string>
     <string name="hint_no_profiles">Сначала импортируйте .conf или .zip профиль</string>
     <string name="label_profile">Профиль VPN (AmneziaWG)</string>
@@ -28,9 +28,11 @@
     <string name="help_awg_title">1. AmneziaWG (VPN)</string>
     <string name="help_awg_body">Весь трафик (или Claude / Gemini в режиме Smart) идёт через зашифрованный туннель. Импортируйте .conf или .zip архив — поддерживаются v1 / v1.5 / v2 (Jc/Jmin/Jmax, S1..S4, H1..H4, I1..I5).</string>
     <string name="help_tg_title">2. Telegram (tg-ws-proxy)</string>
-    <string name="help_tg_body">После включения нажмите «Открыть в Telegram» на вкладке «Главная» или «Модули». Telegram сам предложит подключить локальный прокси 127.0.0.1:1443 (MTProto через WebSocket).</string>
+    <string name="help_tg_body">После включения нажмите «Открыть TG» на вкладке «Главная» или «Модули». Telegram сам предложит подключить локальный прокси 127.0.0.1:1443 (MTProto через WebSocket).</string>
     <string name="help_dpi_title">3. YouTube и Roblox (ciadpi)</string>
     <string name="help_dpi_body">Работает без root как локальный SOCKS5-прокси (127.0.0.1:1080). Нажмите «Автоподбор стратегии», чтобы автоматически проверить пресеты из strategies.list.</string>
     <string name="help_doh_title">4. Защищённый DNS (DoH)</string>
     <string name="help_doh_body">Поднимается на 127.0.0.1:5335, шифрует DNS-запросы через HTTPS (Cloudflare / Google) с кэшем и автоматическим fallback.</string>
+    <string name="help_cf_title">5. Свой Cloudflare Worker</string>
+    <string name="help_cf_body">Нужен как запасной релей для Telegram, когда прямой kws*.web.telegram.org режется.\n\n1. Зайди на dash.cloudflare.com → Workers &amp; Pages → Create Worker.\n2. Нажми Deploy, затем Edit code.\n3. Вставь WS-релей из репозитория Flowseal/tg-ws-proxy (или DoH-релей worker-doh.js из zapret-stable для /dns-query).\n4. Сохрани и скопируй домен вида name.user.workers.dev (без https:// и слэша).\n5. Вставь его во вкладку «Модули» → Telegram → CF Worker, нажми «Сохранить» и переподключи туннель.\n\nЕсли нужен свой домен поверх Cloudflare DNS — можно привязать Custom Domain в настройках воркера.</string>
 </resources>

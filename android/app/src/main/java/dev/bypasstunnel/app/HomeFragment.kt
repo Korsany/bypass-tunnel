@@ -166,9 +166,10 @@ class HomeFragment : Fragment() {
         if (profile == null) {
             binding.tvProfileName.text = "Не выбран"
             binding.tvProfileMeta.text = getString(R.string.hint_no_profiles)
+            binding.tvProfileMeta.visibility = View.VISIBLE
         } else {
             binding.tvProfileName.text = profile.displayName()
-            binding.tvProfileMeta.text = profile.summaryLine()
+            binding.tvProfileMeta.visibility = View.GONE
         }
     }
 

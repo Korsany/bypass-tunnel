@@ -184,16 +184,18 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
-                    android:hint="Cloudflare Worker домен (опционально, через запятую)"
+                    android:hint="CF Worker (опционально)"
                     app:boxStrokeColor="@color/accent_primary"
-                    app:hintTextColor="@color/accent_primary">
+                    app:hintTextColor="@color/accent_primary"
+                    app:placeholderText="my-worker.username.workers.dev"
+                    app:placeholderTextColor="@color/text_secondary">
 
                     <com.google.android.material.textfield.TextInputEditText
                         android:id="@+id/etTgwsWorkers"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:fontFamily="monospace"
-                        android:hint="my-worker.username.workers.dev"
+                        android:singleLine="true"
                         android:textColor="@color/text_primary"
                         android:textSize="13sp" />
                 </com.google.android.material.textfield.TextInputLayout>

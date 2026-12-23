@@ -157,7 +157,7 @@ class AutoTunnelFragment : Fragment() {
         binding.tvAwgCurrent.text = if (current == null) {
             "Профиль не выбран. Нужен для Claude/Gemini и если DPI не спасает YouTube."
         } else {
-            "Выбран: ${current.displayName()} (${current.summaryLine()})\nДля YouTube DPI быстрее; AWG стабильнее при сильной блокировке."
+            "Выбран: ${current.displayName()}\nДля YouTube DPI быстрее; AWG стабильнее при сильной блокировке."
         }
     }
 
