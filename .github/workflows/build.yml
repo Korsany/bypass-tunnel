@@ -1,0 +1,132 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'scripts/build_colab.ipynb'
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_NDK_VERSION: 28.2.13676358
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Go 1.27.5
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: core/go.sum
+
+      - name: Install Android SDK components
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses >/dev/null
+          set -o pipefail
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
+            "platform-tools" \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "ndk;${ANDROID_NDK_VERSION}"
+
+      - name: Cache gomobile tools
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/go/bin/gomobile
+            ~/go/bin/gobind
+          key: ${{ runner.os }}-gomobile-go1.27.5-v1
+
+      - name: Install gomobile
+        run: |
+          if [ ! -x "$HOME/go/bin/gomobile" ]; then
+            go install golang.org/x/mobile/cmd/gomobile@latest
+            go install golang.org/x/mobile/cmd/gobind@latest
+            gomobile init
+          fi
+
+      - name: Build core.aar (arm64-v8a)
+        working-directory: core
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/${ANDROID_NDK_VERSION}"
+          mkdir -p ../android/app/libs
+          go build ./...
+          go vet ./...
+          gomobile bind -target=android/arm64 -androidapi=24 -ldflags="-s -w" -o ../android/app/libs/core.aar .
+          ls -lh ../android/app/libs/core.aar
+
+      - name: Decode release keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > android/app/bypass-release.jks
+            cat > android/keystore.properties <<EOF
+          storeFile=bypass-release.jks
+          storePassword=${KEYSTORE_PASSWORD}
+          keyAlias=${KEY_ALIAS}
+          keyPassword=${KEY_PASSWORD}
+          EOF
+            echo "Using release signing keystore"
+          else
+            echo "Keystore secrets missing; falling back to debug signing"
+          fi
+
+      - name: Set up Gradle 8.14
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14'
+
+      - name: Build release APK
+        working-directory: android
+        run: |
+          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+          gradle assembleRelease --no-daemon
+          APK_IN="app/build/outputs/apk/release/app-release.apk"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            OUT_NAME="BypassTunnel-${GITHUB_REF_NAME}.apk"
+          else
+            OUT_NAME="BypassTunnel-${GITHUB_SHA::7}.apk"
+          fi
+          mkdir -p dist
+          cp "$APK_IN" "dist/$OUT_NAME"
+          echo "APK_PATH=android/dist/$OUT_NAME" >> "$GITHUB_ENV"
+          echo "APK_NAME=$OUT_NAME" >> "$GITHUB_ENV"
+          ls -lh "dist/$OUT_NAME"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.APK_NAME }}
+          path: ${{ env.APK_PATH }}
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ env.APK_PATH }}
+          generate_release_notes: true
