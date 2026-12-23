@@ -14,6 +14,8 @@ import (
 	"bypass-tunnel/core/pkg/config"
 	"bypass-tunnel/core/pkg/doh"
 	"bypass-tunnel/core/pkg/dpi"
+	"bypass-tunnel/core/pkg/probe"
+	"bypass-tunnel/core/pkg/router"
 	"bypass-tunnel/core/pkg/tgws"
 )
 
@@ -38,6 +40,7 @@ var (
 	dpiEngine = &dpi.Engine{}
 	dohSrv    *doh.Resolver
 	tgwsSrv   *tgws.Proxy
+	policy    = router.DefaultPolicy("smart")
 	mode      = "idle"
 	profile   = ""
 )
@@ -313,6 +316,108 @@ func DPIListenAddr() string {
 // DPIPresetsJSON returns the built-in ciadpi strategy presets as JSON.
 func DPIPresetsJSON() (string, error) {
 	return dpi.PresetsJSON()
+}
+
+// GetPolicyJSON returns a default routing policy JSON for mode ("smart", "awg_all", "dpi_only").
+func GetPolicyJSON(policyMode string) (string, error) {
+	return router.DefaultPolicy(policyMode).ToJSON()
+}
+
+// SetPolicyJSON replaces the active routing policy from JSON.
+func SetPolicyJSON(policyJSON string) error {
+	p, err := router.ParsePolicyJSON(policyJSON)
+	if err != nil {
+		return err
+	}
+	mu.Lock()
+	policy = p
+	mu.Unlock()
+	return nil
+}
+
+// CurrentPolicyJSON returns the active routing policy as JSON.
+func CurrentPolicyJSON() (string, error) {
+	mu.RLock()
+	p := policy
+	mu.RUnlock()
+	return p.ToJSON()
+}
+
+// RouteDecision evaluates the active routing policy for a domain, IP, or Android package name.
+func RouteDecision(domain, ip, pkg string) string {
+	mu.RLock()
+	p := policy
+	mu.RUnlock()
+	return string(p.Decide(domain, ip, pkg))
+}
+
+// AppsForActionJSON returns a JSON array of Android package names assigned to action.
+func AppsForActionJSON(action string) (string, error) {
+	mu.RLock()
+	p := policy
+	mu.RUnlock()
+	data, err := json.Marshal(p.AppsForAction(router.Action(action)))
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
+}
+
+// ProbeServicesJSON probes default services (YouTube, TG, Claude, Gemini, Roblox)
+// directly or through socks5Addr, returning a JSON array of probe.Result.
+func ProbeServicesJSON(socks5Addr string, timeoutMs int, protector Protector) (string, error) {
+	var protectFn probe.ProtectFunc
+	if protector != nil {
+		protectFn = protector.Protect
+	}
+	timeout := time.Duration(timeoutMs) * time.Millisecond
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+	results := probe.ProbeAll(context.Background(), probe.DefaultTargets, strings.TrimSpace(socks5Addr), timeout, protectFn)
+	data, err := json.Marshal(results)
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
+}
+
+// AutoSelectDPIJSON tests built-in ciadpi presets through listenAddr, keeps the best preset running,
+// and returns JSON {"winner":"...","reports":[...]}.
+func AutoSelectDPIJSON(listenAddr, socketDir string, timeoutMs int, protector Protector) (string, error) {
+	var protectFn dpi.ProtectFunc
+	if protector != nil {
+		protectFn = protector.Protect
+	}
+	timeout := time.Duration(timeoutMs) * time.Millisecond
+	if timeout <= 0 {
+		timeout = 4 * time.Second
+	}
+	winner, reports, err := probe.AutoSelectDPIPreset(
+		context.Background(),
+		dpiEngine,
+		listenAddr,
+		socketDir,
+		protectFn,
+		probe.DefaultDPITargets,
+		timeout,
+	)
+	payload := struct {
+		Winner  string               `json:"winner"`
+		Reports []probe.PresetReport `json:"reports"`
+		Error   string               `json:"error,omitempty"`
+	}{
+		Winner:  winner,
+		Reports: reports,
+	}
+	if err != nil {
+		payload.Error = err.Error()
+	}
+	data, mErr := json.Marshal(payload)
+	if mErr != nil {
+		return "", mErr
+	}
+	return string(data), err
 }
 
 // Stop shuts down active tunnels, DPI proxy, DoH, and tg-ws-proxy services and resets engine state.
