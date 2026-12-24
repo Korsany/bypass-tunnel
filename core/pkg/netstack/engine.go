@@ -1,0 +1,611 @@
+package netstack
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/netip"
+	"os"
+	"sync"
+	"syscall"
+	"time"
+
+	"bypass-tunnel/core/pkg/router"
+	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/buffer"
+	"gvisor.dev/gvisor/pkg/tcpip"
+	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
+	"gvisor.dev/gvisor/pkg/tcpip/header"
+	"gvisor.dev/gvisor/pkg/tcpip/link/channel"
+	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
+	"gvisor.dev/gvisor/pkg/tcpip/network/ipv6"
+	"gvisor.dev/gvisor/pkg/tcpip/stack"
+	"gvisor.dev/gvisor/pkg/tcpip/transport/icmp"
+	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
+	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
+	"gvisor.dev/gvisor/pkg/waiter"
+)
+
+const (
+	nicID          tcpip.NICID = 1
+	defaultMTU     uint32      = 1400
+	tcpSendBufSize             = 256 * 1024
+	tcpRecvBufSize             = 256 * 1024
+)
+
+// ProtectFunc marks an outbound OS socket fd so Android bypasses the VPN TUN interface.
+type ProtectFunc func(fd int) bool
+
+// AppResolver resolves the Android package name (or "uid:N") owning a socket 4-tuple.
+type AppResolver func(proto int, srcIP string, srcPort int, dstIP string, dstPort int) string
+
+// Config wires the unified gVisor router to live local modules.
+type Config struct {
+	TunFD       int
+	MTU         int
+	Protect     ProtectFunc
+	AppResolver AppResolver
+	Logger      *FlowLogger
+	Policy      func() router.Policy
+	Caps        func() router.FlowCaps
+	// DialTCPAWG dials TCP through the active AWG netstack tunnel.
+	DialTCPAWG func(ctx context.Context, addr netip.AddrPort) (net.Conn, error)
+	// DialUDPAWG dials UDP through the active AWG netstack tunnel.
+	DialUDPAWG func(raddr netip.AddrPort) (net.PacketConn, error)
+	// DPIAddr returns the active ciadpi SOCKS5 address (e.g. "127.0.0.1:1080") or empty.
+	DPIAddr func() string
+	// DoHAddr returns the active local DoH UDP stub address (e.g. "127.0.0.1:5335") or empty.
+	DoHAddr func() string
+	// ResolveAIDNS resolves DNS wire queries strictly for AI domains (never used for other domains).
+	ResolveAIDNS func(ctx context.Context, query []byte) ([]byte, error)
+	// UpstreamDNS is the fallback DNS server IP:port when DoH is disabled (default "1.1.1.1:53").
+	UpstreamDNS string
+}
+
+// Engine owns the Android TUN fd and runs a gVisor TCP/UDP stack routing every flow per policy.
+type Engine struct {
+	cfg      Config
+	tunFile  *os.File
+	stack    *stack.Stack
+	ep       *channel.Endpoint
+	dnsCache *ReverseDNSCache
+	logger   *FlowLogger
+
+	mu      sync.Mutex
+	closed  bool
+	cancel  context.CancelFunc
+	ctx     context.Context
+	wg      sync.WaitGroup
+}
+
+// Start attaches a gVisor netstack to cfg.TunFD (taking ownership of the fd) and begins routing packets.
+func Start(cfg Config) (*Engine, error) {
+	if cfg.TunFD < 0 {
+		return nil, errors.New("invalid tun fd")
+	}
+	if cfg.MTU < 576 || cfg.MTU > 9000 {
+		cfg.MTU = int(defaultMTU)
+	}
+	if cfg.UpstreamDNS == "" {
+		cfg.UpstreamDNS = "1.1.1.1:53"
+	}
+	logger := cfg.Logger
+	if logger == nil {
+		logger = NewFlowLogger(250)
+	}
+
+	// Ensure blocking mode isn't stuck in non-blocking loop issues with os.File.
+	_ = unix.SetNonblock(cfg.TunFD, false)
+	tunFile := os.NewFile(uintptr(cfg.TunFD), "bypass-tun")
+
+	s := stack.New(stack.Options{
+		NetworkProtocols: []stack.NetworkProtocolFactory{
+			ipv4.NewProtocol,
+			ipv6.NewProtocol,
+		},
+		TransportProtocols: []stack.TransportProtocolFactory{
+			tcp.NewProtocol,
+			udp.NewProtocol,
+			icmp.NewProtocol4,
+			icmp.NewProtocol6,
+		},
+	})
+
+	ep := channel.New(512, uint32(cfg.MTU), "")
+	if err := s.CreateNIC(nicID, ep); err != nil {
+		_ = tunFile.Close()
+		s.Close()
+		return nil, fmt.Errorf("create gvisor NIC: %s", err)
+	}
+
+	// Promiscuous + spoofing lets gVisor accept packets destined to any IP (transparent proxy).
+	if err := s.SetPromiscuousMode(nicID, true); err != nil {
+		_ = tunFile.Close()
+		s.Close()
+		return nil, fmt.Errorf("set promiscuous: %s", err)
+	}
+	if err := s.SetSpoofing(nicID, true); err != nil {
+		_ = tunFile.Close()
+		s.Close()
+		return nil, fmt.Errorf("set spoofing: %s", err)
+	}
+
+	// Add default routes inside gVisor so all outbound replies flow back to the TUN channel.
+	s.SetRouteTable([]tcpip.Route{
+		{Destination: header.IPv4EmptySubnet, NIC: nicID},
+		{Destination: header.IPv6EmptySubnet, NIC: nicID},
+	})
+
+	// Reasonable TCP buffer sizing & SACK for mobile throughput.
+	sack := tcpip.TCPSACKEnabled(true)
+	_ = s.SetTransportProtocolOption(tcp.ProtocolNumber, &sack)
+	s.SetTransportProtocolOption(tcp.ProtocolNumber, &tcpip.TCPReceiveBufferSizeRangeOption{
+		Min:     4 * 1024,
+		Default: tcpRecvBufSize,
+		Max:     4 * 1024 * 1024,
+	})
+	s.SetTransportProtocolOption(tcp.ProtocolNumber, &tcpip.TCPSendBufferSizeRangeOption{
+		Min:     4 * 1024,
+		Default: tcpSendBufSize,
+		Max:     4 * 1024 * 1024,
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	e := &Engine{
+		cfg:      cfg,
+		tunFile:  tunFile,
+		stack:    s,
+		ep:       ep,
+		dnsCache: NewReverseDNSCache(),
+		logger:   logger,
+		ctx:      ctx,
+		cancel:   cancel,
+	}
+
+	// Register TCP & UDP forwarders.
+	tcpFwd := tcp.NewForwarder(s, 0, 256, e.handleTCP)
+	s.SetTransportProtocolHandler(tcp.ProtocolNumber, tcpFwd.HandlePacket)
+
+	udpFwd := udp.NewForwarder(s, e.handleUDP)
+	s.SetTransportProtocolHandler(udp.ProtocolNumber, udpFwd.HandlePacket)
+
+	e.wg.Add(2)
+	go e.tunToStack()
+	go e.stackToTun()
+
+	return e, nil
+}
+
+// Stop closes the TUN fd, cancels active flows, and tears down gVisor.
+func (e *Engine) Stop() {
+	e.mu.Lock()
+	if e.closed {
+		e.mu.Unlock()
+		return
+	}
+	e.closed = true
+	e.mu.Unlock()
+
+	e.cancel()
+	e.ep.Close()
+	_ = e.tunFile.Close()
+	e.stack.Close()
+	e.wg.Wait()
+}
+
+// Logger returns the engine's FlowLogger.
+func (e *Engine) Logger() *FlowLogger {
+	return e.logger
+}
+
+func (e *Engine) tunToStack() {
+	defer e.wg.Done()
+	buf := make([]byte, e.cfg.MTU+64)
+	for {
+		n, err := e.tunFile.Read(buf)
+		if err != nil {
+			if e.isClosed() {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+			continue
+		}
+		if n < 20 {
+			continue
+		}
+		version := buf[0] >> 4
+		var proto tcpip.NetworkProtocolNumber
+		switch version {
+		case 4:
+			proto = ipv4.ProtocolNumber
+		case 6:
+			proto = ipv6.ProtocolNumber
+		default:
+			continue
+		}
+		pkt := stack.NewPacketBuffer(stack.PacketBufferOptions{
+			Payload: buffer.MakeWithData(append([]byte(nil), buf[:n]...)),
+		})
+		e.ep.InjectInbound(proto, pkt)
+		pkt.DecRef()
+	}
+}
+
+func (e *Engine) stackToTun() {
+	defer e.wg.Done()
+	for {
+		pkt := e.ep.ReadContext(e.ctx)
+		if pkt == nil {
+			return
+		}
+		view := pkt.ToView()
+		_, _ = e.tunFile.Write(view.AsSlice())
+		view.Release()
+		pkt.DecRef()
+	}
+}
+
+func (e *Engine) isClosed() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.closed
+}
+
+func (e *Engine) resolveApp(proto int, srcAddr tcpip.Address, srcPort uint16, dstAddr tcpip.Address, dstPort uint16) string {
+	if e.cfg.AppResolver == nil {
+		return ""
+	}
+	return e.cfg.AppResolver(proto, srcAddr.String(), int(srcPort), dstAddr.String(), int(dstPort))
+}
+
+func (e *Engine) protectedDialTCP(ctx context.Context, addr string) (net.Conn, error) {
+	d := net.Dialer{
+		Timeout: 10 * time.Second,
+		Control: func(network, address string, c syscall.RawConn) error {
+			if e.cfg.Protect == nil {
+				return nil
+			}
+			var protectErr error
+			if err := c.Control(func(fd uintptr) {
+				if !e.cfg.Protect(int(fd)) {
+					protectErr = errors.New("VpnService.protect failed")
+				}
+			}); err != nil {
+				return err
+			}
+			return protectErr
+		},
+	}
+	return d.DialContext(ctx, "tcp", addr)
+}
+
+func (e *Engine) protectedDialUDP(raddr string) (net.Conn, error) {
+	d := net.Dialer{
+		Timeout: 5 * time.Second,
+		Control: func(network, address string, c syscall.RawConn) error {
+			if e.cfg.Protect == nil {
+				return nil
+			}
+			var protectErr error
+			if err := c.Control(func(fd uintptr) {
+				if !e.cfg.Protect(int(fd)) {
+					protectErr = errors.New("VpnService.protect failed")
+				}
+			}); err != nil {
+				return err
+			}
+			return protectErr
+		},
+	}
+	return d.DialContext(e.ctx, "udp", raddr)
+}
+
+func (e *Engine) handleTCP(r *tcp.ForwarderRequest) {
+	id := r.ID()
+	if id.LocalPort == 853 && id.LocalAddress.String() == "10.0.0.1" {
+		r.Complete(true)
+		return
+	}
+	var wq waiter.Queue
+	ep, err := r.CreateEndpoint(&wq)
+	if err != nil {
+		r.Complete(true)
+		return
+	}
+	r.Complete(false)
+
+	clientConn := gonet.NewTCPConn(&wq, ep)
+	go e.serveTCP(clientConn, id)
+}
+
+func (e *Engine) serveTCP(clientConn net.Conn, id stack.TransportEndpointID) {
+	defer clientConn.Close()
+
+	dstIP, ok := netip.AddrFromSlice(id.LocalAddress.AsSlice())
+	if !ok {
+		return
+	}
+	dstIP = dstIP.Unmap()
+	dstPort := id.LocalPort
+	dstAddrPort := netip.AddrPortFrom(dstIP, dstPort)
+	dstStr := dstAddrPort.String()
+
+	// Peek initial payload (up to 4KB, short deadline) for TLS SNI / HTTP Host.
+	_ = clientConn.SetReadDeadline(time.Now().Add(400 * time.Millisecond))
+	firstBuf := make([]byte, 4096)
+	firstN, _ := clientConn.Read(firstBuf)
+	_ = clientConn.SetReadDeadline(time.Time{})
+
+	var firstPayload []byte
+	if firstN > 0 {
+		firstPayload = firstBuf[:firstN]
+	}
+
+	domain := SniffHost(firstPayload)
+	if domain == "" {
+		domain = e.dnsCache.Lookup(dstIP)
+	}
+	app := e.resolveApp(unix.IPPROTO_TCP, id.RemoteAddress, id.RemotePort, id.LocalAddress, id.LocalPort)
+
+	pol := e.cfg.Policy()
+	caps := e.cfg.Caps()
+	dec := pol.DecideFlow(domain, dstIP.String(), dstPort, "tcp", app, caps)
+
+	if dec.Action == router.ActionBlock {
+		e.logger.Add("tcp", app, domain, dstStr, "block", dec.Reason)
+		return
+	}
+
+	dialCtx, cancel := context.WithTimeout(e.ctx, 12*time.Second)
+	defer cancel()
+
+	var upstream net.Conn
+	var dialErr error
+	actualRoute := string(dec.Action)
+	actualReason := dec.Reason
+
+	switch dec.Action {
+	case router.ActionDPI:
+		dpiAddr := ""
+		if e.cfg.DPIAddr != nil {
+			dpiAddr = e.cfg.DPIAddr()
+		}
+		if dpiAddr != "" {
+			upstream, dialErr = dialSOCKS5(dialCtx, dpiAddr, domain, dstPort, dstIP)
+		} else {
+			dialErr = errors.New("ciadpi addr empty")
+		}
+		if dialErr != nil && caps.AWGEnabled && e.cfg.DialTCPAWG != nil {
+			actualRoute = "awg"
+			actualReason = dec.Reason + "-dpi-fail->awg"
+			upstream, dialErr = e.cfg.DialTCPAWG(dialCtx, dstAddrPort)
+		}
+	case router.ActionAWG:
+		if e.cfg.DialTCPAWG != nil {
+			upstream, dialErr = e.cfg.DialTCPAWG(dialCtx, dstAddrPort)
+		} else {
+			dialErr = errors.New("AWG dialer unavailable")
+		}
+	default:
+		// direct (also used for AI list and blacklist)
+		actualRoute = "direct"
+		upstream, dialErr = e.protectedDialTCP(dialCtx, dstStr)
+	}
+
+	if dialErr != nil {
+		e.logger.Add("tcp", app, domain, dstStr, actualRoute, actualReason+":err")
+		return
+	}
+	defer upstream.Close()
+
+	e.logger.Add("tcp", app, domain, dstStr, actualRoute, actualReason)
+
+	if len(firstPayload) > 0 {
+		if _, err := upstream.Write(firstPayload); err != nil {
+			return
+		}
+	}
+
+	relayBidirectional(clientConn, upstream)
+}
+
+func (e *Engine) handleUDP(r *udp.ForwarderRequest) {
+	id := r.ID()
+	var wq waiter.Queue
+	ep, err := r.CreateEndpoint(&wq)
+	if err != nil {
+		return
+	}
+	clientConn := gonet.NewUDPConn(e.stack, &wq, ep)
+	if id.LocalPort == 53 {
+		go e.serveDNS(clientConn, id)
+		return
+	}
+	go e.serveUDP(clientConn, id)
+}
+
+func (e *Engine) serveDNS(clientConn *gonet.UDPConn, id stack.TransportEndpointID) {
+	defer clientConn.Close()
+
+	buf := make([]byte, 4096)
+	_ = clientConn.SetReadDeadline(time.Now().Add(4 * time.Second))
+	n, err := clientConn.Read(buf)
+	if err != nil || n < 12 {
+		return
+	}
+	query := buf[:n]
+	domain := ParseDNSQueryDomain(query)
+	app := e.resolveApp(unix.IPPROTO_UDP, id.RemoteAddress, id.RemotePort, id.LocalAddress, id.LocalPort)
+
+	pol := e.cfg.Policy()
+	caps := e.cfg.Caps()
+	isAI := pol.IsAI(domain, "", app)
+
+	// AI domains use dedicated DoH (comss.one until Stage 6); never assign it to other domains.
+	if isAI && e.cfg.ResolveAIDNS != nil {
+		ctx, cancel := context.WithTimeout(e.ctx, 5*time.Second)
+		resp, err := e.cfg.ResolveAIDNS(ctx, query)
+		cancel()
+		if err != nil {
+			e.logger.Add("dns", app, domain, "comss-doh", "ai-doh", "ai:err")
+			return
+		}
+		e.dnsCache.RecordDNSResponse(resp)
+		e.logger.Add("dns", app, domain, "comss-doh", "ai-doh", "ai")
+		_ = clientConn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+		_, _ = clientConn.Write(resp)
+		return
+	}
+
+	// Non-AI domains: normal DoH stub when running, else protected direct UDP.
+	upstreamAddr := e.cfg.UpstreamDNS
+	route := "dns-direct"
+	reason := "normal"
+	if isAI {
+		reason = "ai"
+	}
+	if caps.DoHEnabled && e.cfg.DoHAddr != nil {
+		if addr := e.cfg.DoHAddr(); addr != "" {
+			upstreamAddr = addr
+			route = "doh"
+		}
+	}
+
+	resp, err := e.exchangeDNS(query, upstreamAddr, route == "doh")
+	if err != nil {
+		e.logger.Add("dns", app, domain, upstreamAddr, route, reason+":err")
+		return
+	}
+
+	e.dnsCache.RecordDNSResponse(resp)
+	e.logger.Add("dns", app, domain, upstreamAddr, route, reason)
+
+	_ = clientConn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+	_, _ = clientConn.Write(resp)
+}
+
+func (e *Engine) exchangeDNS(query []byte, addr string, isLocalLoopback bool) ([]byte, error) {
+	var conn net.Conn
+	var err error
+	if isLocalLoopback {
+		conn, err = net.DialTimeout("udp", addr, 3*time.Second)
+	} else {
+		conn, err = e.protectedDialUDP(addr)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+
+	_ = conn.SetDeadline(time.Now().Add(4 * time.Second))
+	if _, err := conn.Write(query); err != nil {
+		return nil, err
+	}
+	resp := make([]byte, 4096)
+	n, err := conn.Read(resp)
+	if err != nil {
+		return nil, err
+	}
+	return resp[:n], nil
+}
+
+func (e *Engine) serveUDP(clientConn *gonet.UDPConn, id stack.TransportEndpointID) {
+	defer clientConn.Close()
+
+	dstIP, ok := netip.AddrFromSlice(id.LocalAddress.AsSlice())
+	if !ok {
+		return
+	}
+	dstIP = dstIP.Unmap()
+	dstPort := id.LocalPort
+	dstAddrPort := netip.AddrPortFrom(dstIP, dstPort)
+	dstStr := dstAddrPort.String()
+
+	domain := e.dnsCache.Lookup(dstIP)
+	app := e.resolveApp(unix.IPPROTO_UDP, id.RemoteAddress, id.RemotePort, id.LocalAddress, id.LocalPort)
+
+	pol := e.cfg.Policy()
+	caps := e.cfg.Caps()
+	dec := pol.DecideFlow(domain, dstIP.String(), dstPort, "udp", app, caps)
+
+	if dec.Action == router.ActionBlock {
+		e.logger.Add("udp", app, domain, dstStr, "block", dec.Reason)
+		return
+	}
+
+	if dec.Action == router.ActionAWG && e.cfg.DialUDPAWG != nil {
+		pc, err := e.cfg.DialUDPAWG(dstAddrPort)
+		if err != nil {
+			e.logger.Add("udp", app, domain, dstStr, "awg", dec.Reason+":err")
+			return
+		}
+		defer pc.Close()
+		e.logger.Add("udp", app, domain, dstStr, "awg", dec.Reason)
+		relayUDP(clientConn, pc, net.UDPAddrFromAddrPort(dstAddrPort))
+		return
+	}
+
+	// Direct protected UDP
+	upstream, err := e.protectedDialUDP(dstStr)
+	if err != nil {
+		e.logger.Add("udp", app, domain, dstStr, "direct", dec.Reason+":err")
+		return
+	}
+	defer upstream.Close()
+	e.logger.Add("udp", app, domain, dstStr, "direct", dec.Reason)
+	relayBidirectional(clientConn, upstream)
+}
+
+func relayUDP(client net.Conn, upstream net.PacketConn, remoteAddr net.Addr) {
+	done := make(chan struct{}, 2)
+	go func() {
+		defer func() { done <- struct{}{} }()
+		buf := make([]byte, 2048)
+		for {
+			_ = client.SetReadDeadline(time.Now().Add(45 * time.Second))
+			n, err := client.Read(buf)
+			if err != nil {
+				return
+			}
+			if _, err := upstream.WriteTo(buf[:n], remoteAddr); err != nil {
+				return
+			}
+		}
+	}()
+	go func() {
+		defer func() { done <- struct{}{} }()
+		buf := make([]byte, 2048)
+		for {
+			_ = upstream.SetReadDeadline(time.Now().Add(45 * time.Second))
+			n, _, err := upstream.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			if _, err := client.Write(buf[:n]); err != nil {
+				return
+			}
+		}
+	}()
+	<-done
+}
+
+func relayBidirectional(a, b net.Conn) {
+	var wg sync.WaitGroup
+	wg.Add(2)
+	copyOne := func(dst, src net.Conn) {
+		defer wg.Done()
+		_, _ = io.Copy(dst, src)
+		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
+			_ = cw.CloseWrite()
+		}
+	}
+	go copyOne(a, b)
+	go copyOne(b, a)
+	wg.Wait()
+}
+
+// Unused helper guard for binary import stability.
+var _ = binary.BigEndian

@@ -6,9 +6,11 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.net.VpnService
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import core.AppResolver
 import core.Core
 import core.Protector
 import kotlinx.coroutines.CoroutineScope
@@ -21,6 +23,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.File
+import java.net.InetSocketAddress
 
 sealed interface TunnelState {
     data object Idle : TunnelState
@@ -102,9 +105,12 @@ class BypassVpnService : VpnService() {
                 dpiActiveAddr = Core.dpiListenAddr()
             }
 
-            // Start AmneziaWG tunnel on Android TUN fd when enabled and profile is provided.
+            // Start AmneziaWG over in-memory gVisor netstack when enabled and profile is provided.
             var awgActive = false
             var resolvedEndpoint = ""
+            var mtu = DEFAULT_MTU
+            var upstreamDns = "1.1.1.1:53"
+
             if (settings.enableAwg && !sourcePath.isNullOrBlank()) {
                 val file = File(sourcePath)
                 if (!file.exists()) {
@@ -123,53 +129,47 @@ class BypassVpnService : VpnService() {
                 val rawEndpoint = info.getString("endpoint")
                 resolvedEndpoint = resolveEndpointSafe(rawEndpoint)
 
-                val mtu = info.optInt("mtu", 0).let { if (it in 576..9000) it else DEFAULT_MTU }
-                val builder = Builder()
-                    .setSession(profileName.ifBlank { "Bypass Tunnel" })
-                    .setMtu(mtu)
-                    .setBlocking(false)
-
-                val addresses = info.optJSONArray("address")
-                if (addresses == null || addresses.length() == 0) {
-                    error("В профиле отсутствует Interface.Address")
-                }
-                for (i in 0 until addresses.length()) {
-                    val (ip, prefix) = parseCidr(addresses.getString(i))
-                    builder.addAddress(ip, prefix)
-                }
+                mtu = info.optInt("mtu", 0).let { if (it in 576..9000) it else DEFAULT_MTU }
 
                 val dns = info.optJSONArray("dns")
                 if (dns != null && dns.length() > 0) {
-                    for (i in 0 until dns.length()) {
-                        val server = dns.optString(i).trim()
-                        if (server.isNotEmpty()) builder.addDnsServer(server)
+                    val firstDns = dns.optString(0).trim()
+                    if (firstDns.isNotEmpty()) {
+                        upstreamDns = if (firstDns.contains(':')) "[$firstDns]:53" else "$firstDns:53"
                     }
-                } else {
-                    builder.addDnsServer("1.1.1.1")
                 }
-
-                val routes = info.optJSONArray("routes")
-                if (routes != null && routes.length() > 0) {
-                    for (i in 0 until routes.length()) {
-                        val (netIp, prefix) = parseCidr(routes.getString(i))
-                        builder.addRoute(netIp, prefix)
-                    }
-                } else {
-                    builder.addRoute("0.0.0.0", 0)
-                }
-
-                val pfd = builder.establish() ?: error("Не удалось создать TUN-интерфейс")
-                val detachedFd = pfd.detachFd().toLong()
 
                 if (isZip) {
-                    Core.startAWGFromZipWithEndpoint(detachedFd, sourcePath, profileName, resolvedEndpoint, protector)
+                    Core.startAWGNetstackFromZip(sourcePath, profileName, resolvedEndpoint, protector)
                 } else {
-                    Core.startAWGWithEndpoint(detachedFd, profileName, confText!!, resolvedEndpoint, protector)
+                    Core.startAWGNetstack(profileName, confText!!, resolvedEndpoint, protector)
                 }
                 awgActive = Core.isRunning()
             } else if (!dohActive && tgwsLink.isEmpty() && dpiActivePreset.isEmpty()) {
                 error("Включите хотя бы один модуль (AWG, DoH, tg-ws-proxy или ciadpi)")
             }
+
+            // Establish a single Android TUN interface feeding our unified gVisor router.
+            val builder = Builder()
+                .setSession(profileName.ifBlank { "Bypass Tunnel" })
+                .setMtu(mtu)
+                .setBlocking(true)
+                .addAddress("10.0.0.2", 24)
+                .addDnsServer("10.0.0.1")
+                .addRoute("0.0.0.0", 0)
+
+            // Prevent routing loops for our own app sockets (protected direct, DoH, tg-ws-proxy, ciadpi).
+            runCatching { builder.addDisallowedApplication(packageName) }
+
+            val pfd = builder.establish() ?: error("Не удалось создать TUN-интерфейс")
+            val detachedFd = pfd.detachFd().toLong()
+
+            val cm = getSystemService(ConnectivityManager::class.java)
+            val appResolver = AppResolver { proto, srcIP, srcPort, dstIP, dstPort ->
+                resolvePackageName(cm, proto.toInt(), srcIP, srcPort.toInt(), dstIP, dstPort.toInt())
+            }
+
+            Core.startRouter(detachedFd, mtu.toLong(), upstreamDns, protector, appResolver)
 
             updateNotification("${getString(R.string.status_connected)}: $label")
             _state.value = TunnelState.Connected(
@@ -187,6 +187,27 @@ class BypassVpnService : VpnService() {
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
+    }
+
+    private fun resolvePackageName(
+        cm: ConnectivityManager?,
+        proto: Int,
+        srcIP: String,
+        srcPort: Int,
+        dstIP: String,
+        dstPort: Int,
+    ): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || cm == null) return ""
+        return runCatching {
+            val uid = cm.getConnectionOwnerUid(
+                proto,
+                InetSocketAddress(srcIP, srcPort),
+                InetSocketAddress(dstIP, dstPort),
+            )
+            if (uid <= 0) return ""
+            val pkgs = packageManager.getPackagesForUid(uid)
+            if (!pkgs.isNullOrEmpty()) pkgs[0] else "uid:$uid"
+        }.getOrDefault("")
     }
 
     private fun resolveEndpointSafe(rawEndpoint: String): String {
