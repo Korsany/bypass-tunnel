@@ -35,12 +35,19 @@ class SiteListsActivity : AppCompatActivity() {
         btnBack.setOnClickListener { finish() }
 
         val s = settingsStore.load()
-        if (mode == MODE_AI) {
-            tvTitle.text = "ИИ-список"
-            setupAiMode(container, btnSave, s)
-        } else {
-            tvTitle.text = "Чёрный / белый список"
-            setupFilterMode(container, btnSave, s)
+        when (mode) {
+            MODE_AI -> {
+                tvTitle.text = "ИИ-список"
+                setupAiMode(container, btnSave, s)
+            }
+            MODE_DPI -> {
+                tvTitle.text = "Домены стратегий (DPI)"
+                setupDpiMode(container, btnSave, s)
+            }
+            else -> {
+                tvTitle.text = "Чёрный / белый список"
+                setupFilterMode(container, btnSave, s)
+            }
         }
     }
 
@@ -191,6 +198,46 @@ class SiteListsActivity : AppCompatActivity() {
         }
     }
 
+    private fun setupDpiMode(container: LinearLayout, btnSave: MaterialButton, s: AppSettings) {
+        val ytCard = makeCard()
+        val ytBody = makeCardBody(ytCard)
+        val ytDomains = DomainListView(this, "YouTube", s.dpiYtDomains)
+        ytBody.addView(ytDomains)
+        container.addView(ytCard, cardParams())
+
+        val dcCard = makeCard()
+        val dcBody = makeCardBody(dcCard)
+        val dcDomains = DomainListView(this, "Discord", s.dpiDcDomains)
+        dcBody.addView(dcDomains)
+        container.addView(dcCard, cardParams())
+
+        val extraCard = makeCard()
+        val extraBody = makeCardBody(extraCard)
+        val extraInfo = TextView(this).apply {
+            text = "Дополнительные домены для обхода через ciadpi (или AWG, если DPI выключен)."
+            setTextColor(getColor(R.color.text_secondary))
+            textSize = 12f
+        }
+        val extraDomains = DomainListView(this, "Доп. домены стратегии", s.dpiExtraDomains)
+        extraBody.addView(extraInfo)
+        extraBody.addView(spacer(8))
+        extraBody.addView(extraDomains)
+        container.addView(extraCard, cardParams())
+
+        btnSave.setOnClickListener {
+            val updated = settingsStore.load().copy(
+                dpiYtDomains = ytDomains.text.ifBlank { AppSettings.DEFAULT_DPI_YT_DOMAINS },
+                dpiDcDomains = dcDomains.text.ifBlank { AppSettings.DEFAULT_DPI_DC_DOMAINS },
+                dpiExtraDomains = extraDomains.text,
+            )
+            settingsStore.save(updated)
+            val base = Core.getPolicyJSON(updated.routingMode)
+            runCatching { Core.setPolicyJSON(updated.buildPolicyJson(base)) }
+            Toast.makeText(this, "Домены стратегий сохранены", Toast.LENGTH_SHORT).show()
+            finish()
+        }
+    }
+
     private fun makeCard(): MaterialCardView = MaterialCardView(this).apply {
         setCardBackgroundColor(getColor(R.color.bg_card))
         radius = 16 * resources.displayMetrics.density
@@ -237,6 +284,7 @@ class SiteListsActivity : AppCompatActivity() {
         private const val EXTRA_MODE = "mode"
         const val MODE_FILTER = "filter"
         const val MODE_AI = "ai"
+        const val MODE_DPI = "dpi"
 
         fun createIntent(context: Context, mode: String): Intent =
             Intent(context, SiteListsActivity::class.java).putExtra(EXTRA_MODE, mode)

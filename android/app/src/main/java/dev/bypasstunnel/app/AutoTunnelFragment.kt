@@ -152,10 +152,17 @@ class AutoTunnelFragment : Fragment() {
             presetIds.getOrNull(position)?.let { id ->
                 binding.etDpiCustom.setText(id)
                 settingsStore.save(settingsStore.load().copy(dpiPresetOrArgs = id))
+                val netKey = DpiNetworkCache.currentNetworkKey(requireContext())
+                DpiNetworkCache.saveStrategy(settingsStore, netKey, "youtube", id)
+                DpiNetworkCache.saveStrategy(settingsStore, netKey, "discord", id)
+                refreshProStatus()
             }
         }
 
         binding.btnAutoSelectDpi.setOnClickListener { runAutoSelect() }
+        binding.btnEditDpiDomains.setOnClickListener {
+            startActivity(SiteListsActivity.createIntent(requireContext(), SiteListsActivity.MODE_DPI))
+        }
 
         // DoH presets + custom URLs
         binding.etDohEndpoints.setText(current.dohEndpoints)
@@ -249,13 +256,14 @@ class AutoTunnelFragment : Fragment() {
     private fun runAutoSelect() {
         val settings = settingsStore.load()
         val addr = binding.etDpiAddr.text?.toString()?.trim().orEmpty().ifBlank { settings.dpiAddr }
+        val netKey = DpiNetworkCache.currentNetworkKey(requireContext())
         binding.btnAutoSelectDpi.isEnabled = false
         binding.tvAutoLog.visibility = View.VISIBLE
-        binding.tvAutoLog.text = "Перебор пресетов ciadpi (YouTube, googlevideo, Roblox)…"
+        binding.tvAutoLog.text = "Подбор стратегии ciadpi (YouTube, googlevideo, Discord)…"
         viewLifecycleOwner.lifecycleScope.launch {
             val (winner, logText) = withContext(Dispatchers.IO) {
                 runCatching {
-                    val json = Core.autoSelectDPIJSON(addr, requireContext().cacheDir.absolutePath, 4000, null)
+                    val json = Core.autoSelectDPIJSON(addr, requireContext().cacheDir.absolutePath, 2500, null)
                     val obj = JSONObject(json)
                     val best = obj.optString("winner")
                     val reports = obj.optJSONArray("reports") ?: JSONArray()
@@ -274,8 +282,11 @@ class AutoTunnelFragment : Fragment() {
                 binding.btnAutoSelectDpi.isEnabled = true
                 if (winner.isNotBlank()) {
                     settingsStore.save(settingsStore.load().copy(dpiPresetOrArgs = winner))
+                    DpiNetworkCache.saveStrategy(settingsStore, netKey, "youtube", winner)
+                    DpiNetworkCache.saveStrategy(settingsStore, netKey, "discord", winner)
                     binding.etDpiCustom.setText(winner)
                     loadPresets(winner)
+                    refreshProStatus()
                 }
             }
         }

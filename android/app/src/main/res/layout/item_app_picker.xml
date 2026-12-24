@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="58dp"
     android:gravity="center_vertical"
@@ -39,12 +40,16 @@
             android:textSize="11sp" />
     </LinearLayout>
 
-    <CheckBox
+    <com.google.android.material.checkbox.MaterialCheckBox
         android:id="@+id/cbApp"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:buttonTint="@color/accent_primary"
+        android:minWidth="0dp"
+        android:minHeight="0dp"
         android:clickable="false"
         android:focusable="false"
-        android:focusableInTouchMode="false" />
+        android:focusableInTouchMode="false"
+        app:buttonIconTint="@color/accent_on_primary"
+        app:buttonTint="@color/checkbox_tint"
+        app:centerIfNoTextEnabled="false" />
 </LinearLayout>

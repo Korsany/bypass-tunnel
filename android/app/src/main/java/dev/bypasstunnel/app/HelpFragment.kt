@@ -107,6 +107,10 @@ class HelpFragment : Fragment() {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(GOOGLE_AI_MODE_URL)))
         }
 
+        binding.btnOpenSiteListsHelp.setOnClickListener {
+            startActivity(SiteListsActivity.createIntent(requireContext(), SiteListsActivity.MODE_FILTER))
+        }
+
         binding.btnFlowLog.setOnClickListener {
             showFlowLogDialog()
         }

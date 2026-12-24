@@ -47,17 +47,17 @@ var DefaultTargets = []Target{
 	{ID: "connectivity", URL: "http://www.gstatic.com/generate_204"},
 	{ID: "youtube", URL: "https://i.ytimg.com/generate_204"},
 	{ID: "youtube_video", URL: "https://redirector.googlevideo.com/generate_204"},
+	{ID: "discord", URL: "https://discord.com/api/v9/experiments"},
 	{ID: "telegram", URL: "https://web.telegram.org/"},
 	{ID: "claude", URL: "https://claude.ai/"},
 	{ID: "gemini", URL: "https://gemini.google.com/"},
-	{ID: "roblox", URL: "https://www.roblox.com/"},
 }
 
 // DefaultDPITargets are the primary targets affected by ISP DPI throttling/blocking.
 var DefaultDPITargets = []Target{
 	{ID: "youtube", URL: "https://i.ytimg.com/generate_204"},
 	{ID: "youtube_video", URL: "https://redirector.googlevideo.com/generate_204"},
-	{ID: "roblox", URL: "https://www.roblox.com/"},
+	{ID: "discord", URL: "https://discord.com/api/v9/experiments"},
 }
 
 // ProbeAll tests all targets concurrently, optionally routing through socks5Addr.
@@ -207,7 +207,7 @@ func AutoSelectDPIPreset(
 		targets = DefaultDPITargets
 	}
 	if timeout <= 0 {
-		timeout = 4 * time.Second
+		timeout = 2500 * time.Millisecond
 	}
 
 	reports := make([]PresetReport, 0, len(dpi.DefaultPresets))
@@ -230,8 +230,6 @@ func AutoSelectDPIPreset(
 			})
 			continue
 		}
-		// Give ciadpi event loop a moment to bind the listener.
-		time.Sleep(150 * time.Millisecond)
 
 		results := ProbeAll(ctx, targets, listenAddr, timeout, nil)
 		passed := 0
@@ -261,7 +259,7 @@ func AutoSelectDPIPreset(
 			bestLatency = avgLat
 		}
 		// Fast exit when every target passes with healthy latency.
-		if passed == len(targets) && avgLat < 1500 {
+		if passed == len(targets) && avgLat < 2000 {
 			return bestID, reports, nil
 		}
 	}

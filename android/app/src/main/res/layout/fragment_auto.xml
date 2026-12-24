@@ -411,7 +411,7 @@
                     android:id="@+id/swDpi"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="YouTube и Roblox (ciadpi)"
+                    android:text="YouTube и Discord (ciadpi)"
                     android:textColor="@color/text_primary"
                     android:textSize="15sp"
                     android:textStyle="bold" />
@@ -495,7 +495,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:text="Автоподбор перебирает пресеты по очереди и проверяет YouTube, googlevideo и Roblox через 127.0.0.1:1080, оставляя самый быстрый рабочий."
+                    android:text="Автоподбор быстро проверяет YouTube, googlevideo и Discord через 127.0.0.1:1080, оставляя самый быстрый рабочий."
                     android:textColor="@color/text_secondary"
                     android:textSize="11sp" />
 
@@ -508,6 +508,20 @@
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp"
                     android:visibility="gone" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnEditDpiDomains"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:minHeight="44dp"
+                    android:text="Домены стратегий (YouTube / Discord)"
+                    android:textAllCaps="false"
+                    android:textColor="@color/accent_primary"
+                    android:textSize="13sp"
+                    app:cornerRadius="12dp"
+                    app:strokeColor="@color/divider" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 

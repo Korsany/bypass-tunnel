@@ -40,6 +40,7 @@ sealed interface TunnelState {
         val tgwsLink: String,
         val dpiPreset: String,
         val dpiAddr: String,
+        val aiDns: String = "",
     ) : TunnelState
     data class Error(val message: String) : TunnelState
 }
@@ -110,6 +111,8 @@ class BypassVpnService : VpnService() {
                 cachedYtDpi,
                 cachedDcDpi,
                 dpiPresetToStart,
+                manualDpi = settings.enableDpi,
+                awgEnabled = settings.enableAwg,
             )
             Core.setPolicyJSON(policyJson)
 
@@ -242,6 +245,7 @@ class BypassVpnService : VpnService() {
                 tgwsLink = tgwsLink,
                 dpiPreset = dpiActivePreset,
                 dpiAddr = dpiActiveAddr,
+                aiDns = Core.activeAIDNSProvider(),
             )
 
             // Runtime watchdog: runs immediately in background (no UI delay) and periodically every 30s.
@@ -351,6 +355,8 @@ class BypassVpnService : VpnService() {
         ytPreset: String,
         dcPreset: String,
         activeDpiPreset: String,
+        manualDpi: Boolean,
+        awgEnabled: Boolean,
     ): String {
         if (activeDpiPreset.isBlank()) return policyJson
         return runCatching {
@@ -359,9 +365,22 @@ class BypassVpnService : VpnService() {
             for (i in 0 until services.length()) {
                 val svc = services.getJSONObject(i)
                 when (svc.optString("id")) {
-                    // Only route via ciadpi if this service's verified strategy matches the running instance.
-                    "youtube" -> if (ytPreset.isNotBlank() && ytPreset == activeDpiPreset) svc.put("action", "dpi")
-                    "discord" -> if (dcPreset.isNotBlank() && dcPreset == activeDpiPreset) svc.put("action", "dpi")
+                    // Use ciadpi when cached preset matches, OR when user explicitly enabled DPI
+                    // without a conflicting cached strategy, OR when AWG is disabled (never drop naked to direct).
+                    "youtube" -> if (
+                        (ytPreset.isNotBlank() && ytPreset == activeDpiPreset) ||
+                        (manualDpi && ytPreset.isBlank()) ||
+                        !awgEnabled
+                    ) {
+                        svc.put("action", "dpi")
+                    }
+                    "discord" -> if (
+                        (dcPreset.isNotBlank() && dcPreset == activeDpiPreset) ||
+                        (manualDpi && dcPreset.isBlank()) ||
+                        !awgEnabled
+                    ) {
+                        svc.put("action", "dpi")
+                    }
                 }
             }
             obj.toString()

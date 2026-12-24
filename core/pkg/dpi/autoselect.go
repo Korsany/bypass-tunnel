@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sync"
 	"time"
 )
 
@@ -55,7 +56,7 @@ func TargetURLForService(serviceID string) string {
 	return targets[0].url
 }
 
-// VerifyPreset stops any running ciadpi instance, starts presetName, and performs real HTTPS
+// VerifyPreset stops any running ciadpi instance, starts presetName, and performs concurrent real HTTPS
 // downloads through it to confirm substantial data actually transfers.
 func VerifyPreset(eng *Engine, listenAddr, presetName, cacheDir, serviceID string, protect ProtectFunc) ProbeResult {
 	res := ProbeResult{Preset: presetName, Service: serviceID}
@@ -80,53 +81,80 @@ func VerifyPreset(eng *Engine, listenAddr, presetName, cacheDir, serviceID strin
 			MinVersion: tls.VersionTLS12,
 		},
 		DialContext: (&net.Dialer{
-			Timeout: 4 * time.Second,
+			Timeout: 2500 * time.Millisecond,
 		}).DialContext,
-		TLSHandshakeTimeout:   4 * time.Second,
-		ResponseHeaderTimeout: 5 * time.Second,
+		TLSHandshakeTimeout:   2500 * time.Millisecond,
+		ResponseHeaderTimeout: 3000 * time.Millisecond,
 		DisableKeepAlives:     true,
 	}
 	client := &http.Client{
 		Transport: transport,
-		Timeout:   8 * time.Second,
+		Timeout:   4500 * time.Millisecond,
 	}
 
 	targets := targetsForService(serviceID)
 	start := time.Now()
-	var totalBytes int64
+	ctx, cancel := context.WithTimeout(context.Background(), 4500*time.Millisecond)
+	defer cancel()
+
+	var (
+		mu         sync.Mutex
+		wg         sync.WaitGroup
+		totalBytes int64
+		firstErr   string
+	)
 	for _, tgt := range targets {
-		ctx, cancel := context.WithTimeout(context.Background(), 7*time.Second)
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, tgt.url, nil)
-		if err != nil {
-			cancel()
-			res.Error = err.Error()
-			return res
-		}
-		req.Header.Set("User-Agent", "Mozilla/5.0 (Linux; Android 14) BypassTunnel/1.1")
+		wg.Add(1)
+		go func(t probeTarget) {
+			defer wg.Done()
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, t.url, nil)
+			if err != nil {
+				mu.Lock()
+				if firstErr == "" {
+					firstErr = err.Error()
+				}
+				mu.Unlock()
+				cancel()
+				return
+			}
+			req.Header.Set("User-Agent", "Mozilla/5.0 (Linux; Android 14) BypassTunnel/1.1")
 
-		resp, err := client.Do(req)
-		if err != nil {
-			cancel()
-			res.Error = fmt.Sprintf("%s: %v", tgt.url, err)
-			return res
-		}
-		// Read up to 64 KB to verify real throughput rather than just headers.
-		n, _ := io.CopyN(io.Discard, resp.Body, 64*1024)
-		_ = resp.Body.Close()
-		cancel()
-		totalBytes += n
+			resp, err := client.Do(req)
+			if err != nil {
+				mu.Lock()
+				if firstErr == "" {
+					firstErr = fmt.Sprintf("%s: %v", t.url, err)
+				}
+				mu.Unlock()
+				cancel()
+				return
+			}
+			// Read up to 64 KB to verify real throughput rather than just headers.
+			n, _ := io.CopyN(io.Discard, resp.Body, 64*1024)
+			_ = resp.Body.Close()
 
-		if resp.StatusCode < 200 || resp.StatusCode >= 400 || n < tgt.minBytes {
-			res.Error = fmt.Sprintf("%s: http %d (%d bytes < %d)", tgt.url, resp.StatusCode, n, tgt.minBytes)
-			res.Bytes = totalBytes
-			res.LatencyMs = time.Since(start).Milliseconds()
-			return res
-		}
+			mu.Lock()
+			totalBytes += n
+			if resp.StatusCode < 200 || resp.StatusCode >= 400 || n < t.minBytes {
+				if firstErr == "" {
+					firstErr = fmt.Sprintf("%s: http %d (%d bytes < %d)", t.url, resp.StatusCode, n, t.minBytes)
+				}
+				mu.Unlock()
+				cancel()
+				return
+			}
+			mu.Unlock()
+		}(tgt)
 	}
+	wg.Wait()
 
-	res.OK = true
 	res.Bytes = totalBytes
 	res.LatencyMs = time.Since(start).Milliseconds()
+	if firstErr != "" {
+		res.Error = firstErr
+		return res
+	}
+	res.OK = true
 	return res
 }
 

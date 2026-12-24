@@ -38,13 +38,11 @@ func dialSOCKS5(ctx context.Context, proxyAddr string, host string, port uint16,
 		return fail(errors.New("socks5 auth rejected"))
 	}
 
-	// CONNECT request
+	// CONNECT request: prefer numeric IP when known so ciadpi's single-threaded loop
+	// doesn't stall on synchronous C getaddrinfo() and always uses our resolved DNS.
 	req := make([]byte, 0, 4+1+len(host)+2)
 	req = append(req, 0x05, 0x01, 0x00)
-	if host != "" && len(host) <= 255 {
-		req = append(req, 0x03, byte(len(host)))
-		req = append(req, host...)
-	} else if ip.Is4() {
+	if ip.Is4() {
 		a4 := ip.As4()
 		req = append(req, 0x01)
 		req = append(req, a4[:]...)
@@ -52,6 +50,9 @@ func dialSOCKS5(ctx context.Context, proxyAddr string, host string, port uint16,
 		a16 := ip.As16()
 		req = append(req, 0x04)
 		req = append(req, a16[:]...)
+	} else if host != "" && len(host) <= 255 {
+		req = append(req, 0x03, byte(len(host)))
+		req = append(req, host...)
 	} else {
 		return fail(errors.New("socks5 missing target address"))
 	}

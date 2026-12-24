@@ -23,6 +23,9 @@ data class AppSettings(
     val enableDpi: Boolean = false,
     val dpiAddr: String = "127.0.0.1:1080",
     val dpiPresetOrArgs: String = "general_alt12",
+    val dpiYtDomains: String = DEFAULT_DPI_YT_DOMAINS,
+    val dpiDcDomains: String = DEFAULT_DPI_DC_DOMAINS,
+    val dpiExtraDomains: String = "",
     val dpiNetworkCacheJson: String = "{}",
     val customPolicyJson: String = "",
     val autoStart: Boolean = false,
@@ -42,6 +45,28 @@ data class AppSettings(
             put("domains", toJsonArray(aiDomains))
             put("apps", toJsonArray(aiApps))
         })
+        val services = obj.optJSONArray("services") ?: JSONArray().also { obj.put("services", it) }
+        val ytList = splitEntries(dpiYtDomains)
+        val dcList = splitEntries(dpiDcDomains)
+        for (i in 0 until services.length()) {
+            val svc = services.optJSONObject(i) ?: continue
+            when (svc.optString("id")) {
+                "youtube" -> if (ytList.isNotEmpty()) svc.put("domains", toJsonArray(dpiYtDomains))
+                "discord" -> if (dcList.isNotEmpty()) svc.put("domains", toJsonArray(dpiDcDomains))
+            }
+        }
+        val extraList = splitEntries(dpiExtraDomains)
+        if (extraList.isNotEmpty()) {
+            val custom = obj.optJSONArray("custom") ?: JSONArray().also { obj.put("custom", it) }
+            val action = if (enableDpi) "dpi" else "awg"
+            for (pat in extraList) {
+                custom.put(JSONObject().apply {
+                    put("pattern", pat)
+                    put("kind", "domain")
+                    put("action", action)
+                })
+            }
+        }
         return obj.toString()
     }
 
@@ -59,6 +84,10 @@ data class AppSettings(
         const val QUAD9_DOH = "https://dns.quad9.net/dns-query"
 
         const val DEFAULT_BLACKLIST_DOMAINS = "*.ru, *.su, *.рф"
+        const val DEFAULT_DPI_YT_DOMAINS =
+            "youtube.com, youtu.be, ytimg.com, googlevideo.com, youtubei.googleapis.com, ggpht.com"
+        const val DEFAULT_DPI_DC_DOMAINS =
+            "discord.com, discordapp.com, discordapp.net, discord.gg, discord.media"
         const val DEFAULT_AI_DOMAINS =
             "openai.com, chatgpt.com, oaistatic.com, oaiusercontent.com, " +
                 "claude.ai, anthropic.com, claudeusercontent.com, " +
@@ -119,6 +148,11 @@ class SettingsStore(context: Context) {
         enableDpi = prefs.getBoolean("enable_dpi", false),
         dpiAddr = prefs.getString("dpi_addr", "127.0.0.1:1080") ?: "127.0.0.1:1080",
         dpiPresetOrArgs = prefs.getString("dpi_preset_or_args", "general_alt12") ?: "general_alt12",
+        dpiYtDomains = prefs.getString("dpi_yt_domains", AppSettings.DEFAULT_DPI_YT_DOMAINS)
+            ?: AppSettings.DEFAULT_DPI_YT_DOMAINS,
+        dpiDcDomains = prefs.getString("dpi_dc_domains", AppSettings.DEFAULT_DPI_DC_DOMAINS)
+            ?: AppSettings.DEFAULT_DPI_DC_DOMAINS,
+        dpiExtraDomains = prefs.getString("dpi_extra_domains", "").orEmpty(),
         dpiNetworkCacheJson = prefs.getString("dpi_network_cache_json", "{}") ?: "{}",
         customPolicyJson = prefs.getString("custom_policy_json", "").orEmpty(),
         autoStart = prefs.getBoolean("auto_start", false),
@@ -162,6 +196,9 @@ class SettingsStore(context: Context) {
             .putBoolean("enable_dpi", settings.enableDpi)
             .putString("dpi_addr", settings.dpiAddr)
             .putString("dpi_preset_or_args", settings.dpiPresetOrArgs)
+            .putString("dpi_yt_domains", settings.dpiYtDomains)
+            .putString("dpi_dc_domains", settings.dpiDcDomains)
+            .putString("dpi_extra_domains", settings.dpiExtraDomains)
             .putString("dpi_network_cache_json", settings.dpiNetworkCacheJson)
             .putString("custom_policy_json", settings.customPolicyJson)
             .putBoolean("auto_start", settings.autoStart)

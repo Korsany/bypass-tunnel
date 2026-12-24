@@ -50,6 +50,7 @@ var (
 	dohSrv     *doh.Resolver
 	dohAddr    = ""
 	aiDoH      *doh.AISwitcher
+	lastAIDNS  = ""
 	tgwsSrv    *tgws.Proxy
 	routerEng  *netstack.Engine
 	flowLogger = netstack.NewFlowLogger(250)
@@ -545,6 +546,19 @@ func StartRouter(tunFD, mtu int, upstreamDNS string, protector Protector, appRes
 		resolveAIFn = doh.PlainThenDoH(tunnel.DialUDP, doh.GeoHidePlainServers, aiResolver.Resolve,
 			func(domain, source, result string) {
 				flowLogger.Add("dns", "", domain, source, "ai-answer", result)
+				if strings.Contains(result, "rcode=0") {
+					label := source
+					if source == "doh" {
+						if pid := aiResolver.ActiveProviderID(); pid != "" {
+							label = pid + " (DoH)"
+						}
+					} else if strings.HasPrefix(source, "37.221.93.") {
+						label = "GeoHide (" + strings.TrimSuffix(source, ":53") + ")"
+					}
+					mu.Lock()
+					lastAIDNS = label
+					mu.Unlock()
+				}
 			})
 	}
 
@@ -592,6 +606,7 @@ func StartRouter(tunFD, mtu int, upstreamDNS string, protector Protector, appRes
 	oldAI := aiDoH
 	routerEng = eng
 	aiDoH = aiResolver
+	lastAIDNS = ""
 	if mode == "idle" {
 		mode = "router"
 	}
@@ -612,6 +627,7 @@ func StopRouter() {
 	oldAI := aiDoH
 	routerEng = nil
 	aiDoH = nil
+	lastAIDNS = ""
 	mu.Unlock()
 	if old != nil {
 		old.Stop()
@@ -679,11 +695,15 @@ func SelectBestAIDNSJSON(testDomain string, protector Protector) string {
 	return sw.SelectBestProviderJSON(ctx, testDomain)
 }
 
-// ActiveAIDNSProvider returns the ID of the currently active smart AI DNS provider.
+// ActiveAIDNSProvider returns the label of the currently active smart AI DNS provider.
 func ActiveAIDNSProvider() string {
 	mu.RLock()
+	last := lastAIDNS
 	sw := aiDoH
 	mu.RUnlock()
+	if last != "" {
+		return last
+	}
 	if sw == nil {
 		return ""
 	}
