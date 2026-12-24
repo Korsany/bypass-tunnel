@@ -44,6 +44,48 @@ class HelpFragment : Fragment() {
         }
     }
 
+    private val exportBackupLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        viewLifecycleOwner.lifecycleScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    BackupManager.exportToUri(requireContext(), uri)
+                }
+            }.onSuccess { s ->
+                Toast.makeText(
+                    requireContext(),
+                    "Экспорт готов: параметров ${s.prefKeys}, профилей ${s.profileFiles}",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }.onFailure { err ->
+                Toast.makeText(requireContext(), "Ошибка экспорта: ${err.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private val importBackupLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        viewLifecycleOwner.lifecycleScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    BackupManager.importFromUri(requireContext(), uri)
+                }
+            }.onSuccess { s ->
+                Toast.makeText(
+                    requireContext(),
+                    "Импортировано: параметров ${s.prefKeys}, профилей ${s.profileFiles}. Переподключи туннель при необходимости.",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }.onFailure { err ->
+                Toast.makeText(requireContext(), "Ошибка импорта: ${err.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         _binding = FragmentHelpBinding.inflate(inflater, container, false)
         return binding.root
@@ -109,6 +151,14 @@ class HelpFragment : Fragment() {
 
         binding.btnOpenSiteListsHelp.setOnClickListener {
             startActivity(SiteListsActivity.createIntent(requireContext(), SiteListsActivity.MODE_FILTER))
+        }
+
+        binding.btnExportAll.setOnClickListener {
+            exportBackupLauncher.launch("bypass-tunnel-backup.zip")
+        }
+
+        binding.btnImportAll.setOnClickListener {
+            importBackupLauncher.launch(arrayOf("application/zip", "*/*"))
         }
 
         binding.btnFlowLog.setOnClickListener {
