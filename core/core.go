@@ -48,7 +48,7 @@ var (
 	dpiEngine  = &dpi.Engine{}
 	dohSrv     *doh.Resolver
 	dohAddr    = ""
-	aiDoH      *doh.Resolver
+	aiDoH      *doh.AISwitcher
 	tgwsSrv    *tgws.Proxy
 	routerEng  *netstack.Engine
 	flowLogger = netstack.NewFlowLogger(250)
@@ -524,11 +524,8 @@ func StartRouter(tunFD, mtu int, upstreamDNS string, protector Protector, appRes
 		appFn = appResolver.ResolveApp
 	}
 
-	// Dedicated DoH resolver strictly for AI domains (until Stage 6 switcher).
-	aiResolver, aiErr := doh.NewResolver(doh.Config{
-		Endpoints: []string{"https://dns.comss.one/dns-query"},
-		Protect:   dohProtectFn,
-	})
+	// Dedicated smart DNS switcher strictly for AI domains (never assigned to other domains).
+	aiResolver, aiErr := doh.NewAISwitcher(dohProtectFn)
 	var resolveAIFn func(ctx context.Context, query []byte) ([]byte, error)
 	if aiErr == nil && aiResolver != nil {
 		resolveAIFn = aiResolver.Resolve
@@ -640,6 +637,40 @@ func AutoSelectDPIForServiceJSON(serviceID, listenAddr, cacheDir string, protect
 		return `{"ok":false,"error":"marshal"}`
 	}
 	return string(data)
+}
+
+// SelectBestAIDNSJSON probes smart DNS providers (comss, geohide, malw, bezmezhau, geodema)
+// for testDomain (default chatgpt.com) and selects the first without explicit region block.
+func SelectBestAIDNSJSON(testDomain string, protector Protector) string {
+	mu.RLock()
+	sw := aiDoH
+	mu.RUnlock()
+	if sw == nil {
+		var pFn doh.ProtectFunc
+		if protector != nil {
+			pFn = protector.Protect
+		}
+		var err error
+		sw, err = doh.NewAISwitcher(pFn)
+		if err != nil {
+			return `{"active":"","results":[]}`
+		}
+		defer sw.Stop()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	return sw.SelectBestProviderJSON(ctx, testDomain)
+}
+
+// ActiveAIDNSProvider returns the ID of the currently active smart AI DNS provider.
+func ActiveAIDNSProvider() string {
+	mu.RLock()
+	sw := aiDoH
+	mu.RUnlock()
+	if sw == nil {
+		return ""
+	}
+	return sw.ActiveProviderID()
 }
 
 // Stop shuts down active router, tunnels, DPI proxy, DoH, and tg-ws-proxy services and resets engine state.
