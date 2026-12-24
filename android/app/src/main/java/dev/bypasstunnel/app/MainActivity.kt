@@ -53,8 +53,8 @@ class MainActivity : AppCompatActivity() {
         binding.bottomNav.setOnItemSelectedListener { item ->
             when (item.itemId) {
                 R.id.nav_home -> switchTab(HomeFragment())
-                R.id.nav_auto -> switchTab(AutoTunnelFragment())
-                R.id.nav_help -> switchTab(HelpFragment())
+                R.id.nav_auto -> switchTab(ModulesFragment())
+                R.id.nav_tools -> switchTab(ToolsFragment())
                 else -> return@setOnItemSelectedListener false
             }
             true

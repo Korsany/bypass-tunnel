@@ -83,6 +83,32 @@ func (s *AISwitcher) ActiveProviderID() string {
 	return ""
 }
 
+// SetPreferredProvider selects the preferred provider ID (empty string resets to default auto order).
+func (s *AISwitcher) SetPreferredProvider(id string) {
+	id = strings.TrimSpace(id)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if id == "" {
+		s.activeIdx = 0
+		return
+	}
+	for i, p := range s.providers {
+		if p.ID == id {
+			s.activeIdx = i
+			return
+		}
+	}
+}
+
+// ClearCache drops cached answers across all AI DoH resolvers.
+func (s *AISwitcher) ClearCache() {
+	for _, r := range s.resolvers {
+		if r != nil && r.cache != nil {
+			r.cache.clear()
+		}
+	}
+}
+
 // Resolve tries the active provider first, then cycles through remaining smart DNS providers.
 // Never falls back to normal DNS.
 func (s *AISwitcher) Resolve(ctx context.Context, query []byte) ([]byte, error) {
@@ -157,6 +183,7 @@ func (s *AISwitcher) SelectBestProviderJSON(ctx context.Context, testDomain stri
 		ID            string `json:"id"`
 		Endpoint      string `json:"endpoint"`
 		OK            bool   `json:"ok"`
+		LatencyMs     int64  `json:"latency_ms"`
 		RegionBlocked bool   `json:"region_blocked,omitempty"`
 		Error         string `json:"error,omitempty"`
 	}
@@ -171,9 +198,11 @@ func (s *AISwitcher) SelectBestProviderJSON(ctx context.Context, testDomain stri
 			results = append(results, res)
 			continue
 		}
+		t0 := time.Now()
 		lCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 		ip, err := r.LookupIPv4(lCtx, testDomain)
 		cancel()
+		res.LatencyMs = time.Since(t0).Milliseconds()
 		if err != nil {
 			res.Error = err.Error()
 			results = append(results, res)

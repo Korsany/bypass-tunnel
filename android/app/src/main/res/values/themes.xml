@@ -27,8 +27,8 @@
         <item name="colorOutlineVariant">@color/divider</item>
         <item name="colorError">@color/status_error</item>
 
-        <item name="android:statusBarColor">@color/bg_surface</item>
-        <item name="android:navigationBarColor">@color/bg_nav</item>
+        <item name="android:statusBarColor">#0C1413</item>
+        <item name="android:navigationBarColor">#0A0F0E</item>
     </style>
 
     <style name="Widget.BypassTunnel.NavIndicator" parent="Widget.Material3.BottomNavigationView.ActiveIndicator">

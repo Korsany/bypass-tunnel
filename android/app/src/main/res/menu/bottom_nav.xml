@@ -9,7 +9,7 @@
         android:icon="@drawable/ic_auto"
         android:title="@string/tab_auto" />
     <item
-        android:id="@+id/nav_help"
-        android:icon="@drawable/ic_help"
-        android:title="@string/tab_help" />
+        android:id="@+id/nav_tools"
+        android:icon="@drawable/ic_pro"
+        android:title="@string/tab_tools" />
 </menu>

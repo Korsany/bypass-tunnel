@@ -212,9 +212,9 @@ class BypassVpnService : VpnService() {
             runCatching { builder.addDisallowedApplication(packageName) }
 
             // Stage 2: Exclude blacklisted apps via addDisallowedApplication,
-            // EXCEPT apps in the AI list (they MUST go through TUN for smart AI DNS).
+            // EXCEPT apps in the AI list when AI-fix is enabled (they MUST go through TUN for smart AI DNS).
             if (settings.filterMode != "whitelist") {
-                val aiApps = settings.parsedAiApps()
+                val aiApps = if (settings.enableAi) settings.parsedAiApps() else emptySet()
                 for (pkg in settings.parsedBlacklistApps()) {
                     if (pkg != packageName && pkg !in aiApps) {
                         runCatching { builder.addDisallowedApplication(pkg) }
@@ -235,6 +235,8 @@ class BypassVpnService : VpnService() {
                 resolvePackageName(cm, proto.toInt(), srcIP, srcPort.toInt(), dstIP, dstPort.toInt())
             }
 
+            val preferredAiDns = if (settings.aiDnsMode == "manual") settings.aiDnsProvider else ""
+            Core.setAIConfig(settings.aiPlainFirst, preferredAiDns)
             Core.startRouter(detachedFd, mtu.toLong(), upstreamDns, protector, appResolver)
 
             val finalLabel = if (awgActive && activeProfileLabel.isNotBlank()) activeProfileLabel else label

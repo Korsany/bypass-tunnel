@@ -77,3 +77,10 @@ func (c *dnsCache) put(k cacheKey, payload []byte, ttl time.Duration) {
 		payload: cp,
 	}
 }
+
+func (c *dnsCache) clear() {
+	c.mu.Lock()
+	clear(c.items)
+	c.mu.Unlock()
+}
+

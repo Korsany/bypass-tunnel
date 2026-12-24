@@ -71,10 +71,22 @@ type Policy struct {
 	DefaultAction Action        `json:"default_action"`
 	FilterMode    FilterMode    `json:"filter_mode,omitempty"`
 	AI            ListGroup     `json:"ai,omitempty"`
+	AIEnabled     *bool         `json:"ai_enabled,omitempty"`
+	AIQuicDrop    *bool         `json:"ai_quic_drop,omitempty"`
+	AIFallbackAWG *bool         `json:"ai_fallback_awg,omitempty"`
+	AIAppsAWG     *bool         `json:"ai_apps_awg,omitempty"`
+	AIRouteAWG    *bool         `json:"ai_route_awg,omitempty"`
 	Blacklist     ListGroup     `json:"blacklist,omitempty"`
 	Whitelist     ListGroup     `json:"whitelist,omitempty"`
 	Services      []ServiceRule `json:"services"`
 	Custom        []CustomRule  `json:"custom"`
+}
+
+func boolOr(v *bool, def bool) bool {
+	if v == nil {
+		return def
+	}
+	return *v
 }
 
 // DefaultPolicy returns the built-in smart routing policy with priority rules for AI, Blacklist/Whitelist, ciadpi (YouTube/Discord), and AWG.
@@ -220,12 +232,18 @@ func (p Policy) IsAI(domain, ipStr, pkg string) bool {
 
 // IsAIDomain reports whether domain matches the AI domain whitelist (with subdomains / wildcards).
 func (p Policy) IsAIDomain(domain string) bool {
+	if !boolOr(p.AIEnabled, true) {
+		return false
+	}
 	d := normalizeDomain(domain)
 	return d != "" && matchDomainList(p.AI.Domains, d)
 }
 
 // IsAIApp reports whether pkg is in the AI app whitelist.
 func (p Policy) IsAIApp(pkg string) bool {
+	if !boolOr(p.AIEnabled, true) {
+		return false
+	}
 	pkg = strings.TrimSpace(pkg)
 	return pkg != "" && containsExact(p.AI.Apps, pkg)
 }
@@ -254,17 +272,18 @@ func (p Policy) DecideFlow(domain, ipStr string, port uint16, proto string, pkg 
 	ip, hasIP := parseAddr(ipStr)
 	isUDP := strings.EqualFold(proto, "udp")
 
-	domainInAI := d != "" && matchDomainList(p.AI.Domains, d)
-	appInAI := pkg != "" && containsExact(p.AI.Apps, pkg)
+	aiOn := boolOr(p.AIEnabled, true)
+	domainInAI := aiOn && d != "" && matchDomainList(p.AI.Domains, d)
+	appInAI := aiOn && pkg != "" && containsExact(p.AI.Apps, pkg)
 	inBlacklist := matchListGroup(p.Blacklist, d, ip, hasIP, pkg)
 
-	// Priority 1: AI domain always gets smart DNS + direct (or QUIC drop on UDP 443).
+	// Priority 1: AI domain always gets smart DNS (optional QUIC drop & AWG routing).
 	if domainInAI {
-		if isUDP && port == 443 {
+		if isUDP && port == 443 && boolOr(p.AIQuicDrop, true) {
 			return Decision{Action: ActionBlock, Reason: "ai-quic-drop", UseAIDNS: true}
 		}
 		if caps.AIDNSFailed {
-			if !inBlacklist && caps.AWGEnabled {
+			if !inBlacklist && caps.AWGEnabled && boolOr(p.AIFallbackAWG, true) {
 				return Decision{Action: ActionAWG, Reason: "ai-dns-fail->awg", UseAIDNS: false}
 			}
 			return Decision{Action: ActionDirect, Reason: "ai-dns-fail-direct", UseAIDNS: true}
@@ -272,15 +291,15 @@ func (p Policy) DecideFlow(domain, ipStr string, port uint16, proto string, pkg 
 		if inBlacklist {
 			return Decision{Action: ActionDirect, Reason: "ai+blacklist", UseAIDNS: true}
 		}
-		// The smart-DNS proxy is reached through AWG, like a WG profile with that DNS.
-		if caps.AWGEnabled {
+		// The smart-DNS proxy is reached through AWG when enabled and not restricted to DNS-only mode.
+		if caps.AWGEnabled && boolOr(p.AIRouteAWG, true) {
 			return Decision{Action: ActionAWG, Reason: "ai->awg", UseAIDNS: true}
 		}
 		return Decision{Action: ActionDirect, Reason: "ai", UseAIDNS: true}
 	}
 
 	// Priority 2: Other traffic from AI apps (non-AI domains/telemetry/assets) goes through AWG.
-	if appInAI {
+	if appInAI && boolOr(p.AIAppsAWG, true) {
 		if caps.AWGEnabled {
 			return Decision{Action: ActionAWG, Reason: "ai-app->awg"}
 		}

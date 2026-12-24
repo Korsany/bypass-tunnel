@@ -49,9 +49,11 @@ var (
 	dpiEngine  = &dpi.Engine{}
 	dohSrv     *doh.Resolver
 	dohAddr    = ""
-	aiDoH      *doh.AISwitcher
-	lastAIDNS  = ""
-	tgwsSrv    *tgws.Proxy
+	aiDoH          *doh.AISwitcher
+	lastAIDNS      = ""
+	aiPlainFirst   = true
+	aiPreferredDNS = ""
+	tgwsSrv        *tgws.Proxy
 	routerEng  *netstack.Engine
 	flowLogger = netstack.NewFlowLogger(250)
 	policy     = router.DefaultPolicy("smart")
@@ -540,26 +542,47 @@ func StartRouter(tunFD, mtu int, upstreamDNS string, protector Protector, appRes
 	}
 
 	// Dedicated smart DNS switcher strictly for AI domains (never assigned to other domains).
+	mu.RLock()
+	usePlain := aiPlainFirst
+	prefID := aiPreferredDNS
+	mu.RUnlock()
 	aiResolver, aiErr := doh.NewAISwitcher(dohProtectFn)
 	var resolveAIFn func(ctx context.Context, query []byte) ([]byte, error)
 	if aiErr == nil && aiResolver != nil {
-		resolveAIFn = doh.PlainThenDoH(tunnel.DialUDP, doh.GeoHidePlainServers, aiResolver.Resolve,
-			func(domain, source, result string) {
-				flowLogger.Add("dns", "", domain, source, "ai-answer", result)
-				if strings.Contains(result, "rcode=0") {
-					label := source
-					if source == "doh" {
-						if pid := aiResolver.ActiveProviderID(); pid != "" {
-							label = pid + " (DoH)"
+		if prefID != "" {
+			aiResolver.SetPreferredProvider(prefID)
+		}
+		if usePlain {
+			resolveAIFn = doh.PlainThenDoH(tunnel.DialUDP, doh.GeoHidePlainServers, aiResolver.Resolve,
+				func(domain, source, result string) {
+					flowLogger.Add("dns", "", domain, source, "ai-answer", result)
+					if strings.Contains(result, "rcode=0") {
+						label := source
+						if source == "doh" {
+							if pid := aiResolver.ActiveProviderID(); pid != "" {
+								label = pid + " (DoH)"
+							}
+						} else if strings.HasPrefix(source, "37.221.93.") {
+							label = "GeoHide (" + strings.TrimSuffix(source, ":53") + ")"
 						}
-					} else if strings.HasPrefix(source, "37.221.93.") {
-						label = "GeoHide (" + strings.TrimSuffix(source, ":53") + ")"
+						mu.Lock()
+						lastAIDNS = label
+						mu.Unlock()
 					}
-					mu.Lock()
-					lastAIDNS = label
-					mu.Unlock()
+				})
+		} else {
+			resolveAIFn = func(ctx context.Context, query []byte) ([]byte, error) {
+				resp, err := aiResolver.Resolve(ctx, query)
+				if err == nil {
+					if pid := aiResolver.ActiveProviderID(); pid != "" {
+						mu.Lock()
+						lastAIDNS = pid + " (DoH)"
+						mu.Unlock()
+					}
 				}
-			})
+				return resp, err
+			}
+		}
 	}
 
 	eng, err := netstack.Start(netstack.Config{
@@ -708,6 +731,29 @@ func ActiveAIDNSProvider() string {
 		return ""
 	}
 	return sw.ActiveProviderID()
+}
+
+// SetAIConfig configures whether plain GeoHide UDP DNS is tried before DoH and the preferred AI DoH provider ID.
+func SetAIConfig(plainFirst bool, preferredProviderID string) {
+	mu.Lock()
+	aiPlainFirst = plainFirst
+	aiPreferredDNS = strings.TrimSpace(preferredProviderID)
+	sw := aiDoH
+	mu.Unlock()
+	if sw != nil {
+		sw.SetPreferredProvider(preferredProviderID)
+	}
+}
+
+// ClearAIDNSCache clears cached AI DNS answers and resets the active provider label.
+func ClearAIDNSCache() {
+	mu.Lock()
+	lastAIDNS = ""
+	sw := aiDoH
+	mu.Unlock()
+	if sw != nil {
+		sw.ClearCache()
+	}
 }
 
 // CheckAWGHealth verifies both WireGuard handshake and a real HTTPS request through AWG netstack.

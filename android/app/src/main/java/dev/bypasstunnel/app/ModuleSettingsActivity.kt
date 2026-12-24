@@ -1,0 +1,843 @@
+package dev.bypasstunnel.app
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Typeface
+import android.net.Uri
+import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ArrayAdapter
+import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.checkbox.MaterialCheckBox
+import com.google.android.material.chip.Chip
+import com.google.android.material.chip.ChipGroup
+import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.textfield.MaterialAutoCompleteTextView
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
+import core.Core
+import dev.bypasstunnel.app.databinding.ActivityModuleSettingsBinding
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+class ModuleSettingsActivity : AppCompatActivity() {
+    private lateinit var binding: ActivityModuleSettingsBinding
+    private lateinit var settingsStore: SettingsStore
+    private lateinit var profileStore: ProfileStore
+    private var awgStatusRefresh: (() -> Unit)? = null
+
+    private val importAwgLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        lifecycleScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) { profileStore.importFromUri(this@ModuleSettingsActivity, uri) }
+            }.onSuccess {
+                toast("Профиль импортирован")
+                awgStatusRefresh?.invoke()
+            }.onFailure { err ->
+                toast("Ошибка импорта: ${err.message ?: err.javaClass.simpleName}")
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        binding = ActivityModuleSettingsBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+        settingsStore = SettingsStore(this)
+        profileStore = ProfileStore(this)
+
+        binding.btnBack.setOnClickListener { finish() }
+
+        when (intent.getStringExtra(EXTRA_MODE)) {
+            MODE_AI -> renderAiScreen()
+            MODE_DPI -> renderDpiScreen()
+            MODE_AWG -> renderAwgScreen()
+            MODE_TG -> renderTgScreen()
+            MODE_DOH -> renderDohScreen()
+            else -> finish()
+        }
+    }
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun card(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = getDrawable(R.drawable.bg_glass_card)
+        setPadding(dp(16), dp(14), dp(16), dp(14))
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { bottomMargin = dp(10) }
+    }
+
+    private fun cardTitle(text: String): TextView = TextView(this).apply {
+        this.text = text
+        textSize = 14f
+        setTypeface(typeface, Typeface.BOLD)
+        setTextColor(getColor(R.color.text_primary))
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { bottomMargin = dp(6) }
+    }
+
+    private fun hintText(text: String): TextView = TextView(this).apply {
+        this.text = text
+        textSize = 12f
+        setTextColor(getColor(R.color.text_secondary))
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { bottomMargin = dp(6) }
+    }
+
+    private fun switchRow(
+        title: String,
+        subtitle: String? = null,
+        checked: Boolean,
+        onToggle: (Boolean) -> Unit,
+    ): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(0, dp(4), 0, dp(4))
+        val col = LinearLayout(this@ModuleSettingsActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        col.addView(TextView(this@ModuleSettingsActivity).apply {
+            text = title
+            textSize = 14f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(getColor(R.color.text_primary))
+        })
+        if (!subtitle.isNullOrBlank()) {
+            col.addView(TextView(this@ModuleSettingsActivity).apply {
+                text = subtitle
+                textSize = 12f
+                setTextColor(getColor(R.color.text_secondary))
+            })
+        }
+        addView(col)
+        addView(MaterialSwitch(this@ModuleSettingsActivity).apply {
+            isChecked = checked
+            setOnCheckedChangeListener { _, isChecked -> onToggle(isChecked) }
+        })
+    }
+
+    private fun primaryBtn(label: String, onClick: () -> Unit): MaterialButton =
+        MaterialButton(this).apply {
+            text = label
+            isAllCaps = false
+            cornerRadius = dp(12)
+            setTextColor(getColor(R.color.accent_on_primary))
+            setBackgroundColor(getColor(R.color.accent_primary))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(8) }
+            setOnClickListener { onClick() }
+        }
+
+    private fun tonalBtn(label: String, onClick: () -> Unit): MaterialButton =
+        MaterialButton(this).apply {
+            text = label
+            isAllCaps = false
+            cornerRadius = dp(12)
+            setTextColor(getColor(R.color.accent_primary))
+            setBackgroundColor(getColor(R.color.accent_primary_container))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(6) }
+            setOnClickListener { onClick() }
+        }
+
+    private fun outlinedBtn(label: String, onClick: () -> Unit): MaterialButton =
+        MaterialButton(
+            this,
+            null,
+            com.google.android.material.R.attr.materialButtonOutlinedStyle,
+        ).apply {
+            text = label
+            isAllCaps = false
+            cornerRadius = dp(12)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(6) }
+            setOnClickListener { onClick() }
+        }
+
+    private fun textInput(hint: String, initial: String): Pair<TextInputLayout, TextInputEditText> {
+        val til = TextInputLayout(this).apply {
+            this.hint = hint
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(6) }
+        }
+        val et = TextInputEditText(til.context).apply {
+            setText(initial)
+            textSize = 14f
+        }
+        til.addView(et)
+        return til to et
+    }
+
+    private fun applyLivePolicy() {
+        val s = settingsStore.load()
+        val preferred = if (s.aiDnsMode == "manual") s.aiDnsProvider else ""
+        runCatching { Core.setAIConfig(s.aiPlainFirst, preferred) }
+        if (BypassVpnService.state.value is TunnelState.Connected) {
+            runCatching { Core.setPolicyJSON(s.buildPolicyJson(Core.getPolicyJSON(s.routingMode))) }
+        }
+    }
+
+    private fun restartIfActive() {
+        val active = BypassVpnService.state.value
+        if (active is TunnelState.Connected || active is TunnelState.Connecting) {
+            BypassVpnService.start(this, profileStore.selectedProfile())
+            toast("Сохранено — туннель перезапускается")
+        } else {
+            toast("Настройки сохранены")
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // MODE_AI: Dedicated ИИ-фикс screen
+    // -------------------------------------------------------------------------
+    private fun renderAiScreen() {
+        binding.tvTitle.text = "ИИ-фикс"
+        val c = binding.content
+        val s0 = settingsStore.load()
+
+        // 1. Main toggle
+        c.addView(card().apply {
+            addView(switchRow(
+                "Включить ИИ-фикс",
+                "Умный DNS назначается строго доменам ИИ — остальные сайты его не используют.",
+                s0.enableAi,
+            ) { on ->
+                settingsStore.save(settingsStore.load().copy(enableAi = on))
+                applyLivePolicy()
+            })
+        })
+
+        // 2. Services checkboxes
+        c.addView(card().apply {
+            addView(cardTitle("Сервисы"))
+            fun addSvc(label: String, checked: Boolean, save: (Boolean) -> Unit) {
+                addView(MaterialCheckBox(this@ModuleSettingsActivity).apply {
+                    text = label
+                    isChecked = checked
+                    setTextColor(getColor(R.color.text_primary))
+                    setOnCheckedChangeListener { _, isChecked ->
+                        save(isChecked)
+                        applyLivePolicy()
+                    }
+                })
+            }
+            addSvc("ChatGPT (openai.com, chatgpt.com)", s0.aiSvcChatGpt) { on ->
+                settingsStore.save(settingsStore.load().copy(aiSvcChatGpt = on))
+            }
+            addSvc("Claude (claude.ai, anthropic.com)", s0.aiSvcClaude) { on ->
+                settingsStore.save(settingsStore.load().copy(aiSvcClaude = on))
+            }
+            addSvc("Gemini / AI Studio (Google backends)", s0.aiSvcGemini) { on ->
+                settingsStore.save(settingsStore.load().copy(aiSvcGemini = on))
+            }
+            addSvc("Прочие (Grok, Perplexity, Kimi, Copilot, Cursor)", s0.aiSvcOthers) { on ->
+                settingsStore.save(settingsStore.load().copy(aiSvcOthers = on))
+            }
+        })
+
+        // 3. Custom domains
+        c.addView(card().apply {
+            addView(cardTitle("Свои домены ИИ"))
+            addView(hintText("Все поддомены включаются автоматически. Например: z.ai"))
+            lateinit var dlv: DomainListView
+            dlv = DomainListView(this@ModuleSettingsActivity, "Доп. домены", s0.aiCustomDomains) {
+                settingsStore.save(settingsStore.load().copy(aiCustomDomains = dlv.text))
+                applyLivePolicy()
+            }
+            addView(dlv)
+        })
+
+        // 4. Smart DNS selector + ping probe + cache clear
+        c.addView(card().apply {
+            addView(cardTitle("Умный DNS"))
+            val tvProbeResult = hintText(
+                "Текущий активный: ${Core.activeAIDNSProvider().ifBlank { "авто (GeoHide → DoH)" }}"
+            )
+            val modeGroup = ChipGroup(this@ModuleSettingsActivity).apply {
+                isSingleSelection = true
+                isSelectionRequired = true
+            }
+            val chipAuto = Chip(this@ModuleSettingsActivity).apply {
+                id = View.generateViewId()
+                text = "Авто"
+                isCheckable = true
+            }
+            val chipManual = Chip(this@ModuleSettingsActivity).apply {
+                id = View.generateViewId()
+                text = "Вручную"
+                isCheckable = true
+            }
+            modeGroup.addView(chipAuto)
+            modeGroup.addView(chipManual)
+            addView(modeGroup)
+
+            val rgProviders = RadioGroup(this@ModuleSettingsActivity).apply {
+                orientation = RadioGroup.VERTICAL
+            }
+            val providerRadios = mutableMapOf<String, RadioButton>()
+            for ((id, label) in AppSettings.AI_DNS_PROVIDERS) {
+                val rb = RadioButton(this@ModuleSettingsActivity).apply {
+                    this.id = View.generateViewId()
+                    text = label
+                    setTextColor(getColor(R.color.text_primary))
+                    setOnClickListener {
+                        settingsStore.save(settingsStore.load().copy(aiDnsMode = "manual", aiDnsProvider = id))
+                        applyLivePolicy()
+                        toast("Выбран DNS: $id")
+                    }
+                }
+                providerRadios[id] = rb
+                rgProviders.addView(rb)
+            }
+            val curProv = s0.aiDnsProvider.ifBlank { "geohide" }
+            providerRadios[curProv]?.isChecked = true
+            rgProviders.visibility = if (s0.aiDnsMode == "manual") View.VISIBLE else View.GONE
+            addView(rgProviders)
+
+            if (s0.aiDnsMode == "manual") chipManual.isChecked = true else chipAuto.isChecked = true
+            modeGroup.setOnCheckedStateChangeListener { _, ids ->
+                val manual = ids.firstOrNull() == chipManual.id
+                rgProviders.visibility = if (manual) View.VISIBLE else View.GONE
+                val prov = settingsStore.load().aiDnsProvider.ifBlank { "geohide" }
+                settingsStore.save(
+                    settingsStore.load().copy(
+                        aiDnsMode = if (manual) "manual" else "auto",
+                        aiDnsProvider = prov,
+                    )
+                )
+                applyLivePolicy()
+            }
+
+            addView(tvProbeResult)
+            addView(tonalBtn("Проверить DNS (с пингом)") {
+                tvProbeResult.text = "Проверка провайдеров на chatgpt.com…"
+                lifecycleScope.launch {
+                    val summary = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val obj = JSONObject(Core.selectBestAIDNSJSON("chatgpt.com", null))
+                            val active = obj.optString("active")
+                            val arr = obj.optJSONArray("results") ?: JSONArray()
+                            buildString {
+                                if (active.isNotBlank()) appendLine("Лучший: $active")
+                                for (i in 0 until arr.length()) {
+                                    val r = arr.getJSONObject(i)
+                                    val mark = when {
+                                        r.optBoolean("region_blocked") -> "GEO "
+                                        r.optBoolean("ok") -> "OK  "
+                                        else -> "ERR "
+                                    }
+                                    appendLine("$mark ${r.optString("id").padEnd(11)} ${r.optLong("latency_ms")}ms")
+                                }
+                            }.trim()
+                        }.getOrElse { "Ошибка: ${it.message}" }
+                    }
+                    tvProbeResult.text = summary
+                }
+            })
+            addView(outlinedBtn("Сбросить кэш AI DNS") {
+                runCatching { Core.clearAIDNSCache() }
+                tvProbeResult.text = "Кэш очищен"
+                toast("Кэш AI DNS сброшен")
+            })
+        })
+
+        // 5. Route mode + 3 real toggles
+        c.addView(card().apply {
+            addView(cardTitle("Маршрутизация ИИ"))
+            addView(switchRow(
+                "Вести через AWG",
+                "Вкл: трафик ИИ идёт через AWG с умным DNS. Выкл: только DNS напрямую.",
+                s0.aiRouteAwg,
+            ) { on ->
+                settingsStore.save(settingsStore.load().copy(aiRouteAwg = on))
+                applyLivePolicy()
+            })
+            addView(switchRow(
+                "GeoHide plain сначала (UDP 53)",
+                "Пробовать 37.221.93.141/128 перед DoH-переборщиком.",
+                s0.aiPlainFirst,
+            ) { on ->
+                settingsStore.save(settingsStore.load().copy(aiPlainFirst = on))
+                applyLivePolicy()
+            })
+            addView(switchRow(
+                "Блокировать QUIC (UDP 443)",
+                "Принуждает приложения откатиться на TCP с видимым SNI.",
+                s0.aiQuicDrop,
+            ) { on ->
+                settingsStore.save(settingsStore.load().copy(aiQuicDrop = on))
+                applyLivePolicy()
+            })
+            addView(switchRow(
+                "Резерв через AWG при сбое DNS",
+                "Если умный DNS не ответил, пробовать открыть через AWG.",
+                s0.aiFallbackAwg,
+            ) { on ->
+                settingsStore.save(settingsStore.load().copy(aiFallbackAwg = on))
+                applyLivePolicy()
+            })
+            addView(switchRow(
+                "Прочий трафик ИИ-приложений → AWG",
+                "Телеметрия и ассеты ChatGPT/Claude/Gemini идут через VPN.",
+                s0.aiAppsViaAwg,
+            ) { on ->
+                settingsStore.save(settingsStore.load().copy(aiAppsViaAwg = on))
+                applyLivePolicy()
+            })
+        })
+
+        // 6. AI Apps picker + access probe
+        c.addView(card().apply {
+            addView(cardTitle("Приложения ИИ и проверка"))
+            val tvApps = hintText("Выбрано приложений: ${s0.parsedAiApps().size}")
+            addView(tvApps)
+            addView(tonalBtn("Выбрать приложения ИИ") {
+                val cur = settingsStore.load().parsedAiApps()
+                AppPickerDialog.show(
+                    context = this@ModuleSettingsActivity,
+                    scope = lifecycleScope,
+                    title = "Приложения ИИ",
+                    preselected = cur,
+                ) { picked ->
+                    settingsStore.save(settingsStore.load().copy(aiApps = picked.joinToString(",")))
+                    tvApps.text = "Выбрано приложений: ${picked.size}"
+                    applyLivePolicy()
+                }
+            })
+
+            val tvAccess = hintText("Проверка доступности через текущий маршрут приложения.")
+            addView(tvAccess)
+            addView(primaryBtn("Проверить доступ к ИИ") {
+                tvAccess.text = "Проверка сервисов…"
+                lifecycleScope.launch {
+                    val text = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val socks = if (Core.isDPIRunning()) Core.dpiListenAddr() else ""
+                            val arr = JSONArray(Core.probeServicesJSON(socks, 4500, null))
+                            val aiIds = setOf("claude", "gemini", "chatgpt", "openai")
+                            val filtered = buildString {
+                                for (i in 0 until arr.length()) {
+                                    val obj = arr.getJSONObject(i)
+                                    val id = obj.optString("id").lowercase()
+                                    if (aiIds.any { id.contains(it) }) {
+                                        val mark = if (obj.optBoolean("ok")) "OK  " else "FAIL"
+                                        appendLine("$mark ${obj.optString("id").padEnd(12)} ${obj.optInt("status_code")}  ${obj.optLong("latency_ms")}ms")
+                                    }
+                                }
+                            }.trim()
+                            filtered.ifBlank {
+                                buildString {
+                                    for (i in 0 until arr.length()) {
+                                        val obj = arr.getJSONObject(i)
+                                        val mark = if (obj.optBoolean("ok")) "OK  " else "FAIL"
+                                        appendLine("$mark ${obj.optString("id").padEnd(12)} ${obj.optInt("status_code")}  ${obj.optLong("latency_ms")}ms")
+                                    }
+                                }.trim()
+                            }
+                        }.getOrElse { "Ошибка: ${it.message}" }
+                    }
+                    tvAccess.text = text
+                }
+            })
+        })
+    }
+
+    // -------------------------------------------------------------------------
+    // MODE_DPI: YouTube и Discord (ciadpi)
+    // -------------------------------------------------------------------------
+    private fun renderDpiScreen() {
+        binding.tvTitle.text = "YouTube и Discord"
+        val c = binding.content
+        val s0 = settingsStore.load()
+
+        c.addView(card().apply {
+            addView(switchRow(
+                "Включить ciadpi (DPI-desync)",
+                "Быстрее VPN. Если стратегия не сработает — трафик автоматически идёт через AWG.",
+                s0.enableDpi,
+            ) { on ->
+                settingsStore.save(settingsStore.load().copy(enableDpi = on))
+                applyLivePolicy()
+            })
+        })
+
+        val (tilAddr, etAddr) = textInput("Локальный адрес SOCKS5", s0.dpiAddr)
+        val (tilCustom, etCustom) = textInput("Пресет или аргументы ciadpi", s0.dpiPresetOrArgs)
+
+        val arr = JSONArray(Core.dpiPresetsJSON())
+        val presetIds = mutableListOf<String>()
+        val presetLabels = mutableListOf<String>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.getJSONObject(i)
+            presetIds += obj.getString("id")
+            presetLabels += obj.getString("title")
+        }
+
+        val tilPreset = TextInputLayout(
+            this,
+            null,
+            com.google.android.material.R.attr.textInputOutlinedExposedDropdownMenuStyle,
+        ).apply {
+            hint = "Стратегия"
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(8) }
+        }
+        val actvPreset = MaterialAutoCompleteTextView(tilPreset.context).apply {
+            setAdapter(ArrayAdapter(this@ModuleSettingsActivity, android.R.layout.simple_dropdown_item_1line, presetLabels))
+            val idx = presetIds.indexOf(s0.dpiPresetOrArgs)
+            setText(if (idx >= 0) presetLabels[idx] else s0.dpiPresetOrArgs, false)
+            setOnItemClickListener { _, _, position, _ ->
+                presetIds.getOrNull(position)?.let { id ->
+                    etCustom.setText(id)
+                    settingsStore.save(settingsStore.load().copy(dpiPresetOrArgs = id))
+                    val netKey = DpiNetworkCache.currentNetworkKey(this@ModuleSettingsActivity)
+                    DpiNetworkCache.saveStrategy(settingsStore, netKey, "youtube", id)
+                    DpiNetworkCache.saveStrategy(settingsStore, netKey, "discord", id)
+                }
+            }
+        }
+        tilPreset.addView(actvPreset)
+
+        val tvAutoLog = hintText("Автоподбор запоминает рабочую стратегию для текущей сети.")
+        fun refreshCacheHint() {
+            val nk = DpiNetworkCache.currentNetworkKey(this)
+            val yt = DpiNetworkCache.getStrategy(settingsStore, nk, "youtube").ifBlank { "—" }
+            val dc = DpiNetworkCache.getStrategy(settingsStore, nk, "discord").ifBlank { "—" }
+            tvAutoLog.text = "Сеть: $nk • YT: $yt • DC: $dc"
+        }
+        refreshCacheHint()
+
+        c.addView(card().apply {
+            addView(cardTitle("Стратегия ciadpi"))
+            addView(tilPreset)
+            addView(tilCustom)
+            addView(tilAddr)
+            addView(tvAutoLog)
+
+            fun runServiceAuto(serviceId: String) {
+                val addr = etAddr.text?.toString()?.trim().orEmpty().ifBlank { "127.0.0.1:1080" }
+                val nk = DpiNetworkCache.currentNetworkKey(this@ModuleSettingsActivity)
+                tvAutoLog.text = "Подбор для $serviceId ($nk)…"
+                lifecycleScope.launch {
+                    val (ok, preset, detail) = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val obj = JSONObject(
+                                Core.autoSelectDPIForServiceJSON(serviceId, addr, cacheDir.absolutePath, null)
+                            )
+                            val ok = obj.optBoolean("ok", false)
+                            val p = obj.optString("preset")
+                            Triple(ok, p, if (ok) "$p (${obj.optLong("latency_ms")}мс)" else "не найдено → AWG")
+                        }.getOrElse { Triple(false, "", it.message ?: "ошибка") }
+                    }
+                    DpiNetworkCache.saveStrategy(settingsStore, nk, serviceId, if (ok) preset else "")
+                    toast("$serviceId: $detail")
+                    refreshCacheHint()
+                }
+            }
+
+            addView(tonalBtn("Автоподбор для YouTube") { runServiceAuto("youtube") })
+            addView(tonalBtn("Автоподбор для Discord") { runServiceAuto("discord") })
+            addView(outlinedBtn("Общий автоподбор") {
+                val addr = etAddr.text?.toString()?.trim().orEmpty().ifBlank { "127.0.0.1:1080" }
+                val nk = DpiNetworkCache.currentNetworkKey(this@ModuleSettingsActivity)
+                tvAutoLog.text = "Общий подбор стратегии…"
+                lifecycleScope.launch {
+                    val (winner, logText) = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val obj = JSONObject(Core.autoSelectDPIJSON(addr, cacheDir.absolutePath, 2500, null))
+                            val best = obj.optString("winner")
+                            val reports = obj.optJSONArray("reports") ?: JSONArray()
+                            val text = buildString {
+                                if (best.isNotBlank()) appendLine("Лучший: $best")
+                                for (i in 0 until reports.length()) {
+                                    val r = reports.getJSONObject(i)
+                                    appendLine("${r.optString("preset_id").padEnd(15)} ${r.optInt("passed")}/${r.optInt("total")}  ${r.optLong("avg_latency_ms")}ms")
+                                }
+                            }.trim()
+                            best to text
+                        }.getOrElse { "" to "Ошибка: ${it.message}" }
+                    }
+                    tvAutoLog.text = logText
+                    if (winner.isNotBlank()) {
+                        settingsStore.save(settingsStore.load().copy(dpiPresetOrArgs = winner))
+                        DpiNetworkCache.saveStrategy(settingsStore, nk, "youtube", winner)
+                        DpiNetworkCache.saveStrategy(settingsStore, nk, "discord", winner)
+                        etCustom.setText(winner)
+                    }
+                }
+            })
+            addView(outlinedBtn("Редактор доменов стратегии") {
+                startActivity(SiteListsActivity.createIntent(this@ModuleSettingsActivity, SiteListsActivity.MODE_DPI))
+            })
+            addView(primaryBtn("Сохранить") {
+                settingsStore.save(
+                    settingsStore.load().copy(
+                        dpiAddr = etAddr.text?.toString()?.trim().orEmpty().ifBlank { "127.0.0.1:1080" },
+                        dpiPresetOrArgs = etCustom.text?.toString()?.trim().orEmpty().ifBlank { "general_alt12" },
+                    )
+                )
+                restartIfActive()
+            })
+        })
+    }
+
+    // -------------------------------------------------------------------------
+    // MODE_AWG: AmneziaWG (VPN)
+    // -------------------------------------------------------------------------
+    private fun renderAwgScreen() {
+        binding.tvTitle.text = "AmneziaWG (VPN)"
+        val c = binding.content
+        val s0 = settingsStore.load()
+
+        c.addView(card().apply {
+            addView(switchRow(
+                "Включить AmneziaWG",
+                "Основной зашифрованный туннель с обфускацией.",
+                s0.enableAwg,
+            ) { on ->
+                settingsStore.save(settingsStore.load().copy(enableAwg = on))
+            })
+            addView(switchRow(
+                "Автовыбор (мин. пинг)",
+                "Автоматически выбирать самый быстрый рабочий профиль и переключаться при сбое.",
+                s0.awgAutoSelect,
+            ) { on ->
+                settingsStore.save(settingsStore.load().copy(awgAutoSelect = on))
+            })
+        })
+
+        c.addView(card().apply {
+            addView(cardTitle("Профиль"))
+            val tvCurrent = hintText("")
+            val refresh = {
+                val p = profileStore.selectedProfile()
+                tvCurrent.text = if (p == null) {
+                    "Профиль не выбран. Импортируй .conf/.zip или создай личный WARP."
+                } else {
+                    "Выбран: ${p.displayName()}"
+                }
+            }
+            awgStatusRefresh = refresh
+            refresh()
+            addView(tvCurrent)
+
+            addView(tonalBtn("Выбрать профиль") {
+                val list = profileStore.listAll()
+                if (list.isEmpty()) {
+                    importAwgLauncher.launch(arrayOf("*/*"))
+                    return@tonalBtn
+                }
+                ProfilePicker.show(
+                    context = this@ModuleSettingsActivity,
+                    profiles = list,
+                    current = profileStore.selectedProfile(list),
+                    store = profileStore,
+                    exporter = null,
+                    onChanged = { refresh() },
+                ) { picked ->
+                    profileStore.selectProfile(picked)
+                    refresh()
+                    toast("Выбран: ${picked.displayName()}")
+                }
+            })
+            addView(outlinedBtn("Импорт .conf / .zip") {
+                importAwgLauncher.launch(arrayOf("*/*"))
+            })
+            addView(primaryBtn("Генератор WARP / AWG") {
+                WarpGenDialog.show(this@ModuleSettingsActivity, lifecycleScope, profileStore) { refresh() }
+            })
+            addView(outlinedBtn("Добавить базовый набор") {
+                lifecycleScope.launch {
+                    runCatching {
+                        withContext(Dispatchers.IO) {
+                            profileStore.importFromAsset(this@ModuleSettingsActivity, SharedUiHelpers.BASE_AWG_ASSET)
+                        }
+                    }.onSuccess { loaded ->
+                        refresh()
+                        toast("Добавлено профилей: ${loaded.size}")
+                    }.onFailure { err ->
+                        toast("Ошибка: ${err.message}")
+                    }
+                }
+            })
+        })
+
+        c.addView(card().apply {
+            addView(cardTitle("Проверка туннеля"))
+            val tvHealth = hintText("Проверяет WireGuard handshake и реальный HTTPS-запрос через AWG.")
+            addView(tvHealth)
+            addView(tonalBtn("Проверить соединение") {
+                tvHealth.text = "Проверка…"
+                lifecycleScope.launch {
+                    val msg = withContext(Dispatchers.IO) {
+                        runCatching {
+                            Core.checkAWGHealth(6000)
+                            "OK — handshake и HTTPS работают"
+                        }.getOrElse { "Ошибка: ${it.message}" }
+                    }
+                    tvHealth.text = msg
+                }
+            })
+        })
+    }
+
+    // -------------------------------------------------------------------------
+    // MODE_TG: Telegram (tg-ws-proxy)
+    // -------------------------------------------------------------------------
+    private fun renderTgScreen() {
+        binding.tvTitle.text = "Telegram"
+        val c = binding.content
+        val s0 = settingsStore.load()
+
+        c.addView(card().apply {
+            addView(switchRow(
+                "Включить tg-ws-proxy",
+                "Встроенный MTProto-over-WebSocket прокси, работает отдельно от VPN.",
+                s0.enableTgws,
+            ) { on ->
+                settingsStore.save(settingsStore.load().copy(enableTgws = on))
+            })
+        })
+
+        val (tilWorkers, etWorkers) = textInput("Cloudflare Worker домен (резерв)", s0.tgwsCfWorkers)
+        val (tilAddr, etAddr) = textInput("Локальный адрес прокси", s0.tgwsAddr)
+
+        c.addView(card().apply {
+            addView(cardTitle("Подключение"))
+            addView(tilWorkers)
+            addView(tilAddr)
+            addView(hintText("Worker нужен как резерв, если напрямую не грузятся иконки или медиа."))
+
+            addView(primaryBtn("Сохранить") {
+                settingsStore.save(
+                    settingsStore.load().copy(
+                        tgwsCfWorkers = etWorkers.text?.toString()?.trim().orEmpty(),
+                        tgwsAddr = etAddr.text?.toString()?.trim().orEmpty().ifBlank { "127.0.0.1:1443" },
+                    )
+                )
+                restartIfActive()
+            })
+            addView(tonalBtn("Открыть в Telegram") {
+                val link = Core.tgwsProxyLink()
+                if (link.isBlank()) {
+                    toast("Сначала включи туннель с tg-ws-proxy")
+                } else {
+                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
+                        .onFailure { toast("Telegram не найден") }
+                }
+            })
+            addView(outlinedBtn("Скопировать ссылку tg://proxy") {
+                val link = Core.tgwsProxyLink()
+                if (link.isBlank()) toast("Сначала включи туннель с tg-ws-proxy")
+                else SharedUiHelpers.copyToClipboard(this@ModuleSettingsActivity, "tg-ws-proxy", link, "Ссылка скопирована")
+            })
+        })
+
+        c.addView(card().apply {
+            addView(cardTitle("Cloudflare Worker"))
+            addView(hintText("Скопируй код ws-релея или открой инструкцию Flowseal."))
+            addView(outlinedBtn("Скопировать код Worker (JS)") {
+                SharedUiHelpers.copyToClipboard(
+                    this@ModuleSettingsActivity,
+                    "cf-worker.js",
+                    SharedUiHelpers.FLOWSEAL_WORKER_JS,
+                    "Код Cloudflare Worker скопирован",
+                )
+            })
+            addView(outlinedBtn("Открыть гайд Flowseal") {
+                runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SharedUiHelpers.FLOWSEAL_GUIDE_URL))) }
+            })
+        })
+    }
+
+    // -------------------------------------------------------------------------
+    // MODE_DOH: DNS (DoH)
+    // -------------------------------------------------------------------------
+    private fun renderDohScreen() {
+        binding.tvTitle.text = "DNS (DoH)"
+        val c = binding.content
+        val s0 = settingsStore.load()
+
+        c.addView(card().apply {
+            addView(switchRow(
+                "Включить защищённый DNS (DoH)",
+                "Шифрованный DNS для всех обычных сайтов (не затрагивает AI-список).",
+                s0.enableDoh,
+            ) { on ->
+                settingsStore.save(settingsStore.load().copy(enableDoh = on))
+            })
+        })
+
+        val (tilEndpoints, etEndpoints) = textInput("DoH URL через запятую", s0.dohEndpoints)
+        c.addView(card().apply {
+            addView(cardTitle("Провайдеры"))
+            val cg = ChipGroup(this@ModuleSettingsActivity)
+            fun presetChip(label: String, value: String) = Chip(this@ModuleSettingsActivity).apply {
+                text = label
+                setOnClickListener { etEndpoints.setText(value) }
+            }
+            cg.addView(presetChip("Cloudflare", AppSettings.CLOUDFLARE_DOH))
+            cg.addView(presetChip("Google", AppSettings.GOOGLE_DOH))
+            cg.addView(presetChip("Quad9", AppSettings.QUAD9_DOH))
+            addView(cg)
+            addView(tilEndpoints)
+            addView(primaryBtn("Сохранить") {
+                settingsStore.save(
+                    settingsStore.load().copy(
+                        dohEndpoints = etEndpoints.text?.toString()?.trim().orEmpty()
+                            .ifBlank { AppSettings.DEFAULT_DOH_ENDPOINTS },
+                    )
+                )
+                restartIfActive()
+            })
+        })
+    }
+
+    private fun toast(msg: String) {
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    companion object {
+        const val EXTRA_MODE = "mode"
+        const val MODE_AI = "ai"
+        const val MODE_DPI = "dpi"
+        const val MODE_AWG = "awg"
+        const val MODE_TG = "tg"
+        const val MODE_DOH = "doh"
+
+        fun createIntent(context: Context, mode: String): Intent =
+            Intent(context, ModuleSettingsActivity::class.java).putExtra(EXTRA_MODE, mode)
+    }
+}

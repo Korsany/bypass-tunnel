@@ -11,8 +11,21 @@ data class AppSettings(
     val blacklistApps: String = "",
     val whitelistDomains: String = "",
     val whitelistApps: String = "",
+    val enableAi: Boolean = true,
+    val aiSvcChatGpt: Boolean = true,
+    val aiSvcClaude: Boolean = true,
+    val aiSvcGemini: Boolean = true,
+    val aiSvcOthers: Boolean = true,
     val aiDomains: String = DEFAULT_AI_DOMAINS,
+    val aiCustomDomains: String = "",
     val aiApps: String = DEFAULT_AI_APPS,
+    val aiDnsMode: String = "auto", // "auto" or "manual"
+    val aiDnsProvider: String = "", // "", "geohide", "bezmezhau", "geodema", "malw", "comss"
+    val aiPlainFirst: Boolean = true,
+    val aiQuicDrop: Boolean = true,
+    val aiFallbackAwg: Boolean = true,
+    val aiRouteAwg: Boolean = true,
+    val aiAppsViaAwg: Boolean = true,
     val enableAwg: Boolean = true,
     val awgAutoSelect: Boolean = true,
     val enableDoh: Boolean = true,
@@ -30,6 +43,21 @@ data class AppSettings(
     val customPolicyJson: String = "",
     val autoStart: Boolean = false,
 ) {
+    fun effectiveAiDomains(): List<String> {
+        val result = linkedSetOf<String>()
+        if (aiSvcChatGpt) result.addAll(splitEntries(AI_CHATGPT_DOMAINS))
+        if (aiSvcClaude) result.addAll(splitEntries(AI_CLAUDE_DOMAINS))
+        if (aiSvcGemini) result.addAll(splitEntries(AI_GEMINI_DOMAINS))
+        if (aiSvcOthers) result.addAll(splitEntries(AI_OTHERS_DOMAINS))
+        // Preserve any extra domains users previously added via the legacy aiDomains field.
+        val knownBuiltins = ALL_BUILTIN_AI_DOMAINS
+        for (d in splitEntries(aiDomains)) {
+            if (d !in knownBuiltins) result.add(d)
+        }
+        result.addAll(splitEntries(aiCustomDomains))
+        return result.toList()
+    }
+
     fun buildPolicyJson(basePolicyJson: String): String {
         val obj = runCatching { JSONObject(basePolicyJson) }.getOrDefault(JSONObject())
         obj.put("filter_mode", if (filterMode == "whitelist") "whitelist" else "blacklist")
@@ -41,8 +69,15 @@ data class AppSettings(
             put("domains", toJsonArray(whitelistDomains))
             put("apps", toJsonArray(whitelistApps))
         })
+        obj.put("ai_enabled", enableAi)
+        obj.put("ai_quic_drop", aiQuicDrop)
+        obj.put("ai_fallback_awg", aiFallbackAwg)
+        obj.put("ai_route_awg", aiRouteAwg)
+        obj.put("ai_apps_awg", aiAppsViaAwg)
+        val aiArr = JSONArray()
+        for (d in effectiveAiDomains()) aiArr.put(d)
         obj.put("ai", JSONObject().apply {
-            put("domains", toJsonArray(aiDomains))
+            put("domains", aiArr)
             put("apps", toJsonArray(aiApps))
         })
         val services = obj.optJSONArray("services") ?: JSONArray().also { obj.put("services", it) }
@@ -74,7 +109,7 @@ data class AppSettings(
     fun parsedWhitelistApps(): List<String> = splitEntries(whitelistApps)
     fun parsedWhitelistDomains(): List<String> = splitEntries(whitelistDomains)
     fun parsedAiApps(): Set<String> = splitEntries(aiApps).toSet()
-    fun parsedAiDomains(): List<String> = splitEntries(aiDomains)
+    fun parsedAiDomains(): List<String> = effectiveAiDomains()
 
     companion object {
         const val DEFAULT_DOH_ENDPOINTS =
@@ -88,21 +123,41 @@ data class AppSettings(
             "youtube.com, youtu.be, ytimg.com, googlevideo.com, youtubei.googleapis.com, ggpht.com"
         const val DEFAULT_DPI_DC_DOMAINS =
             "discord.com, discordapp.com, discordapp.net, discord.gg, discord.media"
-        const val DEFAULT_AI_DOMAINS =
-            "openai.com, chatgpt.com, oaistatic.com, oaiusercontent.com, " +
-                "claude.ai, anthropic.com, claudeusercontent.com, " +
-                "gemini.google.com, bard.google.com, gemini.google, " +
+
+        const val AI_CHATGPT_DOMAINS =
+            "openai.com, chatgpt.com, oaistatic.com, oaiusercontent.com"
+        const val AI_CLAUDE_DOMAINS =
+            "claude.ai, anthropic.com, claudeusercontent.com"
+        const val AI_GEMINI_DOMAINS =
+            "gemini.google.com, bard.google.com, gemini.google, " +
                 "aistudio.google.com, generativelanguage.googleapis.com, " +
                 "ai.google.dev, makersuite.google.com, " +
                 "notebooklm.google.com, jules.google.com, labs.google, " +
+                "robinfrontend-pa.googleapis.com, " +
                 "proactivebackend-pa.googleapis.com, " +
                 "alkalimakersuite-pa.clients6.google.com, " +
-                "geller-pa.googleapis.com, " +
-                "perplexity.ai, x.ai, grok.com, z.ai, " +
-                "kimi.com, copilot.microsoft.com, cursor.com"
+                "geller-pa.googleapis.com"
+        const val AI_OTHERS_DOMAINS =
+            "perplexity.ai, x.ai, grok.com, z.ai, kimi.com, copilot.microsoft.com, cursor.com"
+
+        const val DEFAULT_AI_DOMAINS =
+            "$AI_CHATGPT_DOMAINS, $AI_CLAUDE_DOMAINS, $AI_GEMINI_DOMAINS, $AI_OTHERS_DOMAINS"
+
+        private val ALL_BUILTIN_AI_DOMAINS: Set<String> by lazy {
+            splitEntries(DEFAULT_AI_DOMAINS).toSet()
+        }
+
         const val DEFAULT_AI_APPS =
             "com.openai.chatgpt, com.anthropic.claude, com.google.android.apps.bard, " +
                 "ai.perplexity.app.android, ai.x.grok"
+
+        val AI_DNS_PROVIDERS = listOf(
+            "geohide" to "GeoHide (eu.geohide.ru)",
+            "bezmezhau" to "Bezmezhau (sync.bezmezhau.com)",
+            "geodema" to "Geodema (dns.geodema.love)",
+            "malw" to "Malw (dns.malw.link)",
+            "comss" to "Comss (dns.comss.one)",
+        )
 
         fun splitEntries(raw: String): List<String> = raw
             .replace("\r", "\n")
@@ -132,10 +187,23 @@ class SettingsStore(context: Context) {
         blacklistApps = prefs.getString("blacklist_apps", "").orEmpty(),
         whitelistDomains = prefs.getString("whitelist_domains", "").orEmpty(),
         whitelistApps = prefs.getString("whitelist_apps", "").orEmpty(),
+        enableAi = prefs.getBoolean("enable_ai", true),
+        aiSvcChatGpt = prefs.getBoolean("ai_svc_chatgpt", true),
+        aiSvcClaude = prefs.getBoolean("ai_svc_claude", true),
+        aiSvcGemini = prefs.getBoolean("ai_svc_gemini", true),
+        aiSvcOthers = prefs.getBoolean("ai_svc_others", true),
         aiDomains = prefs.getString("ai_domains", AppSettings.DEFAULT_AI_DOMAINS)
             ?: AppSettings.DEFAULT_AI_DOMAINS,
+        aiCustomDomains = prefs.getString("ai_custom_domains", "").orEmpty(),
         aiApps = prefs.getString("ai_apps", AppSettings.DEFAULT_AI_APPS)
             ?: AppSettings.DEFAULT_AI_APPS,
+        aiDnsMode = prefs.getString("ai_dns_mode", "auto") ?: "auto",
+        aiDnsProvider = prefs.getString("ai_dns_provider", "").orEmpty(),
+        aiPlainFirst = prefs.getBoolean("ai_plain_first", true),
+        aiQuicDrop = prefs.getBoolean("ai_quic_drop", true),
+        aiFallbackAwg = prefs.getBoolean("ai_fallback_awg", true),
+        aiRouteAwg = prefs.getBoolean("ai_route_awg", true),
+        aiAppsViaAwg = prefs.getBoolean("ai_apps_via_awg", true),
         enableAwg = prefs.getBoolean("enable_awg", true),
         awgAutoSelect = prefs.getBoolean("awg_auto_select", true),
         enableDoh = prefs.getBoolean("enable_doh", true),
@@ -184,8 +252,21 @@ class SettingsStore(context: Context) {
             .putString("blacklist_apps", settings.blacklistApps)
             .putString("whitelist_domains", settings.whitelistDomains)
             .putString("whitelist_apps", settings.whitelistApps)
+            .putBoolean("enable_ai", settings.enableAi)
+            .putBoolean("ai_svc_chatgpt", settings.aiSvcChatGpt)
+            .putBoolean("ai_svc_claude", settings.aiSvcClaude)
+            .putBoolean("ai_svc_gemini", settings.aiSvcGemini)
+            .putBoolean("ai_svc_others", settings.aiSvcOthers)
             .putString("ai_domains", settings.aiDomains)
+            .putString("ai_custom_domains", settings.aiCustomDomains)
             .putString("ai_apps", settings.aiApps)
+            .putString("ai_dns_mode", settings.aiDnsMode)
+            .putString("ai_dns_provider", settings.aiDnsProvider)
+            .putBoolean("ai_plain_first", settings.aiPlainFirst)
+            .putBoolean("ai_quic_drop", settings.aiQuicDrop)
+            .putBoolean("ai_fallback_awg", settings.aiFallbackAwg)
+            .putBoolean("ai_route_awg", settings.aiRouteAwg)
+            .putBoolean("ai_apps_via_awg", settings.aiAppsViaAwg)
             .putBoolean("enable_awg", settings.enableAwg)
             .putBoolean("awg_auto_select", settings.awgAutoSelect)
             .putBoolean("enable_doh", settings.enableDoh)
