@@ -107,16 +107,81 @@ class HelpFragment : Fragment() {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(GOOGLE_AI_MODE_URL)))
         }
 
+        binding.btnOpenSiteListsHelp.setOnClickListener {
+            startActivity(SiteListsActivity.createIntent(requireContext(), SiteListsActivity.MODE_FILTER))
+        }
+
+        binding.btnFlowLog.setOnClickListener {
+            showFlowLogDialog()
+        }
+
         binding.btnOpenGame.setOnClickListener {
             startActivity(Intent(requireContext(), GameActivity::class.java))
+        }
+    }
+
+    private fun showFlowLogDialog() {
+        val ctx = requireContext()
+        val scroll = android.widget.ScrollView(ctx)
+        val tv = android.widget.TextView(ctx).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            textSize = 11f
+            setTextColor(ctx.getColor(R.color.text_primary))
+            val pad = (16 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad / 2, pad, pad / 2)
+            setTextIsSelectable(true)
+        }
+        scroll.addView(tv)
+
+        fun render() {
+            val raw = runCatching { Core.getFlowLogJSON() }.getOrDefault("[]")
+            val arr = runCatching { org.json.JSONArray(raw) }.getOrNull()
+            if (arr == null || arr.length() == 0) {
+                tv.text = "Лог пуст. Включите туннель и откройте любое приложение."
+                return
+            }
+            val sb = StringBuilder()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val ts = obj.optString("ts")
+                val proto = obj.optString("proto")
+                val domain = obj.optString("domain")
+                val dst = obj.optString("dst")
+                val app = obj.optString("app")
+                val route = obj.optString("route")
+                val reason = obj.optString("reason")
+                val target = domain.ifBlank { dst }
+                sb.append(ts).append(" [").append(proto).append("] ").append(target)
+                if (app.isNotBlank()) sb.append(" (").append(app).append(")")
+                sb.append(" → ").append(route).append(" (").append(reason).append(")\n")
+            }
+            tv.text = sb.toString().trimEnd()
+        }
+
+        render()
+        val dialog = com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx)
+            .setTitle("Лог маршрутизации")
+            .setView(scroll)
+            .setPositiveButton("Закрыть", null)
+            .setNeutralButton("Обновить", null)
+            .setNegativeButton("Очистить", null)
+            .create()
+        dialog.show()
+        dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL)?.setOnClickListener {
+            render()
+        }
+        dialog.getButton(android.content.DialogInterface.BUTTON_NEGATIVE)?.setOnClickListener {
+            runCatching { Core.clearFlowLog() }
+            render()
         }
     }
 
     override fun onResume() {
         super.onResume()
         _binding?.tvEngineInfo?.text = buildString {
-            appendLine("engine: Go + amneziawg-go/v3 + ciadpi v17.3 (CGo)")
+            appendLine("engine: Go + gVisor netstack + amneziawg-go/v3 + ciadpi v17.3")
             appendLine("mode:   ${Core.currentMode()}")
+            appendLine("router: ${if (Core.isRouterRunning()) "up" else "down"}")
             appendLine("awg:    ${if (Core.isRunning()) "up (${Core.currentProfile()})" else "down"}")
             appendLine("doh:    ${if (Core.isDoHRunning()) "up" else "down"}")
             appendLine("tgws:   ${if (Core.isTGWSRunning()) "up" else "down"}")

@@ -75,6 +75,18 @@ class AutoTunnelFragment : Fragment() {
         binding.swTgws.setOnCheckedChangeListener { _, _ -> saveToggles() }
         binding.swDpi.setOnCheckedChangeListener { _, _ -> saveToggles() }
 
+        // Stage 7 Pro controls
+        binding.swAwgAuto.isChecked = current.awgAutoSelect
+        binding.swAwgAuto.setOnCheckedChangeListener { _, checked ->
+            settingsStore.save(settingsStore.load().copy(awgAutoSelect = checked))
+        }
+        refreshProStatus()
+
+        binding.btnEditLists.setOnClickListener { showListsDialog() }
+        binding.btnEditAiList.setOnClickListener { showAiListDialog() }
+        binding.btnAutoDpiYt.setOnClickListener { runDpiAutoSelect("youtube") }
+        binding.btnAutoDpiDc.setOnClickListener { runDpiAutoSelect("discord") }
+
         // AWG profile picker
         refreshAwgSummary()
         binding.btnPickAwg.setOnClickListener {
@@ -140,10 +152,17 @@ class AutoTunnelFragment : Fragment() {
             presetIds.getOrNull(position)?.let { id ->
                 binding.etDpiCustom.setText(id)
                 settingsStore.save(settingsStore.load().copy(dpiPresetOrArgs = id))
+                val netKey = DpiNetworkCache.currentNetworkKey(requireContext())
+                DpiNetworkCache.saveStrategy(settingsStore, netKey, "youtube", id)
+                DpiNetworkCache.saveStrategy(settingsStore, netKey, "discord", id)
+                refreshProStatus()
             }
         }
 
         binding.btnAutoSelectDpi.setOnClickListener { runAutoSelect() }
+        binding.btnEditDpiDomains.setOnClickListener {
+            startActivity(SiteListsActivity.createIntent(requireContext(), SiteListsActivity.MODE_DPI))
+        }
 
         // DoH presets + custom URLs
         binding.etDohEndpoints.setText(current.dohEndpoints)
@@ -237,13 +256,14 @@ class AutoTunnelFragment : Fragment() {
     private fun runAutoSelect() {
         val settings = settingsStore.load()
         val addr = binding.etDpiAddr.text?.toString()?.trim().orEmpty().ifBlank { settings.dpiAddr }
+        val netKey = DpiNetworkCache.currentNetworkKey(requireContext())
         binding.btnAutoSelectDpi.isEnabled = false
         binding.tvAutoLog.visibility = View.VISIBLE
-        binding.tvAutoLog.text = "Перебор пресетов ciadpi (YouTube, googlevideo, Roblox)…"
+        binding.tvAutoLog.text = "Подбор стратегии ciadpi (YouTube, googlevideo, Discord)…"
         viewLifecycleOwner.lifecycleScope.launch {
             val (winner, logText) = withContext(Dispatchers.IO) {
                 runCatching {
-                    val json = Core.autoSelectDPIJSON(addr, requireContext().cacheDir.absolutePath, 4000, null)
+                    val json = Core.autoSelectDPIJSON(addr, requireContext().cacheDir.absolutePath, 2500, null)
                     val obj = JSONObject(json)
                     val best = obj.optString("winner")
                     val reports = obj.optJSONArray("reports") ?: JSONArray()
@@ -262,9 +282,79 @@ class AutoTunnelFragment : Fragment() {
                 binding.btnAutoSelectDpi.isEnabled = true
                 if (winner.isNotBlank()) {
                     settingsStore.save(settingsStore.load().copy(dpiPresetOrArgs = winner))
+                    DpiNetworkCache.saveStrategy(settingsStore, netKey, "youtube", winner)
+                    DpiNetworkCache.saveStrategy(settingsStore, netKey, "discord", winner)
                     binding.etDpiCustom.setText(winner)
                     loadPresets(winner)
+                    refreshProStatus()
                 }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (_binding != null) {
+            refreshProStatus()
+        }
+    }
+
+    private fun refreshProStatus() {
+        val ctx = context ?: return
+        val s = settingsStore.load()
+        val netKey = DpiNetworkCache.currentNetworkKey(ctx)
+        val yt = DpiNetworkCache.getStrategy(settingsStore, netKey, "youtube").ifBlank { "—" }
+        val dc = DpiNetworkCache.getStrategy(settingsStore, netKey, "discord").ifBlank { "—" }
+        val aiDns = Core.activeAIDNSProvider().ifBlank { "авто" }
+        val modeLabel = if (s.filterMode == "whitelist") "белый" else "чёрный"
+        _binding?.tvProStatus?.text = "Режим: $modeLabel • Сеть: $netKey • YT: $yt • DC: $dc • AI DNS: $aiDns"
+    }
+
+    private fun showListsDialog() {
+        startActivity(SiteListsActivity.createIntent(requireContext(), SiteListsActivity.MODE_FILTER))
+    }
+
+    private fun showAiListDialog() {
+        startActivity(SiteListsActivity.createIntent(requireContext(), SiteListsActivity.MODE_AI))
+    }
+
+    private fun runDpiAutoSelect(serviceId: String) {
+        val ctx = requireContext()
+        val settings = settingsStore.load()
+        val netKey = DpiNetworkCache.currentNetworkKey(ctx)
+        binding.btnAutoDpiYt.isEnabled = false
+        binding.btnAutoDpiDc.isEnabled = false
+        binding.tvProStatus.text = "Подбор ciadpi для $serviceId ($netKey)…"
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            val (ok, preset, detail) = withContext(Dispatchers.IO) {
+                runCatching {
+                    val json = Core.autoSelectDPIForServiceJSON(
+                        serviceId,
+                        settings.dpiAddr,
+                        ctx.cacheDir.absolutePath,
+                        null,
+                    )
+                    val obj = JSONObject(json)
+                    val ok = obj.optBoolean("ok", false)
+                    val preset = obj.optString("preset")
+                    val ms = obj.optLong("latency_ms", 0)
+                    val bytes = obj.optLong("bytes", 0)
+                    val err = obj.optString("error")
+                    Triple(ok, preset, if (ok) "$preset (${ms}мс, ${bytes}Б)" else "не найдено ($err)")
+                }.getOrElse { Triple(false, "", it.message ?: "ошибка") }
+            }
+            if (_binding != null) {
+                binding.btnAutoDpiYt.isEnabled = true
+                binding.btnAutoDpiDc.isEnabled = true
+                if (ok && preset.isNotBlank()) {
+                    DpiNetworkCache.saveStrategy(settingsStore, netKey, serviceId, preset)
+                    toast("$serviceId: $detail")
+                } else {
+                    DpiNetworkCache.saveStrategy(settingsStore, netKey, serviceId, "")
+                    toast("$serviceId: ciadpi не подошёл → AWG")
+                }
+                refreshProStatus()
             }
         }
     }

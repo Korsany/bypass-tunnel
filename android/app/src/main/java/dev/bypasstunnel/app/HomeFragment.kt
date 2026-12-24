@@ -84,13 +84,17 @@ class HomeFragment : Fragment() {
         binding.btnToggle.setOnClickListener {
             clearError()
             when (BypassVpnService.state.value) {
-                is TunnelState.Connected, is TunnelState.Connecting -> BypassVpnService.stop(requireContext())
+                is TunnelState.Connected, is TunnelState.Connecting -> {
+                    binding.btnToggle.text = getString(R.string.action_connect)
+                    BypassVpnService.stop(requireContext())
+                }
                 else -> {
                     val settings = settingsStore.load()
-                    if (settings.enableAwg && selected == null) {
+                    if (settings.enableAwg && !settings.awgAutoSelect && selected == null) {
                         showError(getString(R.string.hint_no_profiles))
                         return@setOnClickListener
                     }
+                    binding.btnToggle.text = getString(R.string.action_disconnect)
                     (activity as? MainActivity)?.requestPermissionsAndStart(selected)
                 }
             }
@@ -115,6 +119,12 @@ class HomeFragment : Fragment() {
         }
         binding.cardModAwg.setOnClickListener {
             (activity as? MainActivity)?.openTab(R.id.nav_auto)
+        }
+        binding.cardModAi.setOnClickListener {
+            startActivity(SiteListsActivity.createIntent(requireContext(), SiteListsActivity.MODE_AI))
+        }
+        binding.cardSiteLists.setOnClickListener {
+            startActivity(SiteListsActivity.createIntent(requireContext(), SiteListsActivity.MODE_FILTER))
         }
 
         viewLifecycleOwner.lifecycleScope.launch {
@@ -225,6 +235,18 @@ class HomeFragment : Fragment() {
                 binding.tvModAwgState.text = if (settings.enableAwg || settings.enableDoh) "Готов" else "Выкл"
                 binding.tvModAwgState.setTextColor(idleColor)
                 binding.tvModAwgDesc.text = buildAwgSummary(settings)
+
+                binding.tvModAiState.text = "Готов"
+                binding.tvModAiState.setTextColor(idleColor)
+                binding.tvModAiDesc.text = "Умный DNS (GeoHide / DoH) • нажми для списка"
+
+                val modeHint = if (settings.filterMode == "whitelist") "Белый список" else "Чёрный список (*.ru)"
+                val appCount = if (settings.filterMode == "whitelist") {
+                    settings.parsedWhitelistApps().size
+                } else {
+                    settings.parsedBlacklistApps().size
+                }
+                binding.tvSiteListsDesc.text = if (appCount > 0) "$modeHint • прилож.: $appCount" else modeHint
             }
 
             is TunnelState.Connecting -> {
@@ -243,6 +265,12 @@ class HomeFragment : Fragment() {
                 binding.tvDetail.text = buildString {
                     append(state.label)
                     if (state.endpoint.isNotBlank()) append(" • ${state.endpoint}")
+                }
+                if (profiles.isNotEmpty()) {
+                    store.selectedProfile(profiles)?.let {
+                        selected = it
+                        renderProfileCard(it)
+                    }
                 }
                 binding.btnToggle.text = getString(R.string.action_disconnect)
                 binding.btnToggle.isEnabled = true
@@ -281,6 +309,19 @@ class HomeFragment : Fragment() {
                     if (state.dohActive) append("DoH 127.0.0.1:5335")
                     if (!state.awgActive && !state.dohActive) append("Выключено в «Модули»")
                 }
+
+                val liveAiDns = Core.activeAIDNSProvider().ifBlank { state.aiDns }.ifBlank { "GeoHide / авто" }
+                binding.tvModAiState.text = "Вкл"
+                binding.tvModAiState.setTextColor(activeColor)
+                binding.tvModAiDesc.text = "Разблокировка ИИ • DNS: $liveAiDns"
+
+                val modeHint = if (settings.filterMode == "whitelist") "Белый список" else "Чёрный список (*.ru)"
+                val appCount = if (settings.filterMode == "whitelist") {
+                    settings.parsedWhitelistApps().size
+                } else {
+                    settings.parsedBlacklistApps().size
+                }
+                binding.tvSiteListsDesc.text = if (appCount > 0) "$modeHint • прилож.: $appCount" else modeHint
                 clearError()
             }
 

@@ -29,6 +29,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
@@ -97,6 +98,44 @@ class ProfileExportHelper(private val fragment: Fragment) {
 object ProfilePicker {
     // Cached ping results (endpoint host -> latency ms, or -1 if unreachable)
     private val pingCache = ConcurrentHashMap<String, Long>()
+    @Volatile
+    private var lastPingAtMs: Long = 0L
+    private const val PING_TTL_MS = 5 * 60 * 1000L
+
+    /** Probes all distinct profile endpoints in parallel when cache is empty, incomplete, or stale. */
+    suspend fun measurePings(profiles: List<AwgProfile>, force: Boolean = false) {
+        val hosts = profiles.map { extractHost(it.endpoint) }.distinct().filter { it.isNotBlank() }
+        if (hosts.isEmpty()) return
+        val stale = (System.currentTimeMillis() - lastPingAtMs) > PING_TTL_MS
+        val toProbe = if (force || stale) hosts else hosts.filter { !pingCache.containsKey(it) }
+        if (toProbe.isEmpty()) return
+
+        coroutineScope {
+            toProbe.map { host ->
+                async(Dispatchers.IO) {
+                    pingCache[host] = icmpPingMs(host)
+                }
+            }.awaitAll()
+        }
+        lastPingAtMs = System.currentTimeMillis()
+    }
+
+    /** Returns profiles sorted strictly by lowest ICMP ping (personal breaks exact ties; timeouts last). */
+    fun sortByLowestPing(profiles: List<AwgProfile>): List<AwgProfile> {
+        return profiles.sortedWith(
+            compareBy(
+                { p ->
+                    val ms = pingCache[extractHost(p.endpoint)]
+                    when {
+                        ms == null -> 100_000L
+                        ms < 0 -> 1_000_000L
+                        else -> ms
+                    }
+                },
+                { p -> if (p.isZip) 1 else 0 },
+            )
+        )
+    }
 
     fun show(
         context: Context,
@@ -110,6 +149,8 @@ object ProfilePicker {
         if (profiles.isEmpty()) return
 
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        val settingsStore = SettingsStore(context)
+        var autoSelect = settingsStore.load().awgAutoSelect
         val items = profiles.toMutableList()
         val checkedKeys = linkedSetOf<String>()
         var multiSelect = false
@@ -117,6 +158,9 @@ object ProfilePicker {
 
         val root = LayoutInflater.from(context).inflate(R.layout.dialog_profile_picker, null)
         val headerNormal = root.findViewById<View>(R.id.headerNormal)
+        val llAutoSelectBar = root.findViewById<View>(R.id.llAutoSelectBar)
+        val cbAutoSelect = root.findViewById<CheckBox>(R.id.cbAutoSelectAwg)
+        val tvAutoHint = root.findViewById<TextView>(R.id.tvAutoSelectHint)
         val headerMulti = root.findViewById<View>(R.id.headerMulti)
         val tvTitle = root.findViewById<TextView>(R.id.tvPickerTitle)
         val tvSelectedCount = root.findViewById<TextView>(R.id.tvSelectedCount)
@@ -132,12 +176,32 @@ object ProfilePicker {
         var refreshPingsFn: ((Boolean) -> Unit)? = null
         lateinit var adapter: BaseAdapter
 
+        fun updateAutoHint() {
+            tvAutoHint.text = if (autoSelect) {
+                "Выбирается профиль с мин. пингом. Сними для ручного выбора"
+            } else {
+                "Ручной выбор — выбранный профиль используется всегда"
+            }
+        }
+        cbAutoSelect.isChecked = autoSelect
+        updateAutoHint()
+        cbAutoSelect.setOnCheckedChangeListener { _, checked ->
+            autoSelect = checked
+            settingsStore.save(settingsStore.load().copy(awgAutoSelect = checked))
+            updateAutoHint()
+            onChanged?.invoke()
+        }
+        llAutoSelectBar.setOnClickListener {
+            cbAutoSelect.isChecked = !cbAutoSelect.isChecked
+        }
+
         fun keyOf(p: AwgProfile): String = store?.profileKey(p) ?: "${p.sourcePath}::${p.name}"
 
         fun updateHeaders() {
             tvTitle.text = "Профили AmneziaWG (${items.size})"
             if (multiSelect) {
                 headerNormal.visibility = View.GONE
+                llAutoSelectBar.visibility = View.GONE
                 headerMulti.visibility = View.VISIBLE
                 tvSelectedCount.text = "Выбрано: ${checkedKeys.size}"
                 val allChecked = items.isNotEmpty() && checkedKeys.size == items.size
@@ -148,6 +212,7 @@ object ProfilePicker {
                 btnClose.text = "Готово"
             } else {
                 headerNormal.visibility = View.VISIBLE
+                llAutoSelectBar.visibility = View.VISIBLE
                 headerMulti.visibility = View.GONE
                 btnClose.text = "Закрыть"
             }
@@ -304,10 +369,12 @@ object ProfilePicker {
                     }
                 }
 
-                // Tapping empty space on the row ALWAYS selects (or toggles in multi-select).
+                // Tapping empty space on the row selects manually only when Auto-select is unchecked.
                 row.setOnClickListener {
                     if (multiSelect) {
                         toggleMultiItem(item)
+                    } else if (autoSelect) {
+                        Toast.makeText(context, "Снимите галочку «Автовыбор» для ручного выбора", Toast.LENGTH_SHORT).show()
                     } else {
                         onSelected(item)
                         dialogRef?.dismiss()
@@ -391,6 +458,7 @@ object ProfilePicker {
                         pingCache[host] = ms
                     }
                 }.awaitAll()
+                lastPingAtMs = System.currentTimeMillis()
                 withContext(Dispatchers.Main) {
                     adapter.notifyDataSetChanged()
                 }

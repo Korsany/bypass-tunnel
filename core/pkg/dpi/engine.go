@@ -13,6 +13,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"time"
 	"unsafe"
 )
 
@@ -40,9 +41,8 @@ func PresetsJSON() (string, error) {
 // socketDir is used for the temporary Android protect(fd) Unix domain socket when protect is non-nil.
 func (e *Engine) Start(listenAddr, presetOrArgs, socketDir string, protect ProtectFunc) error {
 	e.mu.Lock()
-	defer e.mu.Unlock()
-
 	if e.running {
+		e.mu.Unlock()
 		return errors.New("ciadpi is already running")
 	}
 	if listenAddr == "" {
@@ -50,6 +50,7 @@ func (e *Engine) Start(listenAddr, presetOrArgs, socketDir string, protect Prote
 	}
 	host, port, err := net.SplitHostPort(listenAddr)
 	if err != nil {
+		e.mu.Unlock()
 		return err
 	}
 	if host == "" {
@@ -71,6 +72,7 @@ func (e *Engine) Start(listenAddr, presetOrArgs, socketDir string, protect Prote
 	if protect != nil {
 		ps, err = startProtectServer(socketDir, protect)
 		if err != nil {
+			e.mu.Unlock()
 			return err
 		}
 	}
@@ -87,13 +89,15 @@ func (e *Engine) Start(listenAddr, presetOrArgs, socketDir string, protect Prote
 	for i, a := range args {
 		cArgs[i] = C.CString(a)
 	}
+	boundAddr := net.JoinHostPort(host, port)
 	done := make(chan struct{})
 	e.running = true
-	e.listenAddr = net.JoinHostPort(host, port)
+	e.listenAddr = boundAddr
 	e.activePreset = presetName
 	e.protectSrv = ps
 	e.done = done
 	e.lastErr = nil
+	e.mu.Unlock()
 
 	go func() {
 		defer close(done)
@@ -116,15 +120,37 @@ func (e *Engine) Start(listenAddr, presetOrArgs, socketDir string, protect Prote
 		srv.Close()
 	}()
 
+	// Wait briefly until ciadpi is actually accepting TCP connections (or exits early).
+	deadline := time.Now().Add(600 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		select {
+		case <-done:
+			e.mu.Lock()
+			err := e.lastErr
+			e.mu.Unlock()
+			if err == nil {
+				err = errors.New("ciadpi exited during startup")
+			}
+			return err
+		default:
+		}
+		if c, dialErr := net.DialTimeout("tcp", boundAddr, 80*time.Millisecond); dialErr == nil {
+			_ = c.Close()
+			return nil
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
 	return nil
 }
 
-// Stop requests ciadpi shutdown and waits for the event loop to exit.
+// Stop requests ciadpi shutdown and waits for the event loop to exit (bounded to 2.5s).
 func (e *Engine) Stop() {
 	e.mu.Lock()
 	if !e.running {
 		srv := e.protectSrv
 		e.protectSrv = nil
+		e.activePreset = ""
+		e.listenAddr = ""
 		e.mu.Unlock()
 		srv.Close()
 		return
@@ -134,8 +160,19 @@ func (e *Engine) Stop() {
 
 	C.ciadpi_request_stop()
 	if done != nil {
-		<-done
+		select {
+		case <-done:
+		case <-time.After(2500 * time.Millisecond):
+		}
 	}
+	e.mu.Lock()
+	e.running = false
+	e.activePreset = ""
+	e.listenAddr = ""
+	srv := e.protectSrv
+	e.protectSrv = nil
+	e.mu.Unlock()
+	srv.Close()
 }
 
 // IsRunning reports whether ciadpi is active.

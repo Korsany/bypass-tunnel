@@ -25,10 +25,6 @@ object WarpGenDialog {
     private val dnsOptions = listOf(
         "1111" to "1.1.1.1 (Cloudflare)",
         "8888" to "8.8.8.8 (Google)",
-        "bezmezhau" to "bezmezhau.com",
-        "geodema" to "dns.geodema.love",
-        "geohide" to "geohide.ru",
-        "malw" to "dns.malw.link",
     )
 
     fun show(
