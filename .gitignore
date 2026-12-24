@@ -16,6 +16,8 @@ local.properties
 *.zip
 !examples/*.conf
 secrets.json
+telemetry.properties
+server/
 keystore.properties
 *.jks
 *.keystore

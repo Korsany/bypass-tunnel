@@ -114,9 +114,9 @@ object QuickMenuSheet {
         }
         addItem(
             "Справка (FAQ)",
-            "Короткие ответы по модулям и спискам",
+            "Гайд по CF Worker, модулям и спискам",
         ) {
-            SharedUiHelpers.showFaqDialog(ctx)
+            ctx.startActivity(android.content.Intent(ctx, FaqActivity::class.java))
         }
         addItem(
             "Написать отзыв",
@@ -128,16 +128,16 @@ object QuickMenuSheet {
             "О приложении",
             "v${UpdateChecker.currentVersion(ctx)} • Fruit Ninja • Google ИИ",
         ) {
-            SharedUiHelpers.showAboutDialog(ctx)
+            ctx.startActivity(android.content.Intent(ctx, AboutActivity::class.java))
         }
 
         // Flow log deliberately placed at the very bottom for developer diagnostics.
         addItem(
             "Лог маршрутизации",
-            "Диагностика: куда пошло каждое соединение",
+            "Диагностика, копирование и экспорт .txt",
             subtle = true,
         ) {
-            SharedUiHelpers.showFlowLogDialog(ctx)
+            ctx.startActivity(android.content.Intent(ctx, FlowLogActivity::class.java))
         }
 
         dialog.setContentView(root)

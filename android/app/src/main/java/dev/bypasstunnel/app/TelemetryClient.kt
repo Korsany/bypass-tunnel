@@ -18,7 +18,9 @@ import java.util.UUID
  * Never transmits IPs, user domains, custom flags, WG keys, CF workers, or PII.
  */
 object TelemetryClient {
-    private const val BASE_URL = "https://bypass.korsany.serv00.net"
+    private val baseUrl: String get() = BuildConfig.STATS_BASE.trimEnd('/')
+    private val pingPath: String get() = BuildConfig.STATS_P
+    private val feedbackPath: String get() = BuildConfig.STATS_F
     private const val PREFS = "bypass_tunnel_telemetry"
     private const val KEY_INSTALL_ID = "install_id"
     private const val KEY_LAST_SENT_MS = "last_sent_ms"
@@ -42,8 +44,9 @@ object TelemetryClient {
         return created
     }
 
-    /** Sends cached anonymous settings snapshot only when >6h passed or settings changed. */
+    /** Sends cached anonymous settings snapshot only when configured and >6h passed or changed. */
     fun pingAsync(context: Context) {
+        if (baseUrl.isBlank() || pingPath.isBlank()) return
         val appCtx = context.applicationContext
         bgScope.launch {
             runCatching {
@@ -79,7 +82,7 @@ object TelemetryClient {
                 val lastHash = sp.getString(KEY_LAST_HASH, "")
                 if (hash == lastHash && (now - lastMs) < MIN_INTERVAL_MS) return@runCatching
 
-                val code = postJson("$BASE_URL/api/ping", raw)
+                val code = postJson("$baseUrl$pingPath", raw)
                 if (code in 200..299) {
                     sp.edit()
                         .putLong(KEY_LAST_SENT_MS, now)
@@ -96,6 +99,7 @@ object TelemetryClient {
         rating: Int,
         message: String,
     ): Result<Unit> = runCatching {
+        if (baseUrl.isBlank() || feedbackPath.isBlank()) error("Сервер отзывов не настроен")
         val payload = JSONObject().apply {
             put("install_id", installId(context))
             put("app_version", UpdateChecker.currentVersion(context))
@@ -103,7 +107,7 @@ object TelemetryClient {
             put("rating", rating.coerceIn(0, 5))
             put("message", message.trim().take(2000))
         }.toString()
-        val code = postJson("$BASE_URL/api/feedback", payload)
+        val code = postJson("$baseUrl$feedbackPath", payload)
         if (code !in 200..299) error("HTTP $code")
     }
 

@@ -12,6 +12,15 @@ val keystoreProps = Properties().apply {
     }
 }
 
+val statsPropsFile = rootProject.file("telemetry.properties")
+val statsProps = Properties().apply {
+    if (statsPropsFile.exists()) {
+        statsPropsFile.inputStream().use { load(it) }
+    }
+}
+fun statsProp(name: String): String =
+    "\"" + (statsProps.getProperty(name) ?: "").replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
 android {
     namespace = "dev.bypasstunnel.app"
     compileSdk = 36
@@ -22,6 +31,10 @@ android {
         targetSdk = 36
         versionCode = 13
         versionName = "1.3.0-mono"
+
+        buildConfigField("String", "STATS_BASE", statsProp("url"))
+        buildConfigField("String", "STATS_P", statsProp("pingPath"))
+        buildConfigField("String", "STATS_F", statsProp("feedbackPath"))
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -67,6 +80,7 @@ android {
 
     buildFeatures {
         viewBinding = true
+        buildConfig = true
     }
 
     packaging {

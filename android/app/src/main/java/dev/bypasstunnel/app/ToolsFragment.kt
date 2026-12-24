@@ -124,34 +124,16 @@ class ToolsFragment : Fragment() {
         }
 
         binding.cardFaq.setOnClickListener {
-            SharedUiHelpers.showFaqDialog(requireContext())
+            startActivity(Intent(requireContext(), FaqActivity::class.java))
         }
 
-        binding.btnOpenGame.setOnClickListener {
-            startActivity(Intent(requireContext(), GameActivity::class.java))
-        }
-        binding.btnOpenGoogleAi.setOnClickListener {
-            runCatching {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SharedUiHelpers.GOOGLE_AI_MODE_URL)))
-            }
+        binding.cardAbout.setOnClickListener {
+            startActivity(Intent(requireContext(), AboutActivity::class.java))
         }
 
         binding.cardFlowLog.setOnClickListener {
-            SharedUiHelpers.showFlowLogDialog(requireContext())
+            startActivity(Intent(requireContext(), FlowLogActivity::class.java))
         }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        _binding?.tvEngineInfo?.text = buildString {
-            appendLine("engine: Go + gVisor netstack + amneziawg-go/v3 + ciadpi v17.3")
-            appendLine("mode:   ${Core.currentMode()}")
-            appendLine("router: ${if (Core.isRouterRunning()) "up" else "down"}")
-            appendLine("awg:    ${if (Core.isRunning()) "up (${Core.currentProfile()})" else "down"}")
-            appendLine("doh:    ${if (Core.isDoHRunning()) "up" else "down"}")
-            appendLine("tgws:   ${if (Core.isTGWSRunning()) "up" else "down"}")
-            appendLine("dpi:    ${if (Core.isDPIRunning()) "up (${Core.dpiActivePreset()})" else "down"}")
-        }.trim()
     }
 
     override fun onDestroyView() {
