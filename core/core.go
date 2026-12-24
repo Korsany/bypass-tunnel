@@ -14,7 +14,6 @@ import (
 	"bypass-tunnel/core/pkg/config"
 	"bypass-tunnel/core/pkg/doh"
 	"bypass-tunnel/core/pkg/dpi"
-	"bypass-tunnel/core/pkg/netstack"
 	"bypass-tunnel/core/pkg/probe"
 	"bypass-tunnel/core/pkg/router"
 	"bypass-tunnel/core/pkg/tgws"
@@ -24,11 +23,6 @@ import (
 // Protector is implemented on Android by calling VpnService.protect(fd).
 type Protector interface {
 	Protect(fd int) bool
-}
-
-// AppResolver is implemented on Android via ConnectivityManager.getConnectionOwnerUid (API 29+).
-type AppResolver interface {
-	ResolveApp(proto int, srcIP string, srcPort int, dstIP string, dstPort int) string
 }
 
 // ProfileInfo is a JSON-serializable summary of a parsed AmneziaWG profile.
@@ -43,17 +37,14 @@ type ProfileInfo struct {
 }
 
 var (
-	mu         sync.RWMutex
-	tunnel     = &awg.Tunnel{}
-	dpiEngine  = &dpi.Engine{}
-	dohSrv     *doh.Resolver
-	dohAddr    = ""
-	tgwsSrv    *tgws.Proxy
-	routerEng  *netstack.Engine
-	flowLogger = netstack.NewFlowLogger(250)
-	policy     = router.DefaultPolicy("smart")
-	mode       = "idle"
-	profile    = ""
+	mu       sync.RWMutex
+	tunnel    = &awg.Tunnel{}
+	dpiEngine = &dpi.Engine{}
+	dohSrv    *doh.Resolver
+	tgwsSrv   *tgws.Proxy
+	policy    = router.DefaultPolicy("smart")
+	mode      = "idle"
+	profile   = ""
 )
 
 // ParseAwgConfigJSON parses an AmneziaWG .conf text and returns its ProfileInfo as JSON.
@@ -189,7 +180,6 @@ func StartDoH(listenAddr, endpointsCSV string, protector Protector) (string, err
 	mu.Lock()
 	old := dohSrv
 	dohSrv = resolver
-	dohAddr = addr
 	mu.Unlock()
 	if old != nil {
 		old.Stop()
@@ -202,7 +192,6 @@ func StopDoH() {
 	mu.Lock()
 	old := dohSrv
 	dohSrv = nil
-	dohAddr = ""
 	mu.Unlock()
 	if old != nil {
 		old.Stop()
@@ -473,146 +462,8 @@ func GenerateWarpConfigJSON(profileType, dnsPreset string, includeIPv6 bool, pro
 	return string(data), nil
 }
 
-// StartAWGNetstack starts an AmneziaWG tunnel over an in-memory gVisor netstack (for unified routing).
-func StartAWGNetstack(name, configText, resolvedEndpoint string, protector Protector) error {
-	cfg, err := config.ParseAwgConf(name, []byte(configText))
-	if err != nil {
-		return err
-	}
-	return startAWGNetstackConfig(cfg, resolvedEndpoint, protector)
-}
-
-// StartAWGNetstackFromZip starts an AmneziaWG netstack tunnel from a zip archive profile.
-func StartAWGNetstackFromZip(zipPath, profileName, resolvedEndpoint string, protector Protector) error {
-	cfg, err := findProfileInZip(zipPath, profileName)
-	if err != nil {
-		return err
-	}
-	return startAWGNetstackConfig(cfg, resolvedEndpoint, protector)
-}
-
-func startAWGNetstackConfig(cfg *config.AwgConfig, resolvedEndpoint string, protector Protector) error {
-	var protectFn awg.ProtectFunc
-	if protector != nil {
-		protectFn = protector.Protect
-	}
-	if err := tunnel.StartNetstack(cfg, resolvedEndpoint, protectFn); err != nil {
-		return err
-	}
-	mu.Lock()
-	mode = "router"
-	profile = cfg.Name
-	mu.Unlock()
-	return nil
-}
-
-// StartRouter attaches the unified gVisor netstack router to tunFD (taking ownership of the fd).
-// Every TCP/UDP/DNS flow is routed to direct, ciadpi, or AWG per live policy & capabilities.
-func StartRouter(tunFD, mtu int, upstreamDNS string, protector Protector, appResolver AppResolver) error {
-	if tunFD < 0 {
-		return errors.New("invalid tun fd")
-	}
-	var protectFn netstack.ProtectFunc
-	var dohProtectFn doh.ProtectFunc
-	if protector != nil {
-		protectFn = protector.Protect
-		dohProtectFn = protector.Protect
-	}
-	var appFn netstack.AppResolver
-	if appResolver != nil {
-		appFn = appResolver.ResolveApp
-	}
-
-	// Dedicated DoH resolver strictly for AI domains (until Stage 6 switcher).
-	aiResolver, aiErr := doh.NewResolver(doh.Config{
-		Endpoints: []string{"https://dns.comss.one/dns-query"},
-		Protect:   dohProtectFn,
-	})
-	var resolveAIFn func(ctx context.Context, query []byte) ([]byte, error)
-	if aiErr == nil && aiResolver != nil {
-		resolveAIFn = aiResolver.Resolve
-	}
-
-	eng, err := netstack.Start(netstack.Config{
-		TunFD:        tunFD,
-		MTU:          mtu,
-		Protect:      protectFn,
-		AppResolver:  appFn,
-		Logger:       flowLogger,
-		UpstreamDNS:  upstreamDNS,
-		ResolveAIDNS: resolveAIFn,
-		Policy: func() router.Policy {
-			mu.RLock()
-			defer mu.RUnlock()
-			return policy
-		},
-		Caps: func() router.FlowCaps {
-			mu.RLock()
-			dohUp := dohSrv != nil && dohSrv.IsRunning()
-			mu.RUnlock()
-			return router.FlowCaps{
-				AWGEnabled: tunnel.HasNetstack(),
-				DPIEnabled: dpiEngine.IsRunning(),
-				DoHEnabled: dohUp,
-			}
-		},
-		DialTCPAWG: tunnel.DialTCP,
-		DialUDPAWG: tunnel.DialUDP,
-		DPIAddr:    dpiEngine.ListenAddr,
-		DoHAddr: func() string {
-			mu.RLock()
-			defer mu.RUnlock()
-			return dohAddr
-		},
-	})
-	if err != nil {
-		return err
-	}
-
-	mu.Lock()
-	old := routerEng
-	routerEng = eng
-	if mode == "idle" {
-		mode = "router"
-	}
-	mu.Unlock()
-	if old != nil {
-		old.Stop()
-	}
-	return nil
-}
-
-// StopRouter shuts down the unified gVisor netstack router.
-func StopRouter() {
-	mu.Lock()
-	old := routerEng
-	routerEng = nil
-	mu.Unlock()
-	if old != nil {
-		old.Stop()
-	}
-}
-
-// IsRouterRunning reports whether the unified gVisor netstack router is running.
-func IsRouterRunning() bool {
-	mu.RLock()
-	defer mu.RUnlock()
-	return routerEng != nil
-}
-
-// GetFlowLogJSON returns the most recent per-connection routing decisions as JSON (newest first).
-func GetFlowLogJSON() string {
-	return flowLogger.JSON()
-}
-
-// ClearFlowLog empties the per-connection routing log buffer.
-func ClearFlowLog() {
-	flowLogger.Clear()
-}
-
-// Stop shuts down active router, tunnels, DPI proxy, DoH, and tg-ws-proxy services and resets engine state.
+// Stop shuts down active tunnels, DPI proxy, DoH, and tg-ws-proxy services and resets engine state.
 func Stop() error {
-	StopRouter()
 	tunnel.Stop()
 	StopDPI()
 	StopTGWS()
@@ -624,9 +475,9 @@ func Stop() error {
 	return nil
 }
 
-// IsRunning reports whether the tunnel engine or unified router is currently active.
+// IsRunning reports whether the tunnel engine is currently active.
 func IsRunning() bool {
-	return tunnel.IsRunning() || IsRouterRunning()
+	return tunnel.IsRunning()
 }
 
 // CurrentMode returns the active routing mode name.
