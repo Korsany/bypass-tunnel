@@ -309,12 +309,7 @@ class AutoTunnelFragment : Fragment() {
             isChecked = s.filterMode == "whitelist"
             setTextColor(ctx.getColor(R.color.text_primary))
         }
-        val etBlDomains = android.widget.EditText(ctx).apply {
-            hint = "Чёрный список доменов (напр. *.ru, *.su)"
-            setText(s.blacklistDomains)
-            textSize = 13f
-            setTextColor(ctx.getColor(R.color.text_primary))
-        }
+        val etBlDomains = DomainListView(ctx, "Сайты мимо туннеля", s.blacklistDomains)
         val btnBlApps = com.google.android.material.button.MaterialButton(ctx).apply {
             text = "Приложения в чёрном списке (${selectedBlApps.size})"
             isAllCaps = false
@@ -330,12 +325,7 @@ class AutoTunnelFragment : Fragment() {
                 }
             }
         }
-        val etWlDomains = android.widget.EditText(ctx).apply {
-            hint = "Белый список доменов (через запятую)"
-            setText(s.whitelistDomains)
-            textSize = 13f
-            setTextColor(ctx.getColor(R.color.text_primary))
-        }
+        val etWlDomains = DomainListView(ctx, "Сайты через туннель", s.whitelistDomains)
         val btnWlApps = com.google.android.material.button.MaterialButton(ctx).apply {
             text = "Приложения в белом списке (${selectedWlApps.size})"
             isAllCaps = false
@@ -365,9 +355,9 @@ class AutoTunnelFragment : Fragment() {
             .setPositiveButton("Сохранить") { _, _ ->
                 val updated = settingsStore.load().copy(
                     filterMode = if (swWhitelist.isChecked) "whitelist" else "blacklist",
-                    blacklistDomains = etBlDomains.text.toString(),
+                    blacklistDomains = etBlDomains.text,
                     blacklistApps = selectedBlApps.joinToString(", "),
-                    whitelistDomains = etWlDomains.text.toString(),
+                    whitelistDomains = etWlDomains.text,
                     whitelistApps = selectedWlApps.joinToString(", "),
                 )
                 settingsStore.save(updated)
@@ -390,13 +380,7 @@ class AutoTunnelFragment : Fragment() {
             orientation = android.widget.LinearLayout.VERTICAL
             setPadding(pad, pad / 2, pad, 0)
         }
-        val etDomains = android.widget.EditText(ctx).apply {
-            hint = "ИИ-домены (через запятую, с поддоменами)"
-            setText(s.aiDomains)
-            textSize = 13f
-            minLines = 3
-            setTextColor(ctx.getColor(R.color.text_primary))
-        }
+        val etDomains = DomainListView(ctx, "Сайты ИИ", s.aiDomains)
         val btnAiApps = com.google.android.material.button.MaterialButton(ctx).apply {
             text = "ИИ-приложения (${selectedAiApps.size})"
             isAllCaps = false
@@ -437,7 +421,7 @@ class AutoTunnelFragment : Fragment() {
             .setNegativeButton("Отмена", null)
             .setPositiveButton("Сохранить") { _, _ ->
                 val updated = settingsStore.load().copy(
-                    aiDomains = etDomains.text.toString(),
+                    aiDomains = etDomains.text,
                     aiApps = selectedAiApps.joinToString(", "),
                 )
                 settingsStore.save(updated)
