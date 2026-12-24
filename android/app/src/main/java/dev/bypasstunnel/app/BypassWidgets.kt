@@ -8,10 +8,27 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.net.VpnService
+import android.os.Build
 import android.widget.RemoteViews
+import android.widget.Toast
 
 object BypassWidgets {
     const val ACTION_TOGGLE = "dev.bypasstunnel.app.WIDGET_TOGGLE"
+
+    fun requestPin(context: Context, providerClass: Class<out AppWidgetProvider>) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val mgr = AppWidgetManager.getInstance(context)
+            if (mgr.isRequestPinAppWidgetSupported) {
+                val component = ComponentName(context, providerClass)
+                val ok = mgr.requestPinAppWidget(component, null, null)
+                if (!ok) {
+                    Toast.makeText(context, "Лаунчер не позволил добавить виджет автоматически", Toast.LENGTH_SHORT).show()
+                }
+                return
+            }
+        }
+        Toast.makeText(context, "Зажми рабочий стол → Виджеты → Bypass Tunnel", Toast.LENGTH_LONG).show()
+    }
 
     fun updateAll(context: Context, state: TunnelState = BypassVpnService.state.value) {
         val mgr = AppWidgetManager.getInstance(context)

@@ -117,6 +117,17 @@ class HomeFragment : Fragment() {
         binding.cardModDpi.setOnClickListener {
             (activity as? MainActivity)?.openTab(R.id.nav_auto)
         }
+        binding.btnHomeUpdate.text = "v${UpdateChecker.currentVersion(requireContext())} ↻"
+        binding.btnHomeUpdate.setOnClickListener {
+            UpdateChecker.check(requireActivity(), viewLifecycleOwner.lifecycleScope, silent = false) {
+                refreshUpdateBanner()
+            }
+        }
+        binding.cardUpdateBanner.setOnClickListener {
+            UpdateChecker.promptDownload(requireActivity(), viewLifecycleOwner.lifecycleScope)
+        }
+        refreshUpdateBanner()
+
         binding.cardModAwg.setOnClickListener {
             (activity as? MainActivity)?.openTab(R.id.nav_auto)
         }
@@ -138,6 +149,18 @@ class HomeFragment : Fragment() {
         super.onResume()
         if (_binding != null) {
             reloadProfiles()
+            refreshUpdateBanner()
+        }
+    }
+
+    fun refreshUpdateBanner() {
+        val b = _binding ?: return
+        val info = UpdateChecker.availableUpdate
+        if (info != null) {
+            b.cardUpdateBanner.visibility = View.VISIBLE
+            b.tvUpdateBanner.text = "Доступна версия v${info.version}"
+        } else {
+            b.cardUpdateBanner.visibility = View.GONE
         }
     }
 

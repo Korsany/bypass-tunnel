@@ -30,7 +30,11 @@ object UpdateChecker {
     private const val RELEASES_API = "https://api.github.com/repos/Korsany/bypass-tunnel/releases/latest"
     private const val PREFS = "bypass_tunnel_update"
     private const val KEY_LAST_CHECK = "last_check_ms"
-    private const val CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000L
+    private const val CHECK_INTERVAL_MS = 2 * 60 * 1000L
+
+    @Volatile
+    var availableUpdate: ReleaseInfo? = null
+        private set
 
     fun currentVersion(context: Context): String {
         return runCatching {
@@ -39,31 +43,62 @@ object UpdateChecker {
         }.getOrDefault("0.0.0")
     }
 
-    fun checkAuto(activity: Activity, scope: CoroutineScope) {
+    fun checkAuto(
+        activity: Activity,
+        scope: CoroutineScope,
+        onFinished: ((hasUpdate: Boolean) -> Unit)? = null,
+    ) {
         val prefs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
-        if (now - prefs.getLong(KEY_LAST_CHECK, 0L) < CHECK_INTERVAL_MS) return
+        val cached = availableUpdate
+        if (cached != null) {
+            showUpdateDialog(activity, scope, cached)
+            onFinished?.invoke(true)
+            return
+        }
+        if (now - prefs.getLong(KEY_LAST_CHECK, 0L) < CHECK_INTERVAL_MS) {
+            onFinished?.invoke(false)
+            return
+        }
         prefs.edit().putLong(KEY_LAST_CHECK, now).apply()
-        check(activity, scope, silent = true)
+        check(activity, scope, silent = true, onFinished = onFinished)
     }
 
-    fun check(activity: Activity, scope: CoroutineScope, silent: Boolean = false) {
+    fun check(
+        activity: Activity,
+        scope: CoroutineScope,
+        silent: Boolean = false,
+        onFinished: ((hasUpdate: Boolean) -> Unit)? = null,
+    ) {
         scope.launch {
             val res = withContext(Dispatchers.IO) { fetchLatest(currentVersion(activity)) }
             if (activity.isFinishing || activity.isDestroyed) return@launch
             res.onSuccess { info ->
+                availableUpdate = info
                 if (info == null) {
                     if (!silent) {
                         Toast.makeText(activity, "Установлена последняя версия (${currentVersion(activity)})", Toast.LENGTH_SHORT).show()
                     }
+                    onFinished?.invoke(false)
                 } else {
                     showUpdateDialog(activity, scope, info)
+                    onFinished?.invoke(true)
                 }
             }.onFailure { err ->
                 if (!silent) {
                     Toast.makeText(activity, "Не удалось проверить: ${err.message}", Toast.LENGTH_SHORT).show()
                 }
+                onFinished?.invoke(false)
             }
+        }
+    }
+
+    fun promptDownload(activity: Activity, scope: CoroutineScope) {
+        val info = availableUpdate
+        if (info != null) {
+            showUpdateDialog(activity, scope, info)
+        } else {
+            check(activity, scope, silent = false)
         }
     }
 

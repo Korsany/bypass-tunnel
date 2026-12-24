@@ -41,8 +41,13 @@ class MainActivity : AppCompatActivity() {
 
         if (savedInstanceState == null) {
             switchTab(HomeFragment())
-            UpdateChecker.checkAuto(this, lifecycleScope)
             TelemetryClient.pingAsync(this)
+            UpdateChecker.checkAuto(this, lifecycleScope) { hasUpdate ->
+                (supportFragmentManager.findFragmentById(R.id.fragmentContainer) as? HomeFragment)?.refreshUpdateBanner()
+                if (!hasUpdate) {
+                    FeedbackDialog.maybePrompt(this, lifecycleScope)
+                }
+            }
         }
 
         binding.bottomNav.setOnItemSelectedListener { item ->
