@@ -73,12 +73,13 @@ class BypassVpnService : VpnService() {
             val settings = settingsStore.load()
             val protector = Protector { fd -> protect(fd.toInt()) }
 
-            // Apply routing policy first.
-            val policyJson = if (settings.routingMode == "custom" && settings.customPolicyJson.isNotBlank()) {
+            // Apply routing policy first (including global blacklist/whitelist and AI lists).
+            val basePolicyJson = if (settings.routingMode == "custom" && settings.customPolicyJson.isNotBlank()) {
                 settings.customPolicyJson
             } else {
                 Core.getPolicyJSON(settings.routingMode)
             }
+            val policyJson = settings.buildPolicyJson(basePolicyJson)
             Core.setPolicyJSON(policyJson)
 
             val label = if (settings.enableAwg && profileName.isNotBlank()) profileName else settings.routingMode
@@ -160,6 +161,18 @@ class BypassVpnService : VpnService() {
 
             // Prevent routing loops for our own app sockets (protected direct, DoH, tg-ws-proxy, ciadpi).
             runCatching { builder.addDisallowedApplication(packageName) }
+
+            // Stage 2: Exclude blacklisted apps via addDisallowedApplication,
+            // EXCEPT apps in the AI list (they MUST go through TUN for smart AI DNS).
+            // In whitelist mode with domains (or always when AI apps need smart DNS), route all traffic into TUN.
+            if (settings.filterMode != "whitelist") {
+                val aiApps = settings.parsedAiApps()
+                for (pkg in settings.parsedBlacklistApps()) {
+                    if (pkg != packageName && pkg !in aiApps) {
+                        runCatching { builder.addDisallowedApplication(pkg) }
+                    }
+                }
+            }
 
             val pfd = builder.establish() ?: error("Не удалось создать TUN-интерфейс")
             val detachedFd = pfd.detachFd().toLong()
