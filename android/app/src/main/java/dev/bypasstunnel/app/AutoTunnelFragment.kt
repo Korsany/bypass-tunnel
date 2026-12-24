@@ -281,6 +281,13 @@ class AutoTunnelFragment : Fragment() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (_binding != null) {
+            refreshProStatus()
+        }
+    }
+
     private fun refreshProStatus() {
         val ctx = context ?: return
         val s = settingsStore.load()
@@ -293,144 +300,11 @@ class AutoTunnelFragment : Fragment() {
     }
 
     private fun showListsDialog() {
-        val ctx = requireContext()
-        val s = settingsStore.load()
-        val density = resources.displayMetrics.density
-        val pad = (18 * density).toInt()
-        var selectedBlApps = s.parsedBlacklistApps()
-        var selectedWlApps = s.parsedWhitelistApps()
-
-        val container = android.widget.LinearLayout(ctx).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-            setPadding(pad, pad / 2, pad, 0)
-        }
-        val swWhitelist = com.google.android.material.materialswitch.MaterialSwitch(ctx).apply {
-            text = "Режим «Белый список» (иначе «Чёрный»)"
-            isChecked = s.filterMode == "whitelist"
-            setTextColor(ctx.getColor(R.color.text_primary))
-        }
-        val etBlDomains = DomainListView(ctx, "Сайты мимо туннеля", s.blacklistDomains)
-        val btnBlApps = com.google.android.material.button.MaterialButton(ctx).apply {
-            text = "Приложения в чёрном списке (${selectedBlApps.size})"
-            isAllCaps = false
-            setOnClickListener {
-                AppPickerDialog.show(
-                    ctx,
-                    viewLifecycleOwner.lifecycleScope,
-                    "Чёрный список",
-                    selectedBlApps.toSet(),
-                ) { picked ->
-                    selectedBlApps = picked
-                    text = "Приложения в чёрном списке (${selectedBlApps.size})"
-                }
-            }
-        }
-        val etWlDomains = DomainListView(ctx, "Сайты через туннель", s.whitelistDomains)
-        val btnWlApps = com.google.android.material.button.MaterialButton(ctx).apply {
-            text = "Приложения в белом списке (${selectedWlApps.size})"
-            isAllCaps = false
-            setOnClickListener {
-                AppPickerDialog.show(
-                    ctx,
-                    viewLifecycleOwner.lifecycleScope,
-                    "Белый список",
-                    selectedWlApps.toSet(),
-                ) { picked ->
-                    selectedWlApps = picked
-                    text = "Приложения в белом списке (${selectedWlApps.size})"
-                }
-            }
-        }
-        container.addView(swWhitelist)
-        container.addView(etBlDomains)
-        container.addView(btnBlApps)
-        container.addView(etWlDomains)
-        container.addView(btnWlApps)
-
-        val scroll = android.widget.ScrollView(ctx).apply { addView(container) }
-        com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx)
-            .setTitle("Чёрный / белый список")
-            .setView(scroll)
-            .setNegativeButton("Отмена", null)
-            .setPositiveButton("Сохранить") { _, _ ->
-                val updated = settingsStore.load().copy(
-                    filterMode = if (swWhitelist.isChecked) "whitelist" else "blacklist",
-                    blacklistDomains = etBlDomains.text,
-                    blacklistApps = selectedBlApps.joinToString(", "),
-                    whitelistDomains = etWlDomains.text,
-                    whitelistApps = selectedWlApps.joinToString(", "),
-                )
-                settingsStore.save(updated)
-                val base = Core.getPolicyJSON(updated.routingMode)
-                runCatching { Core.setPolicyJSON(updated.buildPolicyJson(base)) }
-                refreshProStatus()
-                toast("Списки сохранены")
-            }
-            .show()
+        startActivity(SiteListsActivity.createIntent(requireContext(), SiteListsActivity.MODE_FILTER))
     }
 
     private fun showAiListDialog() {
-        val ctx = requireContext()
-        val s = settingsStore.load()
-        val density = resources.displayMetrics.density
-        val pad = (18 * density).toInt()
-        var selectedAiApps = s.parsedAiApps().toList()
-
-        val container = android.widget.LinearLayout(ctx).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-            setPadding(pad, pad / 2, pad, 0)
-        }
-        val etDomains = DomainListView(ctx, "Сайты ИИ", s.aiDomains)
-        val btnAiApps = com.google.android.material.button.MaterialButton(ctx).apply {
-            text = "ИИ-приложения (${selectedAiApps.size})"
-            isAllCaps = false
-            setOnClickListener {
-                AppPickerDialog.show(
-                    ctx,
-                    viewLifecycleOwner.lifecycleScope,
-                    "Приложения ИИ",
-                    selectedAiApps.toSet(),
-                ) { picked ->
-                    selectedAiApps = picked
-                    text = "ИИ-приложения (${selectedAiApps.size})"
-                }
-            }
-        }
-        container.addView(etDomains)
-        container.addView(btnAiApps)
-
-        val scroll = android.widget.ScrollView(ctx).apply { addView(container) }
-        com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx)
-            .setTitle("ИИ-список (только белый)")
-            .setView(scroll)
-            .setNeutralButton("Подобрать AI DNS") { _, _ ->
-                toast("Проверка eu.geohide.ru / sync.bezmezhau.com / geodema / malw / comss…")
-                viewLifecycleOwner.lifecycleScope.launch {
-                    val active = withContext(Dispatchers.IO) {
-                        runCatching {
-                            val obj = JSONObject(Core.selectBestAIDNSJSON("chatgpt.com", null))
-                            obj.optString("active")
-                        }.getOrDefault("")
-                    }
-                    if (_binding != null) {
-                        refreshProStatus()
-                        toast(if (active.isNotBlank()) "AI DNS: $active" else "Рабочий AI DNS не найден")
-                    }
-                }
-            }
-            .setNegativeButton("Отмена", null)
-            .setPositiveButton("Сохранить") { _, _ ->
-                val updated = settingsStore.load().copy(
-                    aiDomains = etDomains.text,
-                    aiApps = selectedAiApps.joinToString(", "),
-                )
-                settingsStore.save(updated)
-                val base = Core.getPolicyJSON(updated.routingMode)
-                runCatching { Core.setPolicyJSON(updated.buildPolicyJson(base)) }
-                refreshProStatus()
-                toast("ИИ-список сохранён")
-            }
-            .show()
+        startActivity(SiteListsActivity.createIntent(requireContext(), SiteListsActivity.MODE_AI))
     }
 
     private fun runDpiAutoSelect(serviceId: String) {
