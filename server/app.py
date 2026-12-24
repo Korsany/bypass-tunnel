@@ -83,6 +83,9 @@ def _ensure_db() -> None:
                     install_id TEXT PRIMARY KEY,
                     app_version TEXT NOT NULL DEFAULT '',
                     android_sdk INTEGER NOT NULL DEFAULT 0,
+                    android_rel TEXT NOT NULL DEFAULT '',
+                    device TEXT NOT NULL DEFAULT '',
+                    lang TEXT NOT NULL DEFAULT '',
                     routing_mode TEXT NOT NULL DEFAULT 'smart',
                     filter_mode TEXT NOT NULL DEFAULT 'blacklist',
                     enable_awg INTEGER NOT NULL DEFAULT 1,
@@ -116,6 +119,15 @@ def _ensure_db() -> None:
                 CREATE INDEX IF NOT EXISTS idx_feedback_created ON feedback(created_at DESC);
                 """
             )
+            for col in (
+                "android_rel TEXT NOT NULL DEFAULT ''",
+                "device TEXT NOT NULL DEFAULT ''",
+                "lang TEXT NOT NULL DEFAULT ''",
+            ):
+                try:
+                    conn.execute(f"ALTER TABLE users ADD COLUMN {col}")
+                except sqlite3.OperationalError:
+                    pass
         _initialized = True
 
 
@@ -242,18 +254,26 @@ def _handle_ping(environ: dict, start_response):
     if dpi_preset not in ALLOWED_PRESETS:
         dpi_preset = "custom"
 
+    android_rel = re.sub(r"[^0-9A-Za-z._-]", "", str(data.get("android_rel", "")).strip())[:16]
+    device = re.sub(r"[^0-9A-Za-z._+\-/ ]", "", str(data.get("device", "")).strip())[:48].strip()
+    lang = re.sub(r"[^A-Za-z\-]", "", str(data.get("lang", "")).strip().lower())[:8]
+
     now = int(time.time())
     with _connect() as conn:
         conn.execute(
             """
             INSERT INTO users (
-                install_id, app_version, android_sdk, routing_mode, filter_mode,
+                install_id, app_version, android_sdk, android_rel, device, lang,
+                routing_mode, filter_mode,
                 enable_awg, awg_auto, enable_doh, enable_dpi, enable_tgws,
                 dpi_preset, bl_apps_cnt, wl_apps_cnt, ai_apps_cnt, first_seen, last_seen
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(install_id) DO UPDATE SET
                 app_version=excluded.app_version,
                 android_sdk=excluded.android_sdk,
+                android_rel=excluded.android_rel,
+                device=excluded.device,
+                lang=excluded.lang,
                 routing_mode=excluded.routing_mode,
                 filter_mode=excluded.filter_mode,
                 enable_awg=excluded.enable_awg,
@@ -271,6 +291,9 @@ def _handle_ping(environ: dict, start_response):
                 install_id,
                 app_ver,
                 _clamp_int(data.get("android_sdk"), 0, 99),
+                android_rel,
+                device,
+                lang,
                 routing,
                 flt,
                 1 if data.get("enable_awg") else 0,
@@ -439,14 +462,32 @@ def _render_dashboard(flt: str) -> bytes:
             ("tg-ws-proxy", mods[4]),
         ]
 
-        q = "SELECT * FROM feedback"
+        os_rows = [(r[0] or "?", r[1]) for r in conn.execute(
+            """
+            SELECT CASE
+                WHEN android_rel != '' THEN 'Android ' || android_rel
+                WHEN android_sdk > 0 THEN 'API ' || android_sdk
+                ELSE '?'
+            END AS os_label, COUNT(*) c
+            FROM users GROUP BY os_label ORDER BY c DESC LIMIT 10
+            """
+        ).fetchall()]
+        dev_rows = [(r[0] or "?", r[1]) for r in conn.execute(
+            "SELECT device, COUNT(*) c FROM users WHERE device != '' GROUP BY device ORDER BY c DESC LIMIT 10"
+        ).fetchall()]
+
+        q = """
+            SELECT f.*, u.device AS u_device, u.android_rel AS u_rel, u.lang AS u_lang
+            FROM feedback f
+            LEFT JOIN users u ON u.install_id = f.install_id
+        """
         params: list = []
         if flt == "unread":
-            q += " WHERE is_read = 0"
+            q += " WHERE f.is_read = 0"
         elif flt in ALLOWED_KINDS:
-            q += " WHERE kind = ?"
+            q += " WHERE f.kind = ?"
             params.append(flt)
-        q += " ORDER BY created_at DESC LIMIT 150"
+        q += " ORDER BY f.created_at DESC LIMIT 150"
         fbs = conn.execute(q, params).fetchall()
 
     fb_html = []
@@ -456,6 +497,12 @@ def _render_dashboard(flt: str) -> bytes:
         badge_cls = f"badge {kind}" if kind in ("bug", "idea") else "badge"
         kind_lbl = {"bug": "баг", "idea": "идея", "review": "отзыв"}.get(kind, kind)
         stars = ("★" * r["rating"] + "☆" * (5 - r["rating"])) if r["rating"] > 0 else ""
+        dev_info = " · ".join(p for p in (
+            r["u_device"] or "",
+            f'Android {r["u_rel"]}' if r["u_rel"] else "",
+            r["u_lang"] or "",
+        ) if p)
+        dev_span = f'<span>{html.escape(dev_info)}</span>' if dev_info else ""
         read_btn = (
             f'<form method="post" action="/admin/feedback/{r["id"]}/read">'
             f'<button class="btn" type="submit">Прочитано</button></form>'
@@ -467,6 +514,7 @@ def _render_dashboard(flt: str) -> bytes:
             f'<span class="{badge_cls}">{html.escape(kind_lbl)}</span>'
             f'<span>{html.escape(stars)}</span>'
             f'<span>v{html.escape(r["app_version"])}</span>'
+            f'{dev_span}'
             f'<span>{_fmt_ts(r["created_at"])}</span>'
             f'<span>{html.escape(r["install_id"][:8])}</span>'
             f'</div>'
@@ -502,6 +550,8 @@ def _render_dashboard(flt: str) -> bytes:
 <div class="grid2">
   <div class="card"><h2>Модули</h2>{_bar_list(mod_rows, total)}</div>
   <div class="card"><h2>Версии</h2>{_bar_list(versions, total)}</div>
+  <div class="card"><h2>ОС (Android)</h2>{_bar_list(os_rows, total)}</div>
+  <div class="card"><h2>Устройства</h2>{_bar_list(dev_rows, total)}</div>
   <div class="card"><h2>Режим маршрутизации</h2>{_bar_list(routing, total)}</div>
   <div class="card"><h2>Списки (Ч/Б) и DPI пресеты</h2>{_bar_list(filters, total)}<div style="height:10px"></div>{_bar_list(presets, mods[3] or 1)}</div>
 </div>

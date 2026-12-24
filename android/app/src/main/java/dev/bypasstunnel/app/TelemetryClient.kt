@@ -10,6 +10,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.util.Locale
 import java.util.UUID
 
 /**
@@ -49,10 +50,16 @@ object TelemetryClient {
                 val sp = appCtx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 val s = SettingsStore(appCtx).load()
                 val preset = s.dpiPresetOrArgs.trim().let { if (it in KNOWN_PRESETS) it else "custom" }
+                val device = "${Build.MANUFACTURER.orEmpty().trim()} ${Build.MODEL.orEmpty().trim()}"
+                    .trim()
+                    .take(48)
                 val payload = JSONObject().apply {
                     put("install_id", installId(appCtx))
                     put("app_version", UpdateChecker.currentVersion(appCtx))
                     put("android_sdk", Build.VERSION.SDK_INT)
+                    put("android_rel", Build.VERSION.RELEASE.orEmpty().take(16))
+                    put("device", device)
+                    put("lang", Locale.getDefault().language.orEmpty().take(8))
                     put("routing_mode", s.routingMode)
                     put("filter_mode", s.filterMode)
                     put("enable_awg", s.enableAwg)
