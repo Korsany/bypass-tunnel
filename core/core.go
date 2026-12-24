@@ -624,6 +624,24 @@ func ClearFlowLog() {
 	flowLogger.Clear()
 }
 
+// AutoSelectDPIForServiceJSON tests built-in ciadpi presets against serviceID ("youtube" or "discord")
+// and returns the ProbeResult JSON. Stops ciadpi if no preset actually loaded data.
+func AutoSelectDPIForServiceJSON(serviceID, listenAddr, cacheDir string, protector Protector) string {
+	var protectFn dpi.ProtectFunc
+	if protector != nil {
+		protectFn = protector.Protect
+	}
+	if strings.TrimSpace(listenAddr) == "" {
+		listenAddr = "127.0.0.1:1080"
+	}
+	res := dpi.AutoSelectForService(dpiEngine, listenAddr, cacheDir, serviceID, protectFn)
+	data, err := json.Marshal(res)
+	if err != nil {
+		return `{"ok":false,"error":"marshal"}`
+	}
+	return string(data)
+}
+
 // Stop shuts down active router, tunnels, DPI proxy, DoH, and tg-ws-proxy services and resets engine state.
 func Stop() error {
 	StopRouter()
