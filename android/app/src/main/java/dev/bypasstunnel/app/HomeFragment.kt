@@ -7,7 +7,9 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -17,6 +19,7 @@ import dev.bypasstunnel.app.databinding.FragmentHomeBinding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 
 class HomeFragment : Fragment() {
     private var _binding: FragmentHomeBinding? = null
@@ -27,6 +30,20 @@ class HomeFragment : Fragment() {
     private var profiles: List<AwgProfile> = emptyList()
     private var selected: AwgProfile? = null
     private val profileExporter = ProfileExportHelper(this)
+
+    private val importLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        clearError()
+        viewLifecycleOwner.lifecycleScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) { store.importFromUri(requireContext(), uri) }
+            }.onSuccess {
+                reloadProfiles()
+            }.onFailure { err ->
+                showError("Ошибка импорта: ${err.message ?: err.javaClass.simpleName}")
+            }
+        }
+    }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         _binding = FragmentHomeBinding.inflate(inflater, container, false)
@@ -42,27 +59,15 @@ class HomeFragment : Fragment() {
             QuickMenuSheet.show(requireActivity())
         }
 
-        binding.btnHomeUpdate.text = "v${UpdateChecker.currentVersion(requireContext())} ↻"
-        binding.btnHomeUpdate.setOnClickListener {
-            UpdateChecker.check(requireActivity(), viewLifecycleOwner.lifecycleScope, silent = false) {
-                refreshUpdateBanner()
-            }
+        binding.btnImport.setOnClickListener {
+            importLauncher.launch(arrayOf("*/*"))
         }
-        binding.cardUpdateBanner.setOnClickListener {
-            UpdateChecker.promptDownload(requireActivity(), viewLifecycleOwner.lifecycleScope)
-        }
-        refreshUpdateBanner()
 
-        binding.tvModeBadge.setOnClickListener {
-            (activity as? MainActivity)?.openTab(R.id.nav_auto)
-        }
-        binding.btnOpenModules.setOnClickListener {
-            (activity as? MainActivity)?.openTab(R.id.nav_auto)
-        }
+        binding.btnProbe.setOnClickListener { runProbe() }
 
         binding.cardPickProfile.setOnClickListener {
             if (profiles.isEmpty()) {
-                startActivity(ModuleSettingsActivity.createIntent(requireContext(), ModuleSettingsActivity.MODE_AWG))
+                importLauncher.launch(arrayOf("*/*"))
                 return@setOnClickListener
             }
             ProfilePicker.show(
@@ -78,6 +83,10 @@ class HomeFragment : Fragment() {
                 renderProfileCard(profile)
                 renderState(BypassVpnService.state.value)
             }
+        }
+
+        binding.tvModeBadge.setOnClickListener {
+            (activity as? MainActivity)?.openTab(R.id.nav_auto)
         }
 
         binding.btnToggle.setOnClickListener {
@@ -99,17 +108,28 @@ class HomeFragment : Fragment() {
             }
         }
 
+        binding.btnHomeUpdate.text = "v${UpdateChecker.currentVersion(requireContext())} ↻"
+        binding.btnHomeUpdate.setOnClickListener {
+            UpdateChecker.check(requireActivity(), viewLifecycleOwner.lifecycleScope, silent = false) {
+                refreshUpdateBanner()
+            }
+        }
+        binding.cardUpdateBanner.setOnClickListener {
+            UpdateChecker.promptDownload(requireActivity(), viewLifecycleOwner.lifecycleScope)
+        }
+        refreshUpdateBanner()
+
         binding.cardSiteLists.setOnClickListener {
             startActivity(SiteListsActivity.createIntent(requireContext(), SiteListsActivity.MODE_FILTER))
+        }
+        binding.cardModAwg.setOnClickListener {
+            startActivity(ModuleSettingsActivity.createIntent(requireContext(), ModuleSettingsActivity.MODE_AWG))
         }
         binding.cardModAi.setOnClickListener {
             startActivity(ModuleSettingsActivity.createIntent(requireContext(), ModuleSettingsActivity.MODE_AI))
         }
         binding.cardModDpi.setOnClickListener {
             startActivity(ModuleSettingsActivity.createIntent(requireContext(), ModuleSettingsActivity.MODE_DPI))
-        }
-        binding.cardModAwg.setOnClickListener {
-            startActivity(ModuleSettingsActivity.createIntent(requireContext(), ModuleSettingsActivity.MODE_AWG))
         }
         binding.cardModTg.setOnClickListener {
             val link = Core.tgwsProxyLink()
@@ -154,6 +174,34 @@ class HomeFragment : Fragment() {
         }
     }
 
+    private fun runProbe() {
+        binding.btnProbe.isEnabled = false
+        binding.tvProbeSummary.visibility = View.VISIBLE
+        binding.tvProbeSummary.text = "Проверка сервисов…"
+        viewLifecycleOwner.lifecycleScope.launch {
+            val resultText = withContext(Dispatchers.IO) {
+                runCatching {
+                    val socks = if (Core.isDPIRunning()) Core.dpiListenAddr() else ""
+                    val arr = JSONArray(Core.probeServicesJSON(socks, 4500, null))
+                    buildString {
+                        for (i in 0 until arr.length()) {
+                            val obj = arr.getJSONObject(i)
+                            val mark = if (obj.optBoolean("ok")) "OK  " else "FAIL"
+                            val id = obj.optString("id")
+                            val lat = obj.optLong("latency_ms")
+                            val code = obj.optInt("status_code")
+                            appendLine("$mark ${id.padEnd(14)} $code  ${lat}ms")
+                        }
+                    }.trim()
+                }.getOrElse { "Ошибка проб: ${it.message}" }
+            }
+            if (_binding != null) {
+                binding.tvProbeSummary.text = resultText
+                binding.btnProbe.isEnabled = true
+            }
+        }
+    }
+
     private fun reloadProfiles() {
         viewLifecycleOwner.lifecycleScope.launch {
             val loaded = withContext(Dispatchers.IO) { store.listAll() }
@@ -167,24 +215,18 @@ class HomeFragment : Fragment() {
 
     private fun renderProfileCard(profile: AwgProfile?) {
         val settings = settingsStore.load()
-        binding.cardPickProfile.visibility = if (settings.enableAwg) View.VISIBLE else View.GONE
-        if (!settings.enableAwg) return
-
         binding.tvProfileBadge.text = if (settings.awgAutoSelect) "Авто" else "Вручную"
         if (profile == null) {
-            binding.tvProfileName.text = "Профиль не выбран"
-            binding.tvProfileMeta.text = "Нажми, чтобы импортировать или создать WARP"
+            binding.tvProfileName.text = "Не выбран"
+            binding.tvProfileMeta.text = getString(R.string.hint_no_profiles)
+            binding.tvProfileMeta.visibility = View.VISIBLE
         } else {
             binding.tvProfileName.text = profile.displayName()
-            binding.tvProfileMeta.text = "Нажми, чтобы сменить или проверить пинг"
+            binding.tvProfileMeta.visibility = View.GONE
         }
     }
 
-    private fun setDot(view: View, color: Int) {
-        view.backgroundTintList = ColorStateList.valueOf(color)
-    }
-
-    private fun setPill(tv: android.widget.TextView, light: Boolean, text: String) {
+    private fun setPill(tv: TextView, light: Boolean, text: String) {
         tv.text = text
         tv.setBackgroundResource(if (light) R.drawable.bg_mono_pill_light else R.drawable.bg_mono_pill_dark)
         tv.setTextColor(if (light) 0xFF121212.toInt() else 0xFF9A9A9A.toInt())
@@ -193,27 +235,27 @@ class HomeFragment : Fragment() {
     private fun renderState(state: TunnelState) {
         val ctx = context ?: return
         val settings = settingsStore.load()
-        binding.cardPickProfile.visibility = if (settings.enableAwg) View.VISIBLE else View.GONE
         binding.tvModeBadge.text = when (settings.routingMode) {
             "awg_all" -> "AWG All"
             "dpi_only" -> "DPI Only"
             else -> "Smart"
         }
 
-        val isWhitelist = settings.filterMode == "whitelist"
-        binding.tvSiteListsBadge.text = if (isWhitelist) "Белый список" else "Чёрный список"
-        val appCount = if (isWhitelist) settings.parsedWhitelistApps().size else settings.parsedBlacklistApps().size
-        binding.tvSiteListsDesc.text = buildString {
-            append(if (isWhitelist) "Только выбранные в туннеле" else "*.ru мимо туннеля")
-            if (appCount > 0) append(" • прилож.: $appCount")
+        val modeHint = if (settings.filterMode == "whitelist") "Белый список" else "Чёрный список (*.ru)"
+        val appCount = if (settings.filterMode == "whitelist") {
+            settings.parsedWhitelistApps().size
+        } else {
+            settings.parsedBlacklistApps().size
         }
+        binding.tvSiteListsDesc.text = if (appCount > 0) "$modeHint • прилож.: $appCount" else modeHint
+        setPill(binding.tvSiteListsBadge, true, if (settings.filterMode == "whitelist") "Белый" else "Чёрный")
 
         val inkColor = ctx.getColor(R.color.mono_ink)
         val idleDot = 0xFF8A8A8A.toInt()
 
         when (state) {
             TunnelState.Idle -> {
-                setDot(binding.dotStatus, idleDot)
+                binding.dotStatus.backgroundTintList = ColorStateList.valueOf(idleDot)
                 binding.tvStatus.text = getString(R.string.status_idle)
                 binding.tvStatus.setTextColor(inkColor)
                 binding.btnToggle.text = getString(R.string.action_connect)
@@ -222,35 +264,35 @@ class HomeFragment : Fragment() {
                 val enabled = buildList {
                     if (settings.enableAwg) add("VPN")
                     if (settings.enableAi) add("ИИ")
-                    if (settings.enableDpi) add("DPI")
                     if (settings.enableTgws) add("TG-WS")
+                    if (settings.enableDpi) add("DPI")
                     if (settings.enableDoh) add("DoH")
                 }
                 binding.tvDetail.text = if (enabled.isEmpty()) {
                     "Все модули выключены — открой «Модули»"
                 } else {
-                    "Запуск: ${enabled.joinToString(" · ")}"
+                    "Будет запущено: ${enabled.joinToString(" + ")}"
                 }
 
-                binding.tvModAiState.text = if (settings.enableAi) {
-                    if (settings.aiDnsMode == "manual" && settings.aiDnsProvider.isNotBlank()) settings.aiDnsProvider else "GeoHide / DoH"
-                } else "Выкл"
+                setPill(binding.tvModAwgState, settings.enableAwg || settings.enableDoh, if (settings.enableAwg || settings.enableDoh) "Готов" else "Выкл")
+                binding.tvModAwgDesc.text = buildAwgSummary(settings)
 
-                binding.tvModDpiState.text = if (settings.enableDpi) settings.dpiPresetOrArgs else "Выкл"
+                setPill(binding.tvModAiState, settings.enableAi, if (settings.enableAi) "Готов" else "Выкл")
+                binding.tvModAiDesc.text = if (settings.enableAi) {
+                    if (settings.aiDnsMode == "manual" && settings.aiDnsProvider.isNotBlank()) "DNS: ${settings.aiDnsProvider}"
+                    else "Умный DNS (GeoHide / DoH)"
+                } else "Отключён"
 
-                binding.tvModAwgState.text = when {
-                    settings.enableAwg && settings.enableDoh -> "VPN + DoH\n${if (settings.awgAutoSelect) "Авто-пинг" else "Вручную"}"
-                    settings.enableAwg -> "VPN\n${if (settings.awgAutoSelect) "Авто-пинг" else "Вручную"}"
-                    settings.enableDoh -> "DoH"
-                    else -> "Выкл"
-                }
+                setPill(binding.tvModDpiState, settings.enableDpi, if (settings.enableDpi) settings.dpiPresetOrArgs else "Выкл")
+                binding.tvModDpiDesc.text = "Быстрее VPN; если тормозит — AWG"
 
                 setPill(binding.tvModTgState, settings.enableTgws, if (settings.enableTgws) "Вкл при старте" else "Выкл")
-                binding.tvModTgDesc.text = if (settings.tgwsCfWorkers.isNotBlank()) "WS + CF Worker" else "Работает отдельно от VPN"
+                val workerHint = if (settings.tgwsCfWorkers.isNotBlank()) " + CF Worker" else ""
+                binding.tvModTgDesc.text = "WS$workerHint • работает отдельно от VPN"
             }
 
             is TunnelState.Connecting -> {
-                setDot(binding.dotStatus, inkColor)
+                binding.dotStatus.backgroundTintList = ColorStateList.valueOf(inkColor)
                 binding.tvStatus.text = getString(R.string.status_connecting)
                 binding.tvStatus.setTextColor(inkColor)
                 binding.tvDetail.text = state.label
@@ -259,7 +301,7 @@ class HomeFragment : Fragment() {
             }
 
             is TunnelState.Connected -> {
-                setDot(binding.dotStatus, inkColor)
+                binding.dotStatus.backgroundTintList = ColorStateList.valueOf(inkColor)
                 binding.tvStatus.text = getString(R.string.status_connected)
                 binding.tvStatus.setTextColor(inkColor)
                 binding.tvDetail.text = buildString {
@@ -275,26 +317,36 @@ class HomeFragment : Fragment() {
                 binding.btnToggle.text = getString(R.string.action_disconnect)
                 binding.btnToggle.isEnabled = true
 
-                val liveAiDns = Core.activeAIDNSProvider().ifBlank { state.aiDns }.ifBlank { "авто" }
-                binding.tvModAiState.text = if (settings.enableAi) liveAiDns else "Выкл"
-
-                binding.tvModDpiState.text = if (state.dpiPreset.isNotBlank()) state.dpiPreset else "Через AWG"
-
-                binding.tvModAwgState.text = when {
-                    state.awgActive && state.dohActive -> "VPN + DoH\n${state.endpoint}"
-                    state.awgActive -> "VPN\n${state.endpoint}"
+                val awgLabel = when {
+                    state.awgActive && state.dohActive -> "VPN + DoH"
+                    state.awgActive -> "VPN"
                     state.dohActive -> "DoH"
                     else -> "Выкл"
                 }
+                setPill(binding.tvModAwgState, state.awgActive || state.dohActive, awgLabel)
+                binding.tvModAwgDesc.text = buildString {
+                    if (state.awgActive) append(state.endpoint)
+                    if (state.awgActive && state.dohActive) append(" • ")
+                    if (state.dohActive) append("DoH 127.0.0.1:5335")
+                    if (!state.awgActive && !state.dohActive) append("Выключено в «Модули»")
+                }
+
+                val liveAiDns = Core.activeAIDNSProvider().ifBlank { state.aiDns }.ifBlank { "GeoHide / авто" }
+                setPill(binding.tvModAiState, settings.enableAi, if (settings.enableAi) "Вкл" else "Выкл")
+                binding.tvModAiDesc.text = if (settings.enableAi) "Разблокировка ИИ • DNS: $liveAiDns" else "Отключён"
+
+                val dpiOn = state.dpiPreset.isNotBlank()
+                setPill(binding.tvModDpiState, dpiOn, if (dpiOn) "Вкл" else "Выкл")
+                binding.tvModDpiDesc.text = if (dpiOn) "${state.dpiPreset} • ${state.dpiAddr}" else "Нажми, чтобы включить"
 
                 val tgOn = state.tgwsLink.isNotBlank()
                 setPill(binding.tvModTgState, tgOn, if (tgOn) "Открыть →" else "Выкл")
-                binding.tvModTgDesc.text = if (tgOn) settings.tgwsAddr else "Нажми, чтобы включить"
+                binding.tvModTgDesc.text = if (tgOn) "Активен (${settings.tgwsAddr}) • нажми для TG" else "Нажми, чтобы включить"
                 clearError()
             }
 
             is TunnelState.Error -> {
-                setDot(binding.dotStatus, ctx.getColor(R.color.status_error))
+                binding.dotStatus.backgroundTintList = ColorStateList.valueOf(ctx.getColor(R.color.status_error))
                 binding.tvStatus.text = getString(R.string.status_idle)
                 binding.tvStatus.setTextColor(inkColor)
                 binding.btnToggle.text = getString(R.string.action_connect)
@@ -302,6 +354,13 @@ class HomeFragment : Fragment() {
                 showError(state.message)
             }
         }
+    }
+
+    private fun buildAwgSummary(settings: AppSettings): String {
+        val parts = mutableListOf<String>()
+        if (settings.enableAwg) parts += "AmneziaWG"
+        if (settings.enableDoh) parts += "DoH DNS"
+        return if (parts.isEmpty()) "Выключено" else parts.joinToString(" + ")
     }
 
     private fun showError(message: String) {
