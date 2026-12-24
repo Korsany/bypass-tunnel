@@ -266,6 +266,12 @@ class HomeFragment : Fragment() {
                     append(state.label)
                     if (state.endpoint.isNotBlank()) append(" • ${state.endpoint}")
                 }
+                if (profiles.isNotEmpty()) {
+                    store.selectedProfile(profiles)?.let {
+                        selected = it
+                        renderProfileCard(it)
+                    }
+                }
                 binding.btnToggle.text = getString(R.string.action_disconnect)
                 binding.btnToggle.isEnabled = true
 

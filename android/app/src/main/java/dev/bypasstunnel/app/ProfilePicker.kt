@@ -29,6 +29,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
@@ -97,17 +98,43 @@ class ProfileExportHelper(private val fragment: Fragment) {
 object ProfilePicker {
     // Cached ping results (endpoint host -> latency ms, or -1 if unreachable)
     private val pingCache = ConcurrentHashMap<String, Long>()
+    @Volatile
+    private var lastPingAtMs: Long = 0L
+    private const val PING_TTL_MS = 5 * 60 * 1000L
 
-    /** Returns profiles sorted by lowest cached ICMP ping (uncached next, timeouts last). */
-    fun sortByLowestPing(profiles: List<AwgProfile>): List<AwgProfile> {
-        return profiles.sortedBy { p ->
-            val ms = pingCache[extractHost(p.endpoint)]
-            when {
-                ms == null -> 100_000L
-                ms < 0 -> 1_000_000L
-                else -> ms
-            }
+    /** Probes all distinct profile endpoints in parallel when cache is empty, incomplete, or stale. */
+    suspend fun measurePings(profiles: List<AwgProfile>, force: Boolean = false) {
+        val hosts = profiles.map { extractHost(it.endpoint) }.distinct().filter { it.isNotBlank() }
+        if (hosts.isEmpty()) return
+        val stale = (System.currentTimeMillis() - lastPingAtMs) > PING_TTL_MS
+        val toProbe = if (force || stale) hosts else hosts.filter { !pingCache.containsKey(it) }
+        if (toProbe.isEmpty()) return
+
+        coroutineScope {
+            toProbe.map { host ->
+                async(Dispatchers.IO) {
+                    pingCache[host] = icmpPingMs(host)
+                }
+            }.awaitAll()
         }
+        lastPingAtMs = System.currentTimeMillis()
+    }
+
+    /** Returns profiles sorted strictly by lowest ICMP ping (personal breaks exact ties; timeouts last). */
+    fun sortByLowestPing(profiles: List<AwgProfile>): List<AwgProfile> {
+        return profiles.sortedWith(
+            compareBy(
+                { p ->
+                    val ms = pingCache[extractHost(p.endpoint)]
+                    when {
+                        ms == null -> 100_000L
+                        ms < 0 -> 1_000_000L
+                        else -> ms
+                    }
+                },
+                { p -> if (p.isZip) 1 else 0 },
+            )
+        )
     }
 
     fun show(
@@ -431,6 +458,7 @@ object ProfilePicker {
                         pingCache[host] = ms
                     }
                 }.awaitAll()
+                lastPingAtMs = System.currentTimeMillis()
                 withContext(Dispatchers.Main) {
                     adapter.notifyDataSetChanged()
                 }

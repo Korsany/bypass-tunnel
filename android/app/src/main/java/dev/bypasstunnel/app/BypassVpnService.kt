@@ -79,7 +79,7 @@ class BypassVpnService : VpnService() {
 
     private fun isStale(myGen: Long): Boolean = sessionGen.get() != myGen
 
-    private fun startAll(myGen: Long, sourcePath: String?, isZip: Boolean, profileName: String) {
+    private suspend fun startAll(myGen: Long, sourcePath: String?, isZip: Boolean, profileName: String) {
         try {
             runCatching { Core.stop() }
             if (isStale(myGen)) return
@@ -322,8 +322,10 @@ class BypassVpnService : VpnService() {
                 failures = 0
 
                 val profileStore = ProfileStore(this@BypassVpnService)
-                val all = ProfilePicker.sortByLowestPing(profileStore.listAll())
-                val nextCandidates = all.filter { "${it.sourcePath}::${it.name}" != currentKey }
+                val all = profileStore.listAll()
+                ProfilePicker.measurePings(all, force = true)
+                val sorted = ProfilePicker.sortByLowestPing(all)
+                val nextCandidates = sorted.filter { "${it.sourcePath}::${it.name}" != currentKey }
                 for (cand in nextCandidates) {
                     if (!isActive || isStale(myGen) || !Core.isRouterRunning()) break
                     val switched = runCatching {
@@ -341,6 +343,7 @@ class BypassVpnService : VpnService() {
                             tgwsLink = tgwsLink,
                             dpiPreset = dpiPreset,
                             dpiAddr = dpiAddr,
+                            aiDns = Core.activeAIDNSProvider(),
                         )
                     }.isSuccess
                     if (switched) break
@@ -387,7 +390,7 @@ class BypassVpnService : VpnService() {
         }.getOrDefault(policyJson)
     }
 
-    private fun buildAwgCandidates(
+    private suspend fun buildAwgCandidates(
         profileStore: ProfileStore,
         sourcePath: String?,
         isZip: Boolean,
@@ -404,11 +407,9 @@ class BypassVpnService : VpnService() {
             }
             return listOfNotNull(requested ?: all.firstOrNull())
         }
-        // Auto-select: sort by lowest cached ICMP ping first (personal profiles preferred on tie).
-        val byPing = ProfilePicker.sortByLowestPing(all)
-        val personal = byPing.filter { !it.isZip }
-        val reserve = byPing.filter { it.isZip }
-        return personal + reserve
+        // Auto-select: measure missing/stale pings in parallel, then pick strictly lowest ping.
+        ProfilePicker.measurePings(all)
+        return ProfilePicker.sortByLowestPing(all)
     }
 
     private fun resolvePackageName(
