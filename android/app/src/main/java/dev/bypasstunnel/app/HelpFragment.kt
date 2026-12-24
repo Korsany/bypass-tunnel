@@ -161,12 +161,120 @@ class HelpFragment : Fragment() {
             importBackupLauncher.launch(arrayOf("application/zip", "*/*"))
         }
 
+        binding.tvAppVersionInfo.text =
+            "Версия v${UpdateChecker.currentVersion(requireContext())}. Проверка релизов на GitHub, отзывы уходят анонимно."
+
+        binding.btnCheckUpdate.setOnClickListener {
+            UpdateChecker.check(requireActivity(), viewLifecycleOwner.lifecycleScope, silent = false)
+        }
+
+        binding.btnSendFeedback.setOnClickListener {
+            showFeedbackDialog()
+        }
+
         binding.btnFlowLog.setOnClickListener {
             showFlowLogDialog()
         }
 
         binding.btnOpenGame.setOnClickListener {
             startActivity(Intent(requireContext(), GameActivity::class.java))
+        }
+    }
+
+    private fun showFeedbackDialog() {
+        val ctx = requireContext()
+        val d = resources.displayMetrics.density
+        val pad = (18 * d).toInt()
+        val root = android.widget.LinearLayout(ctx).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, 0)
+        }
+
+        val kindGroup = com.google.android.material.chip.ChipGroup(ctx).apply {
+            isSingleSelection = true
+            isSelectionRequired = true
+        }
+        val kinds = listOf("review" to "Отзыв", "bug" to "Баг", "idea" to "Идея")
+        val chipIds = mutableMapOf<Int, String>()
+        for ((key, label) in kinds) {
+            val chip = com.google.android.material.chip.Chip(ctx).apply {
+                id = View.generateViewId()
+                text = label
+                isCheckable = true
+                isChecked = key == "review"
+            }
+            chipIds[chip.id] = key
+            kindGroup.addView(chip)
+        }
+        root.addView(kindGroup)
+
+        val ratingGroup = com.google.android.material.chip.ChipGroup(ctx).apply {
+            isSingleSelection = true
+        }
+        val ratingIds = mutableMapOf<Int, Int>()
+        for (r in 1..5) {
+            val chip = com.google.android.material.chip.Chip(ctx).apply {
+                id = View.generateViewId()
+                text = "$r★"
+                isCheckable = true
+                isChecked = r == 5
+            }
+            ratingIds[chip.id] = r
+            ratingGroup.addView(chip)
+        }
+        root.addView(ratingGroup)
+
+        val til = com.google.android.material.textfield.TextInputLayout(ctx).apply {
+            hint = "Напиши отзыв, баг или идею…"
+            boxBackgroundMode = com.google.android.material.textfield.TextInputLayout.BOX_BACKGROUND_OUTLINE
+        }
+        val input = com.google.android.material.textfield.TextInputEditText(til.context).apply {
+            minLines = 3
+            maxLines = 6
+            setTextColor(ctx.getColor(R.color.text_primary))
+        }
+        til.addView(input)
+        root.addView(til)
+
+        val note = android.widget.TextView(ctx).apply {
+            text = "Анонимно: отправляются только текст, оценка и версия приложения."
+            textSize = 11f
+            setTextColor(ctx.getColor(R.color.text_secondary))
+            setPadding(0, (8 * d).toInt(), 0, 0)
+        }
+        root.addView(note)
+
+        val dialog = com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx)
+            .setTitle("Отправить отзыв")
+            .setView(root)
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Отправить", null)
+            .create()
+
+        dialog.show()
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)?.setOnClickListener { btn ->
+            val msg = input.text?.toString()?.trim().orEmpty()
+            if (msg.length < 3) {
+                til.error = "Минимум 3 символа"
+                return@setOnClickListener
+            }
+            til.error = null
+            btn.isEnabled = false
+            val kind = chipIds[kindGroup.checkedChipId] ?: "review"
+            val rating = ratingIds[ratingGroup.checkedChipId] ?: 0
+            viewLifecycleOwner.lifecycleScope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    TelemetryClient.sendFeedback(ctx, kind, rating, msg)
+                }
+                if (_binding == null) return@launch
+                res.onSuccess {
+                    Toast.makeText(ctx, "Спасибо! Отзыв отправлен", Toast.LENGTH_SHORT).show()
+                    dialog.dismiss()
+                }.onFailure { err ->
+                    btn.isEnabled = true
+                    Toast.makeText(ctx, "Не отправилось: ${err.message}", Toast.LENGTH_LONG).show()
+                }
+            }
         }
     }
 

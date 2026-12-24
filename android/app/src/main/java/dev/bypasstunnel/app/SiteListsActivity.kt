@@ -20,6 +20,8 @@ import org.json.JSONObject
 
 class SiteListsActivity : AppCompatActivity() {
     private lateinit var settingsStore: SettingsStore
+    private lateinit var tvAutoSaved: TextView
+    private var saveAction: (() -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -29,39 +31,74 @@ class SiteListsActivity : AppCompatActivity() {
         val mode = intent.getStringExtra(EXTRA_MODE) ?: MODE_FILTER
         val tvTitle = findViewById<TextView>(R.id.tvScreenTitle)
         val btnBack = findViewById<MaterialButton>(R.id.btnBack)
-        val btnSave = findViewById<MaterialButton>(R.id.btnSaveLists)
+        tvAutoSaved = findViewById(R.id.tvAutoSaved)
         val container = findViewById<LinearLayout>(R.id.listsContainer)
 
-        btnBack.setOnClickListener { finish() }
+        btnBack.setOnClickListener {
+            saveAction?.invoke()
+            finish()
+        }
 
         val s = settingsStore.load()
         when (mode) {
             MODE_AI -> {
                 tvTitle.text = "ИИ-список"
-                setupAiMode(container, btnSave, s)
+                setupAiMode(container, s)
             }
             MODE_DPI -> {
                 tvTitle.text = "Домены стратегий (DPI)"
-                setupDpiMode(container, btnSave, s)
+                setupDpiMode(container, s)
             }
             else -> {
                 tvTitle.text = "Чёрный / белый список"
-                setupFilterMode(container, btnSave, s)
+                setupFilterMode(container, s)
             }
         }
     }
 
-    private fun setupFilterMode(container: LinearLayout, btnSave: MaterialButton, s: AppSettings) {
+    override fun onPause() {
+        saveAction?.invoke()
+        super.onPause()
+    }
+
+    private fun markSaved(updated: AppSettings) {
+        settingsStore.save(updated)
+        runCatching {
+            val base = Core.getPolicyJSON(updated.routingMode)
+            Core.setPolicyJSON(updated.buildPolicyJson(base))
+        }
+        tvAutoSaved.text = "Сохранено ✓"
+        tvAutoSaved.setTextColor(getColor(R.color.accent_primary))
+    }
+
+    private fun setupFilterMode(container: LinearLayout, s: AppSettings) {
         var selectedBlApps = s.parsedBlacklistApps()
         var selectedWlApps = s.parsedWhitelistApps()
+        lateinit var swWhitelist: MaterialSwitch
+        lateinit var blDomains: DomainListView
+        lateinit var wlDomains: DomainListView
+
+        val saveNow = {
+            markSaved(
+                settingsStore.load().copy(
+                    filterMode = if (swWhitelist.isChecked) "whitelist" else "blacklist",
+                    blacklistDomains = blDomains.text,
+                    blacklistApps = selectedBlApps.joinToString(", "),
+                    whitelistDomains = wlDomains.text,
+                    whitelistApps = selectedWlApps.joinToString(", "),
+                )
+            )
+        }
+        saveAction = saveNow
 
         val swCard = makeCard()
         val swBody = makeCardBody(swCard)
-        val swWhitelist = MaterialSwitch(this).apply {
+        swWhitelist = MaterialSwitch(this).apply {
             text = "Режим «Белый список» (иначе «Чёрный»)"
             isChecked = s.filterMode == "whitelist"
             setTextColor(getColor(R.color.text_primary))
             textSize = 14f
+            setOnCheckedChangeListener { _, _ -> saveNow() }
         }
         swBody.addView(swWhitelist)
         container.addView(swCard, cardParams())
@@ -69,7 +106,7 @@ class SiteListsActivity : AppCompatActivity() {
         // Blacklist card
         val blCard = makeCard()
         val blBody = makeCardBody(blCard)
-        val blDomains = DomainListView(this, "Сайты мимо туннеля", s.blacklistDomains)
+        blDomains = DomainListView(this, "Сайты мимо туннеля", s.blacklistDomains) { saveNow() }
         val btnBlApps = makePickerButton("Приложения мимо туннеля (${selectedBlApps.size})") { btn ->
             AppPickerDialog.show(
                 this,
@@ -79,6 +116,7 @@ class SiteListsActivity : AppCompatActivity() {
             ) { picked ->
                 selectedBlApps = picked
                 btn.text = "Приложения мимо туннеля (${selectedBlApps.size})"
+                saveNow()
             }
         }
         blBody.addView(btnBlApps)
@@ -89,7 +127,7 @@ class SiteListsActivity : AppCompatActivity() {
         // Whitelist card
         val wlCard = makeCard()
         val wlBody = makeCardBody(wlCard)
-        val wlDomains = DomainListView(this, "Сайты через туннель", s.whitelistDomains)
+        wlDomains = DomainListView(this, "Сайты через туннель", s.whitelistDomains) { saveNow() }
         val btnWlApps = makePickerButton("Приложения через туннель (${selectedWlApps.size})") { btn ->
             AppPickerDialog.show(
                 this,
@@ -99,37 +137,34 @@ class SiteListsActivity : AppCompatActivity() {
             ) { picked ->
                 selectedWlApps = picked
                 btn.text = "Приложения через туннель (${selectedWlApps.size})"
+                saveNow()
             }
         }
         wlBody.addView(btnWlApps)
         wlBody.addView(spacer(10))
         wlBody.addView(wlDomains)
         container.addView(wlCard, cardParams())
-
-        btnSave.setOnClickListener {
-            val updated = settingsStore.load().copy(
-                filterMode = if (swWhitelist.isChecked) "whitelist" else "blacklist",
-                blacklistDomains = blDomains.text,
-                blacklistApps = selectedBlApps.joinToString(", "),
-                whitelistDomains = wlDomains.text,
-                whitelistApps = selectedWlApps.joinToString(", "),
-            )
-            settingsStore.save(updated)
-            val base = Core.getPolicyJSON(updated.routingMode)
-            runCatching { Core.setPolicyJSON(updated.buildPolicyJson(base)) }
-            Toast.makeText(this, "Списки сохранены", Toast.LENGTH_SHORT).show()
-            finish()
-        }
     }
 
-    private fun setupAiMode(container: LinearLayout, btnSave: MaterialButton, s: AppSettings) {
+    private fun setupAiMode(container: LinearLayout, s: AppSettings) {
         var selectedAiApps = s.parsedAiApps().toList()
+        lateinit var aiDomains: DomainListView
+
+        val saveNow = {
+            markSaved(
+                settingsStore.load().copy(
+                    aiDomains = aiDomains.text,
+                    aiApps = selectedAiApps.joinToString(", "),
+                )
+            )
+        }
+        saveAction = saveNow
 
         val card = makeCard()
         val body = makeCardBody(card)
 
         val tvInfo = TextView(this).apply {
-            text = "Только белый список. Домены ИИ идут напрямую через умный DNS; остальной трафик ИИ-приложений идёт через основной канал."
+            text = "Только белый список. Изменения сохраняются автоматически."
             setTextColor(getColor(R.color.text_secondary))
             textSize = 12f
         }
@@ -172,9 +207,10 @@ class SiteListsActivity : AppCompatActivity() {
             ) { picked ->
                 selectedAiApps = picked
                 btn.text = "ИИ-приложения (${selectedAiApps.size})"
+                saveNow()
             }
         }
-        val aiDomains = DomainListView(this, "Сайты ИИ", s.aiDomains)
+        aiDomains = DomainListView(this, "Сайты ИИ", s.aiDomains) { saveNow() }
 
         body.addView(tvInfo)
         body.addView(spacer(10))
@@ -184,58 +220,48 @@ class SiteListsActivity : AppCompatActivity() {
         body.addView(spacer(10))
         body.addView(aiDomains)
         container.addView(card, cardParams())
-
-        btnSave.setOnClickListener {
-            val updated = settingsStore.load().copy(
-                aiDomains = aiDomains.text,
-                aiApps = selectedAiApps.joinToString(", "),
-            )
-            settingsStore.save(updated)
-            val base = Core.getPolicyJSON(updated.routingMode)
-            runCatching { Core.setPolicyJSON(updated.buildPolicyJson(base)) }
-            Toast.makeText(this, "ИИ-список сохранён", Toast.LENGTH_SHORT).show()
-            finish()
-        }
     }
 
-    private fun setupDpiMode(container: LinearLayout, btnSave: MaterialButton, s: AppSettings) {
+    private fun setupDpiMode(container: LinearLayout, s: AppSettings) {
+        lateinit var ytDomains: DomainListView
+        lateinit var dcDomains: DomainListView
+        lateinit var extraDomains: DomainListView
+
+        val saveNow = {
+            markSaved(
+                settingsStore.load().copy(
+                    dpiYtDomains = ytDomains.text.ifBlank { AppSettings.DEFAULT_DPI_YT_DOMAINS },
+                    dpiDcDomains = dcDomains.text.ifBlank { AppSettings.DEFAULT_DPI_DC_DOMAINS },
+                    dpiExtraDomains = extraDomains.text,
+                )
+            )
+        }
+        saveAction = saveNow
+
         val ytCard = makeCard()
         val ytBody = makeCardBody(ytCard)
-        val ytDomains = DomainListView(this, "YouTube", s.dpiYtDomains)
+        ytDomains = DomainListView(this, "YouTube", s.dpiYtDomains) { saveNow() }
         ytBody.addView(ytDomains)
         container.addView(ytCard, cardParams())
 
         val dcCard = makeCard()
         val dcBody = makeCardBody(dcCard)
-        val dcDomains = DomainListView(this, "Discord", s.dpiDcDomains)
+        dcDomains = DomainListView(this, "Discord", s.dpiDcDomains) { saveNow() }
         dcBody.addView(dcDomains)
         container.addView(dcCard, cardParams())
 
         val extraCard = makeCard()
         val extraBody = makeCardBody(extraCard)
         val extraInfo = TextView(this).apply {
-            text = "Дополнительные домены для обхода через ciadpi (или AWG, если DPI выключен)."
+            text = "Дополнительные домены для обхода через ciadpi (или AWG, если DPI выключен). Изменения сохраняются автоматически."
             setTextColor(getColor(R.color.text_secondary))
             textSize = 12f
         }
-        val extraDomains = DomainListView(this, "Доп. домены стратегии", s.dpiExtraDomains)
+        extraDomains = DomainListView(this, "Доп. домены стратегии", s.dpiExtraDomains) { saveNow() }
         extraBody.addView(extraInfo)
         extraBody.addView(spacer(8))
         extraBody.addView(extraDomains)
         container.addView(extraCard, cardParams())
-
-        btnSave.setOnClickListener {
-            val updated = settingsStore.load().copy(
-                dpiYtDomains = ytDomains.text.ifBlank { AppSettings.DEFAULT_DPI_YT_DOMAINS },
-                dpiDcDomains = dcDomains.text.ifBlank { AppSettings.DEFAULT_DPI_DC_DOMAINS },
-                dpiExtraDomains = extraDomains.text,
-            )
-            settingsStore.save(updated)
-            val base = Core.getPolicyJSON(updated.routingMode)
-            runCatching { Core.setPolicyJSON(updated.buildPolicyJson(base)) }
-            Toast.makeText(this, "Домены стратегий сохранены", Toast.LENGTH_SHORT).show()
-            finish()
-        }
     }
 
     private fun makeCard(): MaterialCardView = MaterialCardView(this).apply {

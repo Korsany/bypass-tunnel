@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widgetToggleRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_widget_card"
+    android:gravity="center"
+    android:orientation="horizontal"
+    android:paddingHorizontal="12dp"
+    android:paddingVertical="8dp">
+
+    <ImageView
+        android:id="@+id/wToggleDot"
+        android:layout_width="10dp"
+        android:layout_height="10dp"
+        android:contentDescription="@null"
+        android:src="@drawable/bg_widget_dot_off" />
+
+    <TextView
+        android:id="@+id/wToggleBtn"
+        android:layout_width="0dp"
+        android:layout_height="34dp"
+        android:layout_marginStart="8dp"
+        android:layout_weight="1"
+        android:background="@drawable/bg_widget_btn_off"
+        android:gravity="center"
+        android:maxLines="1"
+        android:text="Включить"
+        android:textColor="#E8EEEC"
+        android:textSize="13sp"
+        android:textStyle="bold" />
+</LinearLayout>

@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
 import dev.bypasstunnel.app.databinding.ActivityMainBinding
 
 class MainActivity : AppCompatActivity() {
@@ -40,6 +41,8 @@ class MainActivity : AppCompatActivity() {
 
         if (savedInstanceState == null) {
             switchTab(HomeFragment())
+            UpdateChecker.checkAuto(this, lifecycleScope)
+            TelemetryClient.pingAsync(this)
         }
 
         binding.bottomNav.setOnItemSelectedListener { item ->

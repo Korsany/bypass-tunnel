@@ -9,7 +9,12 @@ import android.widget.TextView
 import com.google.android.material.button.MaterialButton
 
 /** Editable list of sites: input + "Add", one row per entry with a remove button. */
-class DomainListView(context: Context, private val title: String, initial: String) : LinearLayout(context) {
+class DomainListView(
+    context: Context,
+    private val title: String,
+    initial: String,
+    private val onChanged: (() -> Unit)? = null,
+) : LinearLayout(context) {
     private val items = LinkedHashSet<String>()
     private val header = TextView(context)
     private val rows = LinearLayout(context).apply { orientation = VERTICAL }
@@ -51,9 +56,15 @@ class DomainListView(context: Context, private val title: String, initial: Strin
     }
 
     private fun addFromInput() {
-        items.addAll(parse(input.text.toString()))
-        input.setText("")
-        render()
+        val added = parse(input.text.toString())
+        if (added.isNotEmpty()) {
+            items.addAll(added)
+            input.setText("")
+            render()
+            onChanged?.invoke()
+        } else {
+            input.setText("")
+        }
     }
 
     /** Accepts pasted links: https://Site.com/page becomes site.com. */
@@ -84,6 +95,7 @@ class DomainListView(context: Context, private val title: String, initial: Strin
                 setOnClickListener {
                     items.remove(domain)
                     render()
+                    onChanged?.invoke()
                 }
             })
             rows.addView(row)

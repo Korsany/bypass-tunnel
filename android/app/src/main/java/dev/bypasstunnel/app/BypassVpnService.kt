@@ -66,6 +66,7 @@ class BypassVpnService : VpnService() {
                 startJob?.cancel()
                 watchdogJob?.cancel()
                 _state.value = TunnelState.Connecting(profileName.ifBlank { "Подключение…" })
+                BypassWidgets.updateAll(this, _state.value)
                 startForeground(NOTIFICATION_ID, buildNotification(getString(R.string.status_connecting)))
                 startJob = scope.launch {
                     startAll(myGen, sourcePath, isZip, profileName)
@@ -78,6 +79,11 @@ class BypassVpnService : VpnService() {
     }
 
     private fun isStale(myGen: Long): Boolean = sessionGen.get() != myGen
+
+    private fun publishState(newState: TunnelState) {
+        _state.value = newState
+        BypassWidgets.updateAll(this, newState)
+    }
 
     private suspend fun startAll(myGen: Long, sourcePath: String?, isZip: Boolean, profileName: String) {
         try {
@@ -237,16 +243,19 @@ class BypassVpnService : VpnService() {
                 return
             }
             updateNotification("${getString(R.string.status_connected)}: $finalLabel")
-            _state.value = TunnelState.Connected(
-                label = finalLabel,
-                endpoint = resolvedEndpoint,
-                awgActive = awgActive,
-                dohActive = dohActive,
-                tgwsLink = tgwsLink,
-                dpiPreset = dpiActivePreset,
-                dpiAddr = dpiActiveAddr,
-                aiDns = Core.activeAIDNSProvider(),
+            publishState(
+                TunnelState.Connected(
+                    label = finalLabel,
+                    endpoint = resolvedEndpoint,
+                    awgActive = awgActive,
+                    dohActive = dohActive,
+                    tgwsLink = tgwsLink,
+                    dpiPreset = dpiActivePreset,
+                    dpiAddr = dpiActiveAddr,
+                    aiDns = Core.activeAIDNSProvider(),
+                )
             )
+            TelemetryClient.pingAsync(this)
 
             // Runtime watchdog: runs immediately in background (no UI delay) and periodically every 30s.
             if (awgActive && settings.awgAutoSelect) {
@@ -256,7 +265,7 @@ class BypassVpnService : VpnService() {
             if (isStale(myGen)) return
             watchdogJob?.cancel()
             runCatching { Core.stop() }
-            _state.value = TunnelState.Error(e.message ?: e.javaClass.simpleName)
+            publishState(TunnelState.Error(e.message ?: e.javaClass.simpleName))
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
@@ -335,15 +344,17 @@ class BypassVpnService : VpnService() {
                         profileStore.selectProfile(cand)
                         currentKey = "${cand.sourcePath}::${cand.name}"
                         updateNotification("${getString(R.string.status_connected)}: ${cand.displayName()}")
-                        _state.value = TunnelState.Connected(
-                            label = cand.displayName(),
-                            endpoint = ep,
-                            awgActive = true,
-                            dohActive = dohActive,
-                            tgwsLink = tgwsLink,
-                            dpiPreset = dpiPreset,
-                            dpiAddr = dpiAddr,
-                            aiDns = Core.activeAIDNSProvider(),
+                        publishState(
+                            TunnelState.Connected(
+                                label = cand.displayName(),
+                                endpoint = ep,
+                                awgActive = true,
+                                dohActive = dohActive,
+                                tgwsLink = tgwsLink,
+                                dpiPreset = dpiPreset,
+                                dpiAddr = dpiAddr,
+                                aiDns = Core.activeAIDNSProvider(),
+                            )
                         )
                     }.isSuccess
                     if (switched) break
@@ -449,7 +460,7 @@ class BypassVpnService : VpnService() {
         val stopGen = sessionGen.incrementAndGet()
         startJob?.cancel()
         watchdogJob?.cancel()
-        _state.value = TunnelState.Idle
+        publishState(TunnelState.Idle)
         stopForeground(STOP_FOREGROUND_REMOVE)
         scope.launch {
             if (!isStale(stopGen)) {
@@ -468,7 +479,7 @@ class BypassVpnService : VpnService() {
         sessionGen.incrementAndGet()
         startJob?.cancel()
         watchdogJob?.cancel()
-        _state.value = TunnelState.Idle
+        publishState(TunnelState.Idle)
         Thread { runCatching { Core.stop() } }.start()
         scope.cancel()
         super.onDestroy()
