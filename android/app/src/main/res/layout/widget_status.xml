@@ -11,8 +11,8 @@
 
     <ImageView
         android:id="@+id/wStatusDot"
-        android:layout_width="10dp"
-        android:layout_height="10dp"
+        android:layout_width="8dp"
+        android:layout_height="8dp"
         android:contentDescription="@null"
         android:src="@drawable/bg_widget_dot_off" />
 
@@ -33,30 +33,26 @@
             android:maxLines="1"
             android:text="Отключено"
             android:textColor="#E8EEEC"
-            android:textSize="14sp"
+            android:textSize="13sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/wStatusSub"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
+            android:layout_marginTop="1dp"
             android:ellipsize="end"
             android:maxLines="1"
             android:text="Bypass Tunnel"
-            android:textColor="#95A3A0"
+            android:textColor="#B3E8EEEC"
             android:textSize="11sp" />
     </LinearLayout>
 
-    <TextView
-        android:id="@+id/wStatusBtn"
-        android:layout_width="78dp"
-        android:layout_height="34dp"
-        android:background="@drawable/bg_widget_btn_off"
-        android:gravity="center"
-        android:maxLines="1"
-        android:text="Вкл"
-        android:textColor="#E8EEEC"
-        android:textSize="13sp"
-        android:textStyle="bold" />
+    <ImageView
+        android:id="@+id/wStatusSwitch"
+        android:layout_width="52dp"
+        android:layout_height="28dp"
+        android:contentDescription="Переключатель Bypass Tunnel"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_widget_switch_off" />
 </LinearLayout>

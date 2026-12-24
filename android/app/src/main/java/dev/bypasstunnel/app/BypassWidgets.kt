@@ -94,15 +94,9 @@ object BypassWidgets {
             R.id.wToggleDot,
             if (active) R.drawable.bg_widget_dot_on else R.drawable.bg_widget_dot_off,
         )
-        rv.setTextViewText(R.id.wToggleBtn, if (active) "Выключить" else "Включить")
-        rv.setInt(
-            R.id.wToggleBtn,
-            "setBackgroundResource",
-            if (active) R.drawable.bg_widget_btn_on else R.drawable.bg_widget_btn_off,
-        )
-        rv.setTextColor(
-            R.id.wToggleBtn,
-            Color.parseColor(if (active) "#0D1B1A" else "#E8EEEC"),
+        rv.setImageViewResource(
+            R.id.wToggleSwitch,
+            if (active) R.drawable.ic_widget_switch_on else R.drawable.ic_widget_switch_off,
         )
         rv.setOnClickPendingIntent(R.id.widgetToggleRoot, togglePendingIntent(context))
         return rv
@@ -117,16 +111,10 @@ object BypassWidgets {
             R.id.wStatusDot,
             if (active) R.drawable.bg_widget_dot_on else R.drawable.bg_widget_dot_off,
         )
-        rv.setInt(
-            R.id.wStatusBtn,
-            "setBackgroundResource",
-            if (active) R.drawable.bg_widget_btn_on else R.drawable.bg_widget_btn_off,
+        rv.setImageViewResource(
+            R.id.wStatusSwitch,
+            if (active) R.drawable.ic_widget_switch_on else R.drawable.ic_widget_switch_off,
         )
-        rv.setTextColor(
-            R.id.wStatusBtn,
-            Color.parseColor(if (active) "#0D1B1A" else "#E8EEEC"),
-        )
-        rv.setTextViewText(R.id.wStatusBtn, if (active) "Выкл" else "Вкл")
 
         when (state) {
             is TunnelState.Connected -> {
@@ -167,7 +155,7 @@ object BypassWidgets {
             }
         }
 
-        rv.setOnClickPendingIntent(R.id.wStatusBtn, togglePendingIntent(context))
+        rv.setOnClickPendingIntent(R.id.wStatusSwitch, togglePendingIntent(context))
         rv.setOnClickPendingIntent(R.id.wStatusTextBox, openAppPendingIntent(context))
         return rv
     }
