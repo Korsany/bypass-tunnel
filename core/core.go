@@ -528,7 +528,10 @@ func StartRouter(tunFD, mtu int, upstreamDNS string, protector Protector, appRes
 	aiResolver, aiErr := doh.NewAISwitcher(dohProtectFn)
 	var resolveAIFn func(ctx context.Context, query []byte) ([]byte, error)
 	if aiErr == nil && aiResolver != nil {
-		resolveAIFn = aiResolver.Resolve
+		resolveAIFn = doh.PlainThenDoH(tunnel.DialUDP, doh.GeoHidePlainServers, aiResolver.Resolve,
+			func(domain, source, result string) {
+				flowLogger.Add("dns", "", domain, source, "ai-answer", result)
+			})
 	}
 
 	eng, err := netstack.Start(netstack.Config{
