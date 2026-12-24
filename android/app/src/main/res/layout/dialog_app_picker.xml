@@ -39,8 +39,9 @@
         android:background="@color/divider" />
 
     <FrameLayout
+        android:id="@+id/flAppListWrap"
         android:layout_width="match_parent"
-        android:layout_height="380dp">
+        android:layout_height="280dp">
 
         <ListView
             android:id="@+id/lvApps"
@@ -91,25 +92,27 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="end"
+        android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="12dp"
+        android:paddingHorizontal="16dp"
         android:paddingVertical="6dp">
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnAppCancel"
-            style="@style/Widget.Material3.Button.TextButton"
-            android:layout_width="wrap_content"
-            android:layout_height="40dp"
-            android:text="Отмена"
-            android:textColor="@color/text_secondary" />
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Сохраняется автоматически"
+            android:textColor="@color/text_secondary"
+            android:textSize="12sp" />
 
         <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnAppSave"
+            android:id="@+id/btnAppDone"
             style="@style/Widget.Material3.Button.TextButton"
             android:layout_width="wrap_content"
             android:layout_height="40dp"
-            android:text="Сохранить"
-            android:textColor="@color/accent_primary" />
+            android:text="Готово"
+            android:textAllCaps="false"
+            android:textColor="@color/accent_primary"
+            android:textStyle="bold" />
     </LinearLayout>
 </LinearLayout>

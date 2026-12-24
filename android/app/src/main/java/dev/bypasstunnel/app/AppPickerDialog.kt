@@ -46,14 +46,20 @@ object AppPickerDialog {
         val lvApps = view.findViewById<ListView>(R.id.lvApps)
         val llLoading = view.findViewById<View>(R.id.llAppLoading)
         val tvEmpty = view.findViewById<TextView>(R.id.tvAppEmpty)
-        val btnCancel = view.findViewById<MaterialButton>(R.id.btnAppCancel)
-        val btnSave = view.findViewById<MaterialButton>(R.id.btnAppSave)
+        val flWrap = view.findViewById<View>(R.id.flAppListWrap)
+        val btnDone = view.findViewById<MaterialButton>(R.id.btnAppDone)
+
+        val maxListHeight = (context.resources.displayMetrics.heightPixels * 0.42f).toInt()
+        if (maxListHeight > 0) {
+            flWrap.layoutParams = flWrap.layoutParams.apply { height = maxListHeight }
+        }
 
         val pm = context.packageManager
         val selected = preselected.toMutableSet()
         val allApps = mutableListOf<AppItem>()
         val filtered = mutableListOf<AppItem>()
         var loaded = false
+        var dirty = false
 
         fun updateTitle() {
             tvTitle.text = if (loaded) "$title (${selected.size})" else "$title…"
@@ -118,8 +124,11 @@ object AppPickerDialog {
             if (!selected.add(item.pkg)) {
                 selected.remove(item.pkg)
             }
+            dirty = true
             updateTitle()
             adapter.notifyDataSetChanged()
+            // Save immediately so Back / tap-outside never discards user selection.
+            onSaved(selected.sorted())
         }
 
         etSearch.addTextChangedListener(object : TextWatcher {
@@ -134,11 +143,10 @@ object AppPickerDialog {
             .setView(view)
             .create()
 
-        btnCancel.setOnClickListener { dialog.dismiss() }
-        btnSave.setOnClickListener {
-            onSaved(selected.sorted())
-            dialog.dismiss()
+        dialog.setOnDismissListener {
+            if (dirty) onSaved(selected.sorted())
         }
+        btnDone.setOnClickListener { dialog.dismiss() }
 
         // Fast path: reuse cached metadata immediately if available.
         val existingCache = cachedApps
