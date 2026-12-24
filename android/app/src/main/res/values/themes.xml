@@ -4,16 +4,16 @@
         <item name="colorPrimary">@color/accent_primary</item>
         <item name="colorOnPrimary">@color/accent_on_primary</item>
         <item name="colorPrimaryContainer">@color/accent_primary_container</item>
-        <item name="colorOnPrimaryContainer">@color/accent_primary</item>
+        <item name="colorOnPrimaryContainer">@color/text_primary</item>
 
         <item name="colorSecondary">@color/accent_primary</item>
         <item name="colorOnSecondary">@color/accent_on_primary</item>
-        <item name="colorSecondaryContainer">@color/accent_primary_container</item>
-        <item name="colorOnSecondaryContainer">@color/accent_primary</item>
+        <item name="colorSecondaryContainer">@color/mono_light</item>
+        <item name="colorOnSecondaryContainer">@color/mono_ink</item>
 
-        <item name="colorTertiary">@color/status_ok</item>
+        <item name="colorTertiary">@color/mono_light</item>
         <item name="colorTertiaryContainer">@color/accent_primary_container</item>
-        <item name="colorOnTertiaryContainer">@color/accent_primary</item>
+        <item name="colorOnTertiaryContainer">@color/text_primary</item>
 
         <item name="android:colorBackground">@color/bg_surface</item>
         <item name="colorSurface">@color/bg_surface</item>
@@ -27,11 +27,20 @@
         <item name="colorOutlineVariant">@color/divider</item>
         <item name="colorError">@color/status_error</item>
 
-        <item name="android:statusBarColor">#0C1413</item>
-        <item name="android:navigationBarColor">#0A0F0E</item>
+        <item name="android:statusBarColor">#121212</item>
+        <item name="android:navigationBarColor">#121212</item>
     </style>
 
     <style name="Widget.BypassTunnel.NavIndicator" parent="Widget.Material3.BottomNavigationView.ActiveIndicator">
-        <item name="android:color">@color/accent_primary_container</item>
+        <item name="android:color">#262626</item>
+    </style>
+
+    <style name="Widget.BypassTunnel.MonoChip" parent="Widget.Material3.Chip.Filter">
+        <item name="chipBackgroundColor">@color/chip_bg_mono</item>
+        <item name="android:textColor">@color/chip_text_mono</item>
+        <item name="chipStrokeColor">#303030</item>
+        <item name="chipStrokeWidth">0dp</item>
+        <item name="checkedIconVisible">false</item>
+        <item name="chipCornerRadius">10dp</item>
     </style>
 </resources>

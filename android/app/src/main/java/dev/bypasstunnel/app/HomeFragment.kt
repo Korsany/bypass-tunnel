@@ -56,6 +56,9 @@ class HomeFragment : Fragment() {
         binding.tvModeBadge.setOnClickListener {
             (activity as? MainActivity)?.openTab(R.id.nav_auto)
         }
+        binding.btnOpenModules.setOnClickListener {
+            (activity as? MainActivity)?.openTab(R.id.nav_auto)
+        }
 
         binding.cardPickProfile.setOnClickListener {
             if (profiles.isEmpty()) {
@@ -171,15 +174,20 @@ class HomeFragment : Fragment() {
         if (profile == null) {
             binding.tvProfileName.text = "Профиль не выбран"
             binding.tvProfileMeta.text = "Нажми, чтобы импортировать или создать WARP"
-            binding.tvProfileMeta.visibility = View.VISIBLE
         } else {
             binding.tvProfileName.text = profile.displayName()
-            binding.tvProfileMeta.visibility = View.GONE
+            binding.tvProfileMeta.text = "Нажми, чтобы сменить или проверить пинг"
         }
     }
 
     private fun setDot(view: View, color: Int) {
         view.backgroundTintList = ColorStateList.valueOf(color)
+    }
+
+    private fun setPill(tv: android.widget.TextView, light: Boolean, text: String) {
+        tv.text = text
+        tv.setBackgroundResource(if (light) R.drawable.bg_mono_pill_light else R.drawable.bg_mono_pill_dark)
+        tv.setTextColor(if (light) 0xFF121212.toInt() else 0xFF9A9A9A.toInt())
     }
 
     private fun renderState(state: TunnelState) {
@@ -192,23 +200,22 @@ class HomeFragment : Fragment() {
             else -> "Smart"
         }
 
-        val modeHint = if (settings.filterMode == "whitelist") "Белый список" else "Чёрный список (*.ru)"
-        val appCount = if (settings.filterMode == "whitelist") {
-            settings.parsedWhitelistApps().size
-        } else {
-            settings.parsedBlacklistApps().size
+        val isWhitelist = settings.filterMode == "whitelist"
+        binding.tvSiteListsBadge.text = if (isWhitelist) "Белый список" else "Чёрный список"
+        val appCount = if (isWhitelist) settings.parsedWhitelistApps().size else settings.parsedBlacklistApps().size
+        binding.tvSiteListsDesc.text = buildString {
+            append(if (isWhitelist) "Только выбранные в туннеле" else "*.ru мимо туннеля")
+            if (appCount > 0) append(" • прилож.: $appCount")
         }
-        binding.tvSiteListsDesc.text = if (appCount > 0) "$modeHint • прилож.: $appCount" else modeHint
 
-        val activeColor = ctx.getColor(R.color.accent_primary)
-        val idleColor = ctx.getColor(R.color.text_secondary)
-        val dimColor = ctx.getColor(R.color.divider)
+        val inkColor = ctx.getColor(R.color.mono_ink)
+        val idleDot = 0xFF8A8A8A.toInt()
 
         when (state) {
             TunnelState.Idle -> {
-                setDot(binding.dotStatus, dimColor)
+                setDot(binding.dotStatus, idleDot)
                 binding.tvStatus.text = getString(R.string.status_idle)
-                binding.tvStatus.setTextColor(ctx.getColor(R.color.text_primary))
+                binding.tvStatus.setTextColor(inkColor)
                 binding.btnToggle.text = getString(R.string.action_connect)
                 binding.btnToggle.isEnabled = true
 
@@ -222,56 +229,39 @@ class HomeFragment : Fragment() {
                 binding.tvDetail.text = if (enabled.isEmpty()) {
                     "Все модули выключены — открой «Модули»"
                 } else {
-                    "Будет запущено: ${enabled.joinToString(" + ")}"
+                    "Запуск: ${enabled.joinToString(" · ")}"
                 }
 
-                // AI tile
-                setDot(binding.dotModAi, if (settings.enableAi) activeColor else dimColor)
-                binding.tvModAiState.text = if (settings.enableAi) "Готов" else "Выкл"
-                binding.tvModAiState.setTextColor(if (settings.enableAi) activeColor else idleColor)
-                binding.tvModAiDesc.text = if (settings.aiDnsMode == "manual" && settings.aiDnsProvider.isNotBlank()) {
-                    settings.aiDnsProvider
-                } else {
-                    "GeoHide / DoH"
-                }
+                binding.tvModAiState.text = if (settings.enableAi) {
+                    if (settings.aiDnsMode == "manual" && settings.aiDnsProvider.isNotBlank()) settings.aiDnsProvider else "GeoHide / DoH"
+                } else "Выкл"
 
-                // DPI tile
-                setDot(binding.dotModDpi, if (settings.enableDpi) activeColor else dimColor)
                 binding.tvModDpiState.text = if (settings.enableDpi) settings.dpiPresetOrArgs else "Выкл"
-                binding.tvModDpiState.setTextColor(if (settings.enableDpi) activeColor else idleColor)
-                binding.tvModDpiDesc.text = "ciadpi / AWG"
 
-                // AWG tile
-                setDot(binding.dotModAwg, if (settings.enableAwg || settings.enableDoh) activeColor else dimColor)
                 binding.tvModAwgState.text = when {
-                    settings.enableAwg && settings.enableDoh -> "VPN + DoH"
-                    settings.enableAwg -> "VPN"
+                    settings.enableAwg && settings.enableDoh -> "VPN + DoH\n${if (settings.awgAutoSelect) "Авто-пинг" else "Вручную"}"
+                    settings.enableAwg -> "VPN\n${if (settings.awgAutoSelect) "Авто-пинг" else "Вручную"}"
                     settings.enableDoh -> "DoH"
                     else -> "Выкл"
                 }
-                binding.tvModAwgState.setTextColor(if (settings.enableAwg || settings.enableDoh) activeColor else idleColor)
-                binding.tvModAwgDesc.text = if (settings.awgAutoSelect) "Автовыбор пинга" else "Ручной профиль"
 
-                // TG tile
-                setDot(binding.dotModTg, if (settings.enableTgws) activeColor else dimColor)
-                binding.tvModTgState.text = if (settings.enableTgws) "Вкл при старте" else "Выкл"
-                binding.tvModTgState.setTextColor(if (settings.enableTgws) activeColor else idleColor)
-                binding.tvModTgDesc.text = if (settings.tgwsCfWorkers.isNotBlank()) "WS + CF Worker" else "tg-ws-proxy"
+                setPill(binding.tvModTgState, settings.enableTgws, if (settings.enableTgws) "Вкл при старте" else "Выкл")
+                binding.tvModTgDesc.text = if (settings.tgwsCfWorkers.isNotBlank()) "WS + CF Worker" else "Работает отдельно от VPN"
             }
 
             is TunnelState.Connecting -> {
-                setDot(binding.dotStatus, activeColor)
+                setDot(binding.dotStatus, inkColor)
                 binding.tvStatus.text = getString(R.string.status_connecting)
-                binding.tvStatus.setTextColor(activeColor)
+                binding.tvStatus.setTextColor(inkColor)
                 binding.tvDetail.text = state.label
                 binding.btnToggle.text = getString(R.string.action_disconnect)
                 binding.btnToggle.isEnabled = true
             }
 
             is TunnelState.Connected -> {
-                setDot(binding.dotStatus, activeColor)
+                setDot(binding.dotStatus, inkColor)
                 binding.tvStatus.text = getString(R.string.status_connected)
-                binding.tvStatus.setTextColor(activeColor)
+                binding.tvStatus.setTextColor(inkColor)
                 binding.tvDetail.text = buildString {
                     append(state.label)
                     if (state.endpoint.isNotBlank()) append(" • ${state.endpoint}")
@@ -285,37 +275,20 @@ class HomeFragment : Fragment() {
                 binding.btnToggle.text = getString(R.string.action_disconnect)
                 binding.btnToggle.isEnabled = true
 
-                // AI tile
                 val liveAiDns = Core.activeAIDNSProvider().ifBlank { state.aiDns }.ifBlank { "авто" }
-                setDot(binding.dotModAi, if (settings.enableAi) activeColor else dimColor)
-                binding.tvModAiState.text = if (settings.enableAi) "Активен" else "Выкл"
-                binding.tvModAiState.setTextColor(if (settings.enableAi) activeColor else idleColor)
-                binding.tvModAiDesc.text = if (settings.enableAi) liveAiDns else "Отключён"
+                binding.tvModAiState.text = if (settings.enableAi) liveAiDns else "Выкл"
 
-                // DPI tile
-                val dpiOn = state.dpiPreset.isNotBlank()
-                setDot(binding.dotModDpi, if (dpiOn) activeColor else dimColor)
-                binding.tvModDpiState.text = if (dpiOn) "Вкл" else "Через AWG"
-                binding.tvModDpiState.setTextColor(if (dpiOn) activeColor else idleColor)
-                binding.tvModDpiDesc.text = if (dpiOn) state.dpiPreset else "ciadpi выключен"
+                binding.tvModDpiState.text = if (state.dpiPreset.isNotBlank()) state.dpiPreset else "Через AWG"
 
-                // AWG tile
-                val awgLabel = when {
-                    state.awgActive && state.dohActive -> "VPN + DoH"
-                    state.awgActive -> "VPN"
+                binding.tvModAwgState.text = when {
+                    state.awgActive && state.dohActive -> "VPN + DoH\n${state.endpoint}"
+                    state.awgActive -> "VPN\n${state.endpoint}"
                     state.dohActive -> "DoH"
                     else -> "Выкл"
                 }
-                setDot(binding.dotModAwg, if (state.awgActive || state.dohActive) activeColor else dimColor)
-                binding.tvModAwgState.text = awgLabel
-                binding.tvModAwgState.setTextColor(if (state.awgActive || state.dohActive) activeColor else idleColor)
-                binding.tvModAwgDesc.text = if (state.awgActive) state.endpoint else "Без VPN"
 
-                // TG tile
                 val tgOn = state.tgwsLink.isNotBlank()
-                setDot(binding.dotModTg, if (tgOn) activeColor else dimColor)
-                binding.tvModTgState.text = if (tgOn) "Открыть →" else "Выкл"
-                binding.tvModTgState.setTextColor(if (tgOn) activeColor else idleColor)
+                setPill(binding.tvModTgState, tgOn, if (tgOn) "Открыть →" else "Выкл")
                 binding.tvModTgDesc.text = if (tgOn) settings.tgwsAddr else "Нажми, чтобы включить"
                 clearError()
             }
@@ -323,7 +296,7 @@ class HomeFragment : Fragment() {
             is TunnelState.Error -> {
                 setDot(binding.dotStatus, ctx.getColor(R.color.status_error))
                 binding.tvStatus.text = getString(R.string.status_idle)
-                binding.tvStatus.setTextColor(ctx.getColor(R.color.text_primary))
+                binding.tvStatus.setTextColor(inkColor)
                 binding.btnToggle.text = getString(R.string.action_connect)
                 binding.btnToggle.isEnabled = true
                 showError(state.message)

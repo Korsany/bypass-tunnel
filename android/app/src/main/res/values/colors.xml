@@ -1,20 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Unified solid dark charcoal + muted teal palette (no purple accents) -->
-    <color name="bg_surface">#121615</color>
-    <color name="bg_card">#1A201F</color>
-    <color name="bg_card_elevated">#212927</color>
-    <color name="bg_nav">#101413</color>
-    <color name="divider">#2A3331</color>
+    <!-- Pure matte monochrome palette inspired by dark bento reference -->
+    <color name="bg_surface">#121212</color>
+    <color name="bg_card">#1E1E1E</color>
+    <color name="bg_card_elevated">#272727</color>
+    <color name="bg_nav">#121212</color>
+    <color name="divider">#2A2A2A</color>
 
-    <color name="accent_primary">#78C6BE</color>
-    <color name="accent_primary_container">#1E3835</color>
-    <color name="accent_on_primary">#0D1B1A</color>
+    <color name="mono_light">#E2E2E2</color>
+    <color name="mono_light_muted">#5C5C5C</color>
+    <color name="mono_ink">#121212</color>
+    <color name="mono_circle">#262626</color>
 
-    <color name="text_primary">#E8EEEC</color>
-    <color name="text_secondary">#95A3A0</color>
+    <color name="accent_primary">#E2E2E2</color>
+    <color name="accent_primary_container">#2A2A2A</color>
+    <color name="accent_on_primary">#121212</color>
 
-    <color name="status_active">#78C6BE</color>
-    <color name="status_ok">#66BB6A</color>
+    <color name="text_primary">#F2F2F2</color>
+    <color name="text_secondary">#8F8F8F</color>
+
+    <color name="status_active">#E2E2E2</color>
+    <color name="status_ok">#E2E2E2</color>
     <color name="status_error">#E57373</color>
 </resources>

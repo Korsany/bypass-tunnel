@@ -33,11 +33,11 @@
 
             <ImageButton
                 android:id="@+id/btnMenu"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
                 android:background="@drawable/bg_glass_icon_btn"
                 android:contentDescription="Меню"
-                android:padding="8dp"
+                android:padding="10dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_menu" />
         </LinearLayout>
@@ -46,7 +46,7 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
+            android:layout_marginTop="16dp"
             android:background="@drawable/bg_glass_card"
             android:orientation="vertical"
             android:padding="16dp">
@@ -69,21 +69,21 @@
 
                 <com.google.android.material.chip.Chip
                     android:id="@+id/chipSmart"
-                    style="@style/Widget.Material3.Chip.Filter"
+                    style="@style/Widget.BypassTunnel.MonoChip"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="Smart" />
 
                 <com.google.android.material.chip.Chip
                     android:id="@+id/chipAwgAll"
-                    style="@style/Widget.Material3.Chip.Filter"
+                    style="@style/Widget.BypassTunnel.MonoChip"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="AWG All" />
 
                 <com.google.android.material.chip.Chip
                     android:id="@+id/chipDpiOnly"
-                    style="@style/Widget.Material3.Chip.Filter"
+                    style="@style/Widget.BypassTunnel.MonoChip"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="DPI Only" />

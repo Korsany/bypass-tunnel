@@ -20,8 +20,8 @@ android {
         applicationId = "dev.bypasstunnel.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 12
-        versionName = "1.3.0-ui"
+        versionCode = 13
+        versionName = "1.3.0-mono"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

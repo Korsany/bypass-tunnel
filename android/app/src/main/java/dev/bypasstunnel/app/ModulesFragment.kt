@@ -107,6 +107,23 @@ class ModulesFragment : Fragment() {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
+            val pill = TextView(ctx).apply {
+                text = when {
+                    !hasSwitch -> "Правила"
+                    checked -> "Вкл"
+                    else -> "Выкл"
+                }
+                textSize = 10f
+                setTypeface(typeface, Typeface.BOLD)
+                setBackgroundResource(if (!hasSwitch || checked) R.drawable.bg_mono_pill_light else R.drawable.bg_mono_pill_dark)
+                setTextColor(if (!hasSwitch || checked) 0xFF121212.toInt() else 0xFF9A9A9A.toInt())
+                setPadding(dp(10), dp(3), dp(10), dp(3))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { bottomMargin = dp(6) }
+            }
+            titleCol.addView(pill)
             titleCol.addView(TextView(ctx).apply {
                 text = title
                 textSize = 15f
@@ -128,6 +145,9 @@ class ModulesFragment : Fragment() {
                 topRow.addView(MaterialSwitch(ctx).apply {
                     isChecked = checked
                     setOnCheckedChangeListener { _, isChecked ->
+                        pill.text = if (isChecked) "Вкл" else "Выкл"
+                        pill.setBackgroundResource(if (isChecked) R.drawable.bg_mono_pill_light else R.drawable.bg_mono_pill_dark)
+                        pill.setTextColor(if (isChecked) 0xFF121212.toInt() else 0xFF9A9A9A.toInt())
                         onToggle?.invoke(isChecked)
                         // Re-apply policy live for AI/DPI switches when running.
                         if (BypassVpnService.state.value is TunnelState.Connected) {
@@ -141,7 +161,7 @@ class ModulesFragment : Fragment() {
 
             // Divider + "Настроить ›" footer
             card.addView(View(ctx).apply {
-                setBackgroundColor(0x18FFFFFF)
+                setBackgroundColor(0x16FFFFFF)
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     dp(1),
@@ -159,7 +179,7 @@ class ModulesFragment : Fragment() {
                 text = "Настроить"
                 textSize = 13f
                 setTypeface(typeface, Typeface.BOLD)
-                setTextColor(ctx.getColor(R.color.accent_primary))
+                setTextColor(ctx.getColor(R.color.text_primary))
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             })
             footer.addView(ImageView(ctx).apply {

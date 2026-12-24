@@ -3,7 +3,7 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/bg_app_gradient"
+    android:background="@color/bg_surface"
     android:orientation="vertical">
 
     <FrameLayout
@@ -15,16 +15,16 @@
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"
-        android:background="#22FFFFFF" />
+        android:background="#1F1F1F" />
 
     <com.google.android.material.bottomnavigation.BottomNavigationView
         android:id="@+id/bottomNav"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="#D90D1211"
+        android:background="#121212"
         app:itemActiveIndicatorStyle="@style/Widget.BypassTunnel.NavIndicator"
-        app:itemIconTint="@color/nav_item_tint"
-        app:itemTextColor="@color/nav_item_tint"
+        app:itemIconTint="@color/nav_item_mono"
+        app:itemTextColor="@color/nav_item_mono"
         app:labelVisibilityMode="labeled"
         app:menu="@menu/bottom_nav" />
 </LinearLayout>
