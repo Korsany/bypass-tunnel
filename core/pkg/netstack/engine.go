@@ -486,7 +486,7 @@ func (e *Engine) serveTCP(clientConn net.Conn, id stack.TransportEndpointID) {
 	}
 
 	if dialErr != nil {
-		e.logger.Add("tcp", app, domain, dstStr, actualRoute, actualReason+":err")
+		e.logger.Add("tcp", app, domain, dstStr, actualRoute, actualReason+":"+shortErr(dialErr))
 		return
 	}
 	defer upstream.Close()
@@ -530,6 +530,13 @@ func (e *Engine) serveDNS(clientConn *gonet.UDPConn, id stack.TransportEndpointI
 	domain := ParseDNSQueryDomain(query)
 	app := e.resolveApp(unix.IPPROTO_UDP, id.RemoteAddress, id.RemotePort, id.LocalAddress, id.LocalPort)
 
+	// Serve repeated bursts (e.g. s.youtube.com) directly from short-lived response cache.
+	if cached := e.dnsCache.GetDNSResponse(query); cached != nil {
+		_ = clientConn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+		_, _ = clientConn.Write(cached)
+		return
+	}
+
 	pol := e.cfg.Policy()
 	caps := e.cfg.Caps()
 	isAI := pol.IsAIDomain(domain)
@@ -537,44 +544,114 @@ func (e *Engine) serveDNS(clientConn *gonet.UDPConn, id stack.TransportEndpointI
 	// AI domains use dedicated smart DNS ONLY; never assign it to other domains
 	// and never silently substitute normal DNS on failure.
 	if isAI && e.cfg.ResolveAIDNS != nil {
-		ctx, cancel := context.WithTimeout(e.ctx, 5*time.Second)
+		ctx, cancel := context.WithTimeout(e.ctx, 6*time.Second)
 		resp, err := e.cfg.ResolveAIDNS(ctx, query)
 		cancel()
 		if err != nil {
 			e.dnsCache.MarkAIFailed(domain, 60*time.Second)
-			e.logger.Add("dns", app, domain, "ai-dns", "ai-doh", "ai-dns-fail")
+			e.logger.Add("dns", app, domain, "ai-dns", "ai-doh", "ai-dns-fail:"+shortErr(err))
 			return
 		}
 		e.dnsCache.ClearAIFailed(domain)
 		e.dnsCache.RecordDNSResponse(resp)
+		e.dnsCache.PutDNSResponse(query, resp, 60*time.Second)
 		e.logger.Add("dns", app, domain, "ai-dns", "ai-doh", "ai")
 		_ = clientConn.SetWriteDeadline(time.Now().Add(2 * time.Second))
 		_, _ = clientConn.Write(resp)
 		return
 	}
 
-	// Non-AI domains: normal DoH stub when running, else protected direct UDP.
+	// Non-AI DNS: route through AWG first (per user requirement), else local DoH, else direct protected UDP.
 	upstreamAddr := e.cfg.UpstreamDNS
+	var resp []byte
 	route := "dns-direct"
 	reason := "normal"
-	if caps.DoHEnabled && e.cfg.DoHAddr != nil {
+
+	if caps.AWGEnabled && e.cfg.DialUDPAWG != nil {
+		route = "awg-dns"
+		resp, err = e.exchangeDNSViaAWG(query, upstreamAddr)
+	} else if caps.DoHEnabled && e.cfg.DoHAddr != nil {
 		if addr := e.cfg.DoHAddr(); addr != "" {
 			upstreamAddr = addr
 			route = "doh"
 		}
+		resp, err = e.exchangeDNS(query, upstreamAddr, route == "doh")
+	} else {
+		resp, err = e.exchangeDNS(query, upstreamAddr, false)
 	}
 
-	resp, err := e.exchangeDNS(query, upstreamAddr, route == "doh")
 	if err != nil {
-		e.logger.Add("dns", app, domain, upstreamAddr, route, reason+":err")
+		e.logger.Add("dns", app, domain, upstreamAddr, route, reason+":"+shortErr(err))
 		return
 	}
 
 	e.dnsCache.RecordDNSResponse(resp)
+	e.dnsCache.PutDNSResponse(query, resp, 60*time.Second)
 	e.logger.Add("dns", app, domain, upstreamAddr, route, reason)
 
 	_ = clientConn.SetWriteDeadline(time.Now().Add(2 * time.Second))
 	_, _ = clientConn.Write(resp)
+}
+
+func (e *Engine) exchangeDNSViaAWG(query []byte, addr string) ([]byte, error) {
+	ap, err := netip.ParseAddrPort(addr)
+	if err != nil {
+		ap = netip.MustParseAddrPort("1.1.1.1:53")
+	}
+	pc, err := e.cfg.DialUDPAWG(ap)
+	if err != nil {
+		return nil, err
+	}
+	defer pc.Close()
+
+	_ = pc.SetDeadline(time.Now().Add(4 * time.Second))
+	raddr := net.UDPAddrFromAddrPort(ap)
+	if _, err := pc.WriteTo(query, raddr); err != nil {
+		return nil, err
+	}
+	resp := make([]byte, 4096)
+	n, _, err := pc.ReadFrom(resp)
+	if err != nil {
+		return nil, err
+	}
+	return resp[:n], nil
+}
+
+func shortErr(err error) string {
+	if err == nil {
+		return "ok"
+	}
+	s := err.Error()
+	switch {
+	case errors.Is(err, context.DeadlineExceeded) || containsAny(s, "timeout", "deadline"):
+		return "timeout"
+	case containsAny(s, "connection refused", "refused"):
+		return "refused"
+	case containsAny(s, "reset by peer", "reset"):
+		return "reset"
+	case containsAny(s, "network is unreachable", "unreachable"):
+		return "unreach"
+	case containsAny(s, "EOF"):
+		return "eof"
+	default:
+		if len(s) > 20 {
+			return s[:20]
+		}
+		return s
+	}
+}
+
+func containsAny(s string, subs ...string) bool {
+	for _, sub := range subs {
+		if len(s) >= len(sub) {
+			for i := 0; i+len(sub) <= len(s); i++ {
+				if s[i:i+len(sub)] == sub {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func (e *Engine) exchangeDNS(query []byte, addr string, isLocalLoopback bool) ([]byte, error) {

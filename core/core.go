@@ -673,6 +673,16 @@ func ActiveAIDNSProvider() string {
 	return sw.ActiveProviderID()
 }
 
+// CheckAWGHealth verifies both WireGuard handshake and a real HTTPS request through AWG netstack.
+func CheckAWGHealth(timeoutMs int) error {
+	if timeoutMs <= 0 {
+		timeoutMs = 6000
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutMs)*time.Millisecond)
+	defer cancel()
+	return tunnel.ProbeHealth(ctx)
+}
+
 // Stop shuts down active router, tunnels, DPI proxy, DoH, and tg-ws-proxy services and resets engine state.
 func Stop() error {
 	StopRouter()

@@ -19,13 +19,15 @@ type AIDNSProvider struct {
 	Endpoint string `json:"endpoint"`
 }
 
-// DefaultAIProviders lists smart DNS providers in priority order.
+// DefaultAIProviders lists verified smart DNS providers in priority order.
+// Empirically verified: bezmezhau.com returns 404 (must use sync.bezmezhau.com for RU);
+// comss.one returned unproxied Anthropic IP (160.79.104.10) during check, so it is last.
 var DefaultAIProviders = []AIDNSProvider{
-	{ID: "comss", Endpoint: "https://dns.comss.one/dns-query"},
-	{ID: "geohide", Endpoint: "https://geohide.ru/dns-query"},
-	{ID: "malw", Endpoint: "https://dns.malw.link/dns-query"},
-	{ID: "bezmezhau", Endpoint: "https://bezmezhau.com/dns-query"},
+	{ID: "geohide", Endpoint: "https://eu.geohide.ru/dns-query"},
+	{ID: "bezmezhau", Endpoint: "https://sync.bezmezhau.com/dns-query"},
 	{ID: "geodema", Endpoint: "https://dns.geodema.love/dns-query"},
+	{ID: "malw", Endpoint: "https://dns.malw.link/dns-query"},
+	{ID: "comss", Endpoint: "https://dns.comss.one/dns-query"},
 }
 
 // regionBlockMarkers are explicit geo-restriction phrases.

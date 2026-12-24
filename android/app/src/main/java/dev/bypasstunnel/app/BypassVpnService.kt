@@ -15,11 +15,14 @@ import core.Core
 import core.Protector
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.File
@@ -42,6 +45,7 @@ sealed interface TunnelState {
 
 class BypassVpnService : VpnService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var watchdogJob: Job? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -68,10 +72,17 @@ class BypassVpnService : VpnService() {
 
     private fun startAll(sourcePath: String?, isZip: Boolean, profileName: String) {
         try {
+            watchdogJob?.cancel()
             runCatching { Core.stop() }
             val settingsStore = SettingsStore(this)
             val settings = settingsStore.load()
             val protector = Protector { fd -> protect(fd.toInt()) }
+
+            // Check per-network cached verified ciadpi strategies (Stage 4).
+            val netKey = DpiNetworkCache.currentNetworkKey(this)
+            val cachedYtDpi = DpiNetworkCache.getStrategy(settingsStore, netKey, "youtube")
+            val cachedDcDpi = DpiNetworkCache.getStrategy(settingsStore, netKey, "discord")
+            val hasCachedDpi = cachedYtDpi.isNotBlank() || cachedDcDpi.isNotBlank()
 
             // Apply routing policy first (including global blacklist/whitelist and AI lists).
             val basePolicyJson = if (settings.routingMode == "custom" && settings.customPolicyJson.isNotBlank()) {
@@ -79,7 +90,11 @@ class BypassVpnService : VpnService() {
             } else {
                 Core.getPolicyJSON(settings.routingMode)
             }
-            val policyJson = settings.buildPolicyJson(basePolicyJson)
+            val policyJson = applyCachedDpiToPolicy(
+                settings.buildPolicyJson(basePolicyJson),
+                cachedYtDpi,
+                cachedDcDpi,
+            )
             Core.setPolicyJSON(policyJson)
 
             val label = if (settings.enableAwg && profileName.isNotBlank()) profileName else settings.routingMode
@@ -100,8 +115,14 @@ class BypassVpnService : VpnService() {
 
             var dpiActivePreset = ""
             var dpiActiveAddr = ""
-            if (settings.enableDpi) {
-                Core.startDPI(settings.dpiAddr, settings.dpiPresetOrArgs, cacheDir.absolutePath, protector)
+            val dpiPresetToStart = when {
+                cachedYtDpi.isNotBlank() -> cachedYtDpi
+                cachedDcDpi.isNotBlank() -> cachedDcDpi
+                settings.enableDpi -> settings.dpiPresetOrArgs
+                else -> ""
+            }
+            if (dpiPresetToStart.isNotBlank() && (settings.enableDpi || hasCachedDpi)) {
+                Core.startDPI(settings.dpiAddr, dpiPresetToStart, cacheDir.absolutePath, protector)
                 dpiActivePreset = Core.dpiActivePreset()
                 dpiActiveAddr = Core.dpiListenAddr()
             }
@@ -110,6 +131,7 @@ class BypassVpnService : VpnService() {
             var awgActive = false
             var resolvedEndpoint = ""
             var activeProfileLabel = profileName
+            var activeProfile: AwgProfile? = null
             var mtu = DEFAULT_MTU
             var upstreamDns = "1.1.1.1:53"
 
@@ -132,41 +154,19 @@ class BypassVpnService : VpnService() {
                 var lastErr: Exception? = null
                 for (cand in candidates) {
                     try {
-                        val file = File(cand.sourcePath)
-                        if (!file.exists()) continue
-                        val confText = if (cand.isZip) null else file.readText()
-                        val infoJson = if (cand.isZip) {
-                            Core.readProfileFromZip(cand.sourcePath, cand.name)
-                        } else {
-                            Core.parseAwgConfigJSON(cand.name, confText!!)
+                        val started = startSingleAwgProfile(cand, protector)
+                        if (settings.awgAutoSelect && candidates.size > 1) {
+                            // Verify both WireGuard handshake and a real HTTPS GET through AWG.
+                            Core.checkAWGHealth(7000)
                         }
-                        val info = JSONObject(infoJson)
-                        val rawEndpoint = info.getString("endpoint")
-                        val ep = resolveEndpointSafe(rawEndpoint)
-                        val candMtu = info.optInt("mtu", 0).let { if (it in 576..9000) it else DEFAULT_MTU }
-                        var candDns = "1.1.1.1:53"
-                        val dns = info.optJSONArray("dns")
-                        if (dns != null && dns.length() > 0) {
-                            val firstDns = dns.optString(0).trim()
-                            if (firstDns.isNotEmpty()) {
-                                candDns = if (firstDns.contains(':')) "[$firstDns]:53" else "$firstDns:53"
-                            }
-                        }
-
-                        if (cand.isZip) {
-                            Core.startAWGNetstackFromZip(cand.sourcePath, cand.name, ep, protector)
-                        } else {
-                            Core.startAWGNetstack(cand.name, confText!!, ep, protector)
-                        }
-                        if (Core.isRunning()) {
-                            awgActive = true
-                            resolvedEndpoint = ep
-                            mtu = candMtu
-                            upstreamDns = candDns
-                            activeProfileLabel = cand.displayName()
-                            profileStore.selectProfile(cand)
-                            break
-                        }
+                        awgActive = true
+                        resolvedEndpoint = started.first
+                        mtu = started.second
+                        upstreamDns = started.third
+                        activeProfileLabel = cand.displayName()
+                        activeProfile = cand
+                        profileStore.selectProfile(cand)
+                        break
                     } catch (e: Exception) {
                         lastErr = e
                         if (!settings.awgAutoSelect) throw e
@@ -181,7 +181,7 @@ class BypassVpnService : VpnService() {
 
             // Establish a single Android TUN interface feeding our unified gVisor router.
             val builder = Builder()
-                .setSession(profileName.ifBlank { "Bypass Tunnel" })
+                .setSession(activeProfileLabel.ifBlank { "Bypass Tunnel" })
                 .setMtu(mtu)
                 .setBlocking(true)
                 .addAddress("10.0.0.2", 24)
@@ -193,7 +193,6 @@ class BypassVpnService : VpnService() {
 
             // Stage 2: Exclude blacklisted apps via addDisallowedApplication,
             // EXCEPT apps in the AI list (they MUST go through TUN for smart AI DNS).
-            // In whitelist mode with domains (or always when AI apps need smart DNS), route all traffic into TUN.
             if (settings.filterMode != "whitelist") {
                 val aiApps = settings.parsedAiApps()
                 for (pkg in settings.parsedBlacklistApps()) {
@@ -224,12 +223,114 @@ class BypassVpnService : VpnService() {
                 dpiPreset = dpiActivePreset,
                 dpiAddr = dpiActiveAddr,
             )
+
+            // Runtime watchdog: verify AWG handshake + real HTTPS periodically and auto-switch on failure.
+            if (awgActive && settings.awgAutoSelect) {
+                startAwgWatchdog(protector, activeProfile, dohActive, tgwsLink, dpiActivePreset, dpiActiveAddr)
+            }
         } catch (e: Exception) {
+            watchdogJob?.cancel()
             runCatching { Core.stop() }
             _state.value = TunnelState.Error(e.message ?: e.javaClass.simpleName)
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
+    }
+
+    private fun startSingleAwgProfile(cand: AwgProfile, protector: Protector): Triple<String, Int, String> {
+        val file = File(cand.sourcePath)
+        if (!file.exists()) error("Файл профиля не найден: ${cand.sourcePath}")
+        val confText = if (cand.isZip) null else file.readText()
+        val infoJson = if (cand.isZip) {
+            Core.readProfileFromZip(cand.sourcePath, cand.name)
+        } else {
+            Core.parseAwgConfigJSON(cand.name, confText!!)
+        }
+        val info = JSONObject(infoJson)
+        val ep = resolveEndpointSafe(info.getString("endpoint"))
+        val candMtu = info.optInt("mtu", 0).let { if (it in 576..9000) it else DEFAULT_MTU }
+        var candDns = "1.1.1.1:53"
+        val dns = info.optJSONArray("dns")
+        if (dns != null && dns.length() > 0) {
+            val firstDns = dns.optString(0).trim()
+            if (firstDns.isNotEmpty()) {
+                candDns = if (firstDns.contains(':')) "[$firstDns]:53" else "$firstDns:53"
+            }
+        }
+        if (cand.isZip) {
+            Core.startAWGNetstackFromZip(cand.sourcePath, cand.name, ep, protector)
+        } else {
+            Core.startAWGNetstack(cand.name, confText!!, ep, protector)
+        }
+        if (!Core.isRunning()) error("AWG не запустился: ${cand.displayName()}")
+        return Triple(ep, candMtu, candDns)
+    }
+
+    private fun startAwgWatchdog(
+        protector: Protector,
+        initialProfile: AwgProfile?,
+        dohActive: Boolean,
+        tgwsLink: String,
+        dpiPreset: String,
+        dpiAddr: String,
+    ) {
+        watchdogJob?.cancel()
+        watchdogJob = scope.launch {
+            var currentKey = initialProfile?.let { "${it.sourcePath}::${it.name}" }
+            var failures = 0
+            while (isActive && Core.isRouterRunning()) {
+                delay(30_000)
+                if (!isActive || !Core.isRouterRunning()) break
+                val ok = runCatching { Core.checkAWGHealth(6000) }.isSuccess
+                if (ok) {
+                    failures = 0
+                    continue
+                }
+                failures++
+                if (failures < 2) continue
+                failures = 0
+
+                val profileStore = ProfileStore(this@BypassVpnService)
+                val all = profileStore.listAll()
+                val nextCandidates = all.filter { "${it.sourcePath}::${it.name}" != currentKey }
+                for (cand in nextCandidates) {
+                    if (!isActive || !Core.isRouterRunning()) break
+                    val switched = runCatching {
+                        val (ep, _, _) = startSingleAwgProfile(cand, protector)
+                        Core.checkAWGHealth(7000)
+                        profileStore.selectProfile(cand)
+                        currentKey = "${cand.sourcePath}::${cand.name}"
+                        updateNotification("${getString(R.string.status_connected)}: ${cand.displayName()}")
+                        _state.value = TunnelState.Connected(
+                            label = cand.displayName(),
+                            endpoint = ep,
+                            awgActive = true,
+                            dohActive = dohActive,
+                            tgwsLink = tgwsLink,
+                            dpiPreset = dpiPreset,
+                            dpiAddr = dpiAddr,
+                        )
+                    }.isSuccess
+                    if (switched) break
+                }
+            }
+        }
+    }
+
+    private fun applyCachedDpiToPolicy(policyJson: String, ytPreset: String, dcPreset: String): String {
+        if (ytPreset.isBlank() && dcPreset.isBlank()) return policyJson
+        return runCatching {
+            val obj = JSONObject(policyJson)
+            val services = obj.optJSONArray("services") ?: return policyJson
+            for (i in 0 until services.length()) {
+                val svc = services.getJSONObject(i)
+                when (svc.optString("id")) {
+                    "youtube" -> if (ytPreset.isNotBlank()) svc.put("action", "dpi")
+                    "discord" -> if (dcPreset.isNotBlank()) svc.put("action", "dpi")
+                }
+            }
+            obj.toString()
+        }.getOrDefault(policyJson)
     }
 
     private fun buildAwgCandidates(
@@ -295,6 +396,7 @@ class BypassVpnService : VpnService() {
     }
 
     private fun stopAll() {
+        watchdogJob?.cancel()
         runCatching { Core.stop() }
         _state.value = TunnelState.Idle
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -306,6 +408,7 @@ class BypassVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        watchdogJob?.cancel()
         runCatching { Core.stop() }
         _state.value = TunnelState.Idle
         scope.cancel()

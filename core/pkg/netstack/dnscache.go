@@ -13,20 +13,86 @@ type dnsCacheEntry struct {
 	expires time.Time
 }
 
-// ReverseDNSCache maps resolved IP addresses back to the queried hostname
+type respCacheEntry struct {
+	payload []byte
+	expires time.Time
+}
+
+// ReverseDNSCache maps resolved IP addresses back to the queried hostname,
+// caches DNS wire responses to prevent duplicate upstream bursts,
 // and tracks domains whose smart AI DNS resolution recently failed.
 type ReverseDNSCache struct {
-	mu       sync.RWMutex
-	entries  map[netip.Addr]dnsCacheEntry
-	aiFailed map[string]time.Time
+	mu        sync.RWMutex
+	entries   map[netip.Addr]dnsCacheEntry
+	aiFailed  map[string]time.Time
+	respCache map[string]respCacheEntry
 }
 
 // NewReverseDNSCache creates an empty reverse DNS cache.
 func NewReverseDNSCache() *ReverseDNSCache {
 	return &ReverseDNSCache{
-		entries:  make(map[netip.Addr]dnsCacheEntry, 256),
-		aiFailed: make(map[string]time.Time, 32),
+		entries:   make(map[netip.Addr]dnsCacheEntry, 256),
+		aiFailed:  make(map[string]time.Time, 32),
+		respCache: make(map[string]respCacheEntry, 256),
 	}
+}
+
+// GetDNSResponse returns a cached DNS wire reply with the transaction ID rewritten to match query.
+func (c *ReverseDNSCache) GetDNSResponse(query []byte) []byte {
+	key := dnsQuestionKey(query)
+	if key == "" {
+		return nil
+	}
+	c.mu.RLock()
+	e, ok := c.respCache[key]
+	c.mu.RUnlock()
+	if !ok || time.Now().After(e.expires) || len(e.payload) < 12 {
+		return nil
+	}
+	out := make([]byte, len(e.payload))
+	copy(out, e.payload)
+	out[0] = query[0]
+	out[1] = query[1]
+	return out
+}
+
+// PutDNSResponse stores a DNS wire reply for ttl (clamped to 15s..120s).
+func (c *ReverseDNSCache) PutDNSResponse(query, resp []byte, ttl time.Duration) {
+	key := dnsQuestionKey(query)
+	if key == "" || len(resp) < 12 {
+		return
+	}
+	if ttl < 15*time.Second {
+		ttl = 15 * time.Second
+	}
+	if ttl > 120*time.Second {
+		ttl = 120 * time.Second
+	}
+	cp := make([]byte, len(resp))
+	copy(cp, resp)
+	c.mu.Lock()
+	if len(c.respCache) > 1024 {
+		now := time.Now()
+		for k, v := range c.respCache {
+			if now.After(v.expires) {
+				delete(c.respCache, k)
+			}
+		}
+	}
+	c.respCache[key] = respCacheEntry{payload: cp, expires: time.Now().Add(ttl)}
+	c.mu.Unlock()
+}
+
+func dnsQuestionKey(pkt []byte) string {
+	if len(pkt) < 12 || binary.BigEndian.Uint16(pkt[4:6]) == 0 {
+		return ""
+	}
+	name, next, ok := readDNSName(pkt, 12)
+	if !ok || next+4 > len(pkt) {
+		return ""
+	}
+	qtype := binary.BigEndian.Uint16(pkt[next : next+2])
+	return strings.ToLower(strings.TrimSuffix(name, ".")) + ":" + string(byte(qtype>>8)) + string(byte(qtype&0xff))
 }
 
 // MarkAIFailed records that smart AI DNS failed for domain for the given TTL.
