@@ -297,6 +297,9 @@ class AutoTunnelFragment : Fragment() {
         val s = settingsStore.load()
         val density = resources.displayMetrics.density
         val pad = (18 * density).toInt()
+        var selectedBlApps = s.parsedBlacklistApps()
+        var selectedWlApps = s.parsedWhitelistApps()
+
         val container = android.widget.LinearLayout(ctx).apply {
             orientation = android.widget.LinearLayout.VERTICAL
             setPadding(pad, pad / 2, pad, 0)
@@ -312,11 +315,20 @@ class AutoTunnelFragment : Fragment() {
             textSize = 13f
             setTextColor(ctx.getColor(R.color.text_primary))
         }
-        val etBlApps = android.widget.EditText(ctx).apply {
-            hint = "Чёрный список приложений (пакеты через запятую)"
-            setText(s.blacklistApps)
-            textSize = 13f
-            setTextColor(ctx.getColor(R.color.text_primary))
+        val btnBlApps = com.google.android.material.button.MaterialButton(ctx).apply {
+            text = "Приложения в чёрном списке (${selectedBlApps.size})"
+            isAllCaps = false
+            setOnClickListener {
+                AppPickerDialog.show(
+                    ctx,
+                    viewLifecycleOwner.lifecycleScope,
+                    "Чёрный список",
+                    selectedBlApps.toSet(),
+                ) { picked ->
+                    selectedBlApps = picked
+                    text = "Приложения в чёрном списке (${selectedBlApps.size})"
+                }
+            }
         }
         val etWlDomains = android.widget.EditText(ctx).apply {
             hint = "Белый список доменов (через запятую)"
@@ -324,17 +336,26 @@ class AutoTunnelFragment : Fragment() {
             textSize = 13f
             setTextColor(ctx.getColor(R.color.text_primary))
         }
-        val etWlApps = android.widget.EditText(ctx).apply {
-            hint = "Белый список приложений (пакеты через запятую)"
-            setText(s.whitelistApps)
-            textSize = 13f
-            setTextColor(ctx.getColor(R.color.text_primary))
+        val btnWlApps = com.google.android.material.button.MaterialButton(ctx).apply {
+            text = "Приложения в белом списке (${selectedWlApps.size})"
+            isAllCaps = false
+            setOnClickListener {
+                AppPickerDialog.show(
+                    ctx,
+                    viewLifecycleOwner.lifecycleScope,
+                    "Белый список",
+                    selectedWlApps.toSet(),
+                ) { picked ->
+                    selectedWlApps = picked
+                    text = "Приложения в белом списке (${selectedWlApps.size})"
+                }
+            }
         }
         container.addView(swWhitelist)
         container.addView(etBlDomains)
-        container.addView(etBlApps)
+        container.addView(btnBlApps)
         container.addView(etWlDomains)
-        container.addView(etWlApps)
+        container.addView(btnWlApps)
 
         val scroll = android.widget.ScrollView(ctx).apply { addView(container) }
         com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx)
@@ -345,9 +366,9 @@ class AutoTunnelFragment : Fragment() {
                 val updated = settingsStore.load().copy(
                     filterMode = if (swWhitelist.isChecked) "whitelist" else "blacklist",
                     blacklistDomains = etBlDomains.text.toString(),
-                    blacklistApps = etBlApps.text.toString(),
+                    blacklistApps = selectedBlApps.joinToString(", "),
                     whitelistDomains = etWlDomains.text.toString(),
-                    whitelistApps = etWlApps.text.toString(),
+                    whitelistApps = selectedWlApps.joinToString(", "),
                 )
                 settingsStore.save(updated)
                 val base = Core.getPolicyJSON(updated.routingMode)
@@ -363,6 +384,8 @@ class AutoTunnelFragment : Fragment() {
         val s = settingsStore.load()
         val density = resources.displayMetrics.density
         val pad = (18 * density).toInt()
+        var selectedAiApps = s.parsedAiApps().toList()
+
         val container = android.widget.LinearLayout(ctx).apply {
             orientation = android.widget.LinearLayout.VERTICAL
             setPadding(pad, pad / 2, pad, 0)
@@ -374,22 +397,30 @@ class AutoTunnelFragment : Fragment() {
             minLines = 3
             setTextColor(ctx.getColor(R.color.text_primary))
         }
-        val etApps = android.widget.EditText(ctx).apply {
-            hint = "ИИ-приложения (пакеты через запятую)"
-            setText(s.aiApps)
-            textSize = 13f
-            minLines = 2
-            setTextColor(ctx.getColor(R.color.text_primary))
+        val btnAiApps = com.google.android.material.button.MaterialButton(ctx).apply {
+            text = "ИИ-приложения (${selectedAiApps.size})"
+            isAllCaps = false
+            setOnClickListener {
+                AppPickerDialog.show(
+                    ctx,
+                    viewLifecycleOwner.lifecycleScope,
+                    "Приложения ИИ",
+                    selectedAiApps.toSet(),
+                ) { picked ->
+                    selectedAiApps = picked
+                    text = "ИИ-приложения (${selectedAiApps.size})"
+                }
+            }
         }
         container.addView(etDomains)
-        container.addView(etApps)
+        container.addView(btnAiApps)
 
         val scroll = android.widget.ScrollView(ctx).apply { addView(container) }
         com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx)
             .setTitle("ИИ-список (только белый)")
             .setView(scroll)
             .setNeutralButton("Подобрать AI DNS") { _, _ ->
-                toast("Проверка comss / geohide / malw / bezmezhau / geodema…")
+                toast("Проверка eu.geohide.ru / sync.bezmezhau.com / geodema / malw / comss…")
                 viewLifecycleOwner.lifecycleScope.launch {
                     val active = withContext(Dispatchers.IO) {
                         runCatching {
@@ -407,7 +438,7 @@ class AutoTunnelFragment : Fragment() {
             .setPositiveButton("Сохранить") { _, _ ->
                 val updated = settingsStore.load().copy(
                     aiDomains = etDomains.text.toString(),
-                    aiApps = etApps.text.toString(),
+                    aiApps = selectedAiApps.joinToString(", "),
                 )
                 settingsStore.save(updated)
                 val base = Core.getPolicyJSON(updated.routingMode)

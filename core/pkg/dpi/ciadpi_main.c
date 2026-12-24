@@ -5,12 +5,14 @@
 #include <getopt.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <unistd.h>
 #include "ciadpi_bridge.h"
 
 extern int server_fd;
 
 static int defaults_saved = 0;
 static struct params default_params;
+static volatile int stop_requested = 0;
 
 void ciadpi_reset_state(void)
 {
@@ -22,6 +24,8 @@ void ciadpi_reset_state(void)
     }
     optind = 1;
     opterr = 0;
+    server_fd = 0;
+    stop_requested = 0;
 }
 
 int ciadpi_run_args(int argc, char **argv)
@@ -33,9 +37,17 @@ int ciadpi_run_args(int argc, char **argv)
         clear_params(0, 0);
         return status - 1;
     }
+    if (stop_requested) {
+        clear_params(0, 0);
+        return 0;
+    }
     if (init() < 0) {
         clear_params(0, 0);
         return -1;
+    }
+    if (stop_requested) {
+        clear_params(0, 0);
+        return 0;
     }
 
     int fd = listen_socket(&params.laddr);
@@ -43,7 +55,18 @@ int ciadpi_run_args(int argc, char **argv)
         clear_params(0, 0);
         return -1;
     }
+    server_fd = fd;
+    if (stop_requested) {
+        shutdown(fd, SHUT_RDWR);
+        close(fd);
+        server_fd = 0;
+        clear_params(0, 0);
+        return 0;
+    }
     int rc = start_event_loop(fd);
+    if (server_fd > 0) {
+        close(server_fd);
+    }
     server_fd = 0;
     clear_params(0, 0);
     return rc;
@@ -51,7 +74,9 @@ int ciadpi_run_args(int argc, char **argv)
 
 void ciadpi_request_stop(void)
 {
-    if (server_fd > 0) {
-        shutdown(server_fd, SHUT_RDWR);
+    stop_requested = 1;
+    int fd = server_fd;
+    if (fd > 0) {
+        shutdown(fd, SHUT_RDWR);
     }
 }

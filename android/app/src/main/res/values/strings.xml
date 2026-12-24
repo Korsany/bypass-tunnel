@@ -20,7 +20,7 @@
     <string name="label_tgws_addr">Локальный адрес tg-ws-proxy</string>
     <string name="label_dpi_addr">Локальный адрес SOCKS5 (ciadpi)</string>
     <string name="tab_home">Главная</string>
-    <string name="tab_auto">Pro</string>
+    <string name="tab_auto">Настройки</string>
     <string name="tab_pro">Pro</string>
     <string name="tab_help">Справка</string>
     <string name="notif_channel_name">Состояние туннеля</string>
