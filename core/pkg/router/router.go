@@ -150,6 +150,14 @@ func DefaultPolicy(mode string) Policy {
 	return p
 }
 
+// requiredAIDomains are Gemini backends used inside the Google app (seen in device logs).
+var requiredAIDomains = []string{
+	"gemini.google.com",
+	"robinfrontend-pa.googleapis.com",
+	"geller-pa.googleapis.com",
+	"proactivebackend-pa.googleapis.com",
+}
+
 // ParsePolicyJSON parses a JSON-encoded Policy.
 func ParsePolicyJSON(raw string) (Policy, error) {
 	var p Policy
@@ -162,6 +170,8 @@ func ParsePolicyJSON(raw string) (Policy, error) {
 	if p.Mode == "" {
 		p.Mode = "custom"
 	}
+	// Always present, even if the saved user list predates them.
+	p.AI.Domains = append(p.AI.Domains, requiredAIDomains...)
 	return p, nil
 }
 
@@ -261,6 +271,10 @@ func (p Policy) DecideFlow(domain, ipStr string, port uint16, proto string, pkg 
 		}
 		if inBlacklist {
 			return Decision{Action: ActionDirect, Reason: "ai+blacklist", UseAIDNS: true}
+		}
+		// The smart-DNS proxy is reached through AWG, like a WG profile with that DNS.
+		if caps.AWGEnabled {
+			return Decision{Action: ActionAWG, Reason: "ai->awg", UseAIDNS: true}
 		}
 		return Decision{Action: ActionDirect, Reason: "ai", UseAIDNS: true}
 	}
