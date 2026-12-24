@@ -20,13 +20,18 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 
 object AppPickerDialog {
     private data class AppItem(
         val label: String,
         val pkg: String,
-        val icon: Drawable?,
     )
+
+    // In-memory caches so reopening the picker is instant and icons load lazily per visible row.
+    @Volatile
+    private var cachedApps: List<AppItem>? = null
+    private val iconCache = ConcurrentHashMap<String, Drawable>()
 
     fun show(
         context: Context,
@@ -39,15 +44,19 @@ object AppPickerDialog {
         val tvTitle = view.findViewById<TextView>(R.id.tvAppPickerTitle)
         val etSearch = view.findViewById<EditText>(R.id.etAppSearch)
         val lvApps = view.findViewById<ListView>(R.id.lvApps)
+        val llLoading = view.findViewById<View>(R.id.llAppLoading)
+        val tvEmpty = view.findViewById<TextView>(R.id.tvAppEmpty)
         val btnCancel = view.findViewById<MaterialButton>(R.id.btnAppCancel)
         val btnSave = view.findViewById<MaterialButton>(R.id.btnAppSave)
 
+        val pm = context.packageManager
         val selected = preselected.toMutableSet()
         val allApps = mutableListOf<AppItem>()
         val filtered = mutableListOf<AppItem>()
+        var loaded = false
 
         fun updateTitle() {
-            tvTitle.text = "$title (${selected.size})"
+            tvTitle.text = if (loaded) "$title (${selected.size})" else "$title…"
         }
         updateTitle()
 
@@ -60,10 +69,29 @@ object AppPickerDialog {
                 val row = convertView ?: LayoutInflater.from(context)
                     .inflate(R.layout.item_app_picker, parent, false)
                 val item = filtered[position]
-                row.findViewById<ImageView>(R.id.ivAppIcon).setImageDrawable(item.icon)
+                val ivIcon = row.findViewById<ImageView>(R.id.ivAppIcon)
                 row.findViewById<TextView>(R.id.tvAppLabel).text = item.label
                 row.findViewById<TextView>(R.id.tvAppPkg).text = item.pkg
                 row.findViewById<CheckBox>(R.id.cbApp).isChecked = item.pkg in selected
+
+                ivIcon.tag = item.pkg
+                val cachedIcon = iconCache[item.pkg]
+                if (cachedIcon != null) {
+                    ivIcon.setImageDrawable(cachedIcon)
+                } else {
+                    ivIcon.setImageResource(R.drawable.ic_shield)
+                    scope.launch(Dispatchers.IO) {
+                        val icon = runCatching { pm.getApplicationIcon(item.pkg) }.getOrNull()
+                        if (icon != null) {
+                            iconCache[item.pkg] = icon
+                            withContext(Dispatchers.Main) {
+                                if (ivIcon.tag == item.pkg) {
+                                    ivIcon.setImageDrawable(icon)
+                                }
+                            }
+                        }
+                    }
+                }
                 return row
             }
         }
@@ -78,6 +106,11 @@ object AppPickerDialog {
                 }
             }
             adapter.notifyDataSetChanged()
+            if (loaded) {
+                llLoading.visibility = View.GONE
+                tvEmpty.visibility = if (filtered.isEmpty()) View.VISIBLE else View.GONE
+                lvApps.visibility = if (filtered.isEmpty()) View.GONE else View.VISIBLE
+            }
         }
 
         lvApps.setOnItemClickListener { _, _, position, _ ->
@@ -106,13 +139,31 @@ object AppPickerDialog {
             onSaved(selected.sorted())
             dialog.dismiss()
         }
+
+        // Fast path: reuse cached metadata immediately if available.
+        val existingCache = cachedApps
+        if (existingCache != null) {
+            loaded = true
+            allApps.addAll(
+                existingCache.sortedWith(
+                    compareByDescending<AppItem> { it.pkg in selected }.thenBy { it.label.lowercase() }
+                )
+            )
+            updateTitle()
+            applyFilter("")
+            dialog.show()
+            return
+        }
+
+        llLoading.visibility = View.VISIBLE
+        lvApps.visibility = View.GONE
+        tvEmpty.visibility = View.GONE
         dialog.show()
 
         scope.launch {
-            val loaded = withContext(Dispatchers.IO) {
-                val pm = context.packageManager
+            val loadedList = withContext(Dispatchers.IO) {
                 val selfPkg = context.packageName
-                pm.getInstalledApplications(0)
+                val items = pm.getInstalledApplications(0)
                     .asSequence()
                     .filter { it.packageName != selfPkg }
                     .filter { info ->
@@ -123,14 +174,16 @@ object AppPickerDialog {
                     .map { info ->
                         val label = runCatching { pm.getApplicationLabel(info).toString() }
                             .getOrDefault(info.packageName)
-                        val icon = runCatching { pm.getApplicationIcon(info) }.getOrNull()
-                        AppItem(label = label, pkg = info.packageName, icon = icon)
+                        AppItem(label = label, pkg = info.packageName)
                     }
-                    .sortedWith(compareByDescending<AppItem> { it.pkg in selected }.thenBy { it.label.lowercase() })
                     .toList()
+                cachedApps = items
+                items.sortedWith(compareByDescending<AppItem> { it.pkg in selected }.thenBy { it.label.lowercase() })
             }
+            loaded = true
             allApps.clear()
-            allApps.addAll(loaded)
+            allApps.addAll(loadedList)
+            updateTitle()
             applyFilter(etSearch.text?.toString().orEmpty())
         }
     }

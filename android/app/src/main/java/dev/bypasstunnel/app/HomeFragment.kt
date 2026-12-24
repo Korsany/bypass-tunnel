@@ -1,21 +1,23 @@
 package dev.bypasstunnel.app
 
 import android.content.Intent
-import android.content.res.ColorStateList
 import android.net.Uri
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import core.Core
 import dev.bypasstunnel.app.databinding.FragmentHomeBinding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
+import org.json.JSONArray
 
 class HomeFragment : Fragment() {
     private var _binding: FragmentHomeBinding? = null
@@ -23,7 +25,23 @@ class HomeFragment : Fragment() {
 
     private lateinit var store: ProfileStore
     private lateinit var settingsStore: SettingsStore
+    private var profiles: List<AwgProfile> = emptyList()
     private var selected: AwgProfile? = null
+    private val profileExporter = ProfileExportHelper(this)
+
+    private val importLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        clearError()
+        viewLifecycleOwner.lifecycleScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) { store.importFromUri(requireContext(), uri) }
+            }.onSuccess {
+                reloadProfiles()
+            }.onFailure { err ->
+                showError("Ошибка импорта: ${err.message ?: err.javaClass.simpleName}")
+            }
+        }
+    }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         _binding = FragmentHomeBinding.inflate(inflater, container, false)
@@ -33,228 +51,265 @@ class HomeFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         store = ProfileStore(requireContext())
         settingsStore = SettingsStore(requireContext())
-        selected = store.selectedProfile()
+        reloadProfiles()
+
+        binding.btnImport.setOnClickListener {
+            importLauncher.launch(arrayOf("*/*"))
+        }
+
+        binding.cardPickProfile.setOnClickListener {
+            if (profiles.isEmpty()) {
+                importLauncher.launch(arrayOf("*/*"))
+                return@setOnClickListener
+            }
+            ProfilePicker.show(
+                context = requireContext(),
+                profiles = profiles,
+                current = selected,
+                store = store,
+                exporter = profileExporter,
+                onChanged = { reloadProfiles() },
+            ) { profile ->
+                selected = profile
+                store.selectProfile(profile)
+                renderProfileCard(profile)
+                renderState(BypassVpnService.state.value)
+            }
+        }
+
+        binding.tvModeBadge.setOnClickListener {
+            (activity as? MainActivity)?.openTab(R.id.nav_auto)
+        }
 
         binding.btnToggle.setOnClickListener {
             clearError()
             when (BypassVpnService.state.value) {
                 is TunnelState.Connected, is TunnelState.Connecting -> BypassVpnService.stop(requireContext())
                 else -> {
-                    selected = store.selectedProfile()
+                    val settings = settingsStore.load()
+                    if (settings.enableAwg && selected == null) {
+                        showError(getString(R.string.hint_no_profiles))
+                        return@setOnClickListener
+                    }
                     (activity as? MainActivity)?.requestPermissionsAndStart(selected)
                 }
             }
         }
 
-        binding.btnFixYoutube.setOnClickListener { fixVideoOrChat("youtube", "YouTube") }
-        binding.btnFixDiscord.setOnClickListener { fixVideoOrChat("discord", "Discord") }
-        binding.btnFixTelegram.setOnClickListener { fixTelegram() }
-        binding.btnFixAi.setOnClickListener { fixAi() }
+        binding.btnProbe.setOnClickListener { runProbe() }
+
+        binding.cardModTg.setOnClickListener {
+            val link = Core.tgwsProxyLink()
+            if (link.isNotBlank()) {
+                runCatching {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
+                }.onFailure {
+                    Toast.makeText(requireContext(), "Telegram не найден", Toast.LENGTH_SHORT).show()
+                }
+            } else {
+                (activity as? MainActivity)?.openTab(R.id.nav_auto)
+            }
+        }
+        binding.cardModDpi.setOnClickListener {
+            (activity as? MainActivity)?.openTab(R.id.nav_auto)
+        }
+        binding.cardModAwg.setOnClickListener {
+            (activity as? MainActivity)?.openTab(R.id.nav_auto)
+        }
 
         viewLifecycleOwner.lifecycleScope.launch {
-            BypassVpnService.state.collect { state ->
-                if (_binding != null) {
-                    renderState(state)
-                    renderServiceRows(state)
-                }
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                BypassVpnService.state.collect { renderState(it) }
             }
         }
     }
 
     override fun onResume() {
         super.onResume()
-        selected = store.selectedProfile()
-        renderServiceRows(BypassVpnService.state.value)
+        if (_binding != null) {
+            reloadProfiles()
+        }
+    }
+
+    private fun runProbe() {
+        binding.btnProbe.isEnabled = false
+        binding.tvProbeSummary.visibility = View.VISIBLE
+        binding.tvProbeSummary.text = "Проверка сервисов…"
+        viewLifecycleOwner.lifecycleScope.launch {
+            val resultText = withContext(Dispatchers.IO) {
+                runCatching {
+                    val socks = if (Core.isDPIRunning()) Core.dpiListenAddr() else ""
+                    val arr = JSONArray(Core.probeServicesJSON(socks, 4500, null))
+                    buildString {
+                        for (i in 0 until arr.length()) {
+                            val obj = arr.getJSONObject(i)
+                            val mark = if (obj.optBoolean("ok")) "OK  " else "FAIL"
+                            val id = obj.optString("id")
+                            val lat = obj.optLong("latency_ms")
+                            val code = obj.optInt("status_code")
+                            appendLine("$mark ${id.padEnd(14)} $code  ${lat}ms")
+                        }
+                    }.trim()
+                }.getOrElse { "Ошибка проб: ${it.message}" }
+            }
+            if (_binding != null) {
+                binding.tvProbeSummary.text = resultText
+                binding.btnProbe.isEnabled = true
+            }
+        }
+    }
+
+    private fun reloadProfiles() {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val loaded = withContext(Dispatchers.IO) { store.listAll() }
+            if (_binding == null) return@launch
+            profiles = loaded
+            selected = store.selectedProfile(loaded)
+            renderProfileCard(selected)
+            renderState(BypassVpnService.state.value)
+        }
+    }
+
+    private fun renderProfileCard(profile: AwgProfile?) {
+        if (profile == null) {
+            binding.tvProfileName.text = "Не выбран"
+            binding.tvProfileMeta.text = getString(R.string.hint_no_profiles)
+            binding.tvProfileMeta.visibility = View.VISIBLE
+        } else {
+            binding.tvProfileName.text = profile.displayName()
+            binding.tvProfileMeta.visibility = View.GONE
+        }
     }
 
     private fun renderState(state: TunnelState) {
+        val ctx = context ?: return
+        val settings = settingsStore.load()
+        binding.tvModeBadge.text = when (settings.routingMode) {
+            "awg_all" -> "AWG All"
+            "dpi_only" -> "DPI Only"
+            else -> "Smart"
+        }
+
+        val activeColor = ctx.getColor(R.color.accent_primary)
+        val idleColor = ctx.getColor(R.color.text_secondary)
+
         when (state) {
-            is TunnelState.Idle -> {
-                setStatusDot(R.color.text_secondary)
-                binding.tvStatus.text = "Отключено"
-                binding.tvStatus.setTextColor(requireContext().getColor(R.color.text_secondary))
+            TunnelState.Idle -> {
+                binding.dotStatus.backgroundTintList = android.content.res.ColorStateList.valueOf(ctx.getColor(R.color.divider))
+                binding.tvStatus.text = getString(R.string.status_idle)
+                binding.tvStatus.setTextColor(ctx.getColor(R.color.text_primary))
+                binding.btnToggle.text = getString(R.string.action_connect)
                 binding.btnToggle.isEnabled = true
-                binding.btnToggle.text = "Подключить"
-                binding.btnToggle.backgroundTintList = ColorStateList.valueOf(requireContext().getColor(R.color.accent_primary))
-                binding.btnToggle.setTextColor(requireContext().getColor(R.color.accent_on_primary))
+
+                val enabled = buildList {
+                    if (settings.enableAwg) add("VPN")
+                    if (settings.enableTgws) add("TG-WS")
+                    if (settings.enableDpi) add("DPI")
+                    if (settings.enableDoh) add("DoH")
+                }
+                binding.tvDetail.text = if (enabled.isEmpty()) {
+                    "Все модули выключены — открой «Модули»"
+                } else {
+                    "Будет запущено: ${enabled.joinToString(" + ")}"
+                }
+
+                binding.tvModTgState.text = if (settings.enableTgws) "Вкл при старте" else "Выкл"
+                binding.tvModTgState.setTextColor(idleColor)
+                val workerHint = if (settings.tgwsCfWorkers.isNotBlank()) " + CF Worker" else ""
+                binding.tvModTgDesc.text = "WS$workerHint • работает отдельно от VPN"
+
+                binding.tvModDpiState.text = if (settings.enableDpi) settings.dpiPresetOrArgs else "Выкл"
+                binding.tvModDpiState.setTextColor(idleColor)
+                binding.tvModDpiDesc.text = "Быстрее VPN; если тормозит — AWG"
+
+                binding.tvModAwgState.text = if (settings.enableAwg || settings.enableDoh) "Готов" else "Выкл"
+                binding.tvModAwgState.setTextColor(idleColor)
+                binding.tvModAwgDesc.text = buildAwgSummary(settings)
             }
 
             is TunnelState.Connecting -> {
-                setStatusDot(R.color.accent_primary)
-                binding.tvStatus.text = "Подключение…"
-                binding.tvStatus.setTextColor(requireContext().getColor(R.color.accent_primary))
-                binding.btnToggle.isEnabled = false
-                binding.btnToggle.text = "Подключение…"
+                binding.dotStatus.backgroundTintList = android.content.res.ColorStateList.valueOf(activeColor)
+                binding.tvStatus.text = getString(R.string.status_connecting)
+                binding.tvStatus.setTextColor(activeColor)
+                binding.tvDetail.text = state.label
+                binding.btnToggle.text = getString(R.string.action_disconnect)
+                binding.btnToggle.isEnabled = true
             }
 
             is TunnelState.Connected -> {
-                setStatusDot(R.color.status_ok)
-                binding.tvStatus.text = "Подключено"
-                binding.tvStatus.setTextColor(requireContext().getColor(R.color.status_ok))
+                binding.dotStatus.backgroundTintList = android.content.res.ColorStateList.valueOf(activeColor)
+                binding.tvStatus.text = getString(R.string.status_connected)
+                binding.tvStatus.setTextColor(activeColor)
+                binding.tvDetail.text = buildString {
+                    append(state.label)
+                    if (state.endpoint.isNotBlank()) append(" • ${state.endpoint}")
+                }
+                binding.btnToggle.text = getString(R.string.action_disconnect)
                 binding.btnToggle.isEnabled = true
-                binding.btnToggle.text = "Отключить"
-                binding.btnToggle.backgroundTintList = ColorStateList.valueOf(requireContext().getColor(R.color.accent_primary_container))
-                binding.btnToggle.setTextColor(requireContext().getColor(R.color.accent_primary))
+
+                if (state.tgwsLink.isNotBlank()) {
+                    binding.tvModTgState.text = "Открыть →"
+                    binding.tvModTgState.setTextColor(activeColor)
+                    binding.tvModTgDesc.text = "Активен (${settings.tgwsAddr}) • нажми для TG"
+                } else {
+                    binding.tvModTgState.text = "Выкл"
+                    binding.tvModTgState.setTextColor(idleColor)
+                    binding.tvModTgDesc.text = "Нажми, чтобы включить в «Модули»"
+                }
+
+                if (state.dpiPreset.isNotBlank()) {
+                    binding.tvModDpiState.text = "Вкл"
+                    binding.tvModDpiState.setTextColor(activeColor)
+                    binding.tvModDpiDesc.text = "${state.dpiPreset} • ${state.dpiAddr}"
+                } else {
+                    binding.tvModDpiState.text = "Выкл"
+                    binding.tvModDpiState.setTextColor(idleColor)
+                    binding.tvModDpiDesc.text = "Нажми, чтобы включить в «Модули»"
+                }
+
+                val awgLabel = when {
+                    state.awgActive && state.dohActive -> "VPN + DoH"
+                    state.awgActive -> "VPN"
+                    state.dohActive -> "DoH"
+                    else -> "Выкл"
+                }
+                binding.tvModAwgState.text = awgLabel
+                binding.tvModAwgState.setTextColor(if (state.awgActive || state.dohActive) activeColor else idleColor)
+                binding.tvModAwgDesc.text = buildString {
+                    if (state.awgActive) append(state.endpoint)
+                    if (state.awgActive && state.dohActive) append(" • ")
+                    if (state.dohActive) append("DoH 127.0.0.1:5335")
+                    if (!state.awgActive && !state.dohActive) append("Выключено в «Модули»")
+                }
+                clearError()
             }
 
             is TunnelState.Error -> {
-                setStatusDot(R.color.status_error)
-                binding.tvStatus.text = "Ошибка"
-                binding.tvStatus.setTextColor(requireContext().getColor(R.color.status_error))
+                binding.dotStatus.backgroundTintList = android.content.res.ColorStateList.valueOf(ctx.getColor(R.color.status_error))
+                binding.tvStatus.text = getString(R.string.status_idle)
+                binding.tvStatus.setTextColor(ctx.getColor(R.color.text_primary))
+                binding.btnToggle.text = getString(R.string.action_connect)
                 binding.btnToggle.isEnabled = true
-                binding.btnToggle.text = "Подключить"
-                binding.btnToggle.backgroundTintList = ColorStateList.valueOf(requireContext().getColor(R.color.accent_primary))
-                binding.btnToggle.setTextColor(requireContext().getColor(R.color.accent_on_primary))
                 showError(state.message)
             }
         }
     }
 
-    private fun renderServiceRows(state: TunnelState) {
-        val ctx = context ?: return
-        val connected = state is TunnelState.Connected
-        val netKey = DpiNetworkCache.currentNetworkKey(ctx)
-        val settings = settingsStore.load()
-
-        // YouTube
-        val ytCached = DpiNetworkCache.getStrategy(settingsStore, netKey, "youtube").isNotBlank()
-        when {
-            !connected -> setRow(binding.dotYoutube, binding.tvYoutubeStatus, R.color.text_secondary, "Ожидание")
-            ytCached -> setRow(binding.dotYoutube, binding.tvYoutubeStatus, R.color.status_ok, "Работает напрямую")
-            else -> setRow(binding.dotYoutube, binding.tvYoutubeStatus, R.color.accent_primary, "Работает через сеть")
-        }
-
-        // Discord
-        val dcCached = DpiNetworkCache.getStrategy(settingsStore, netKey, "discord").isNotBlank()
-        when {
-            !connected -> setRow(binding.dotDiscord, binding.tvDiscordStatus, R.color.text_secondary, "Ожидание")
-            dcCached -> setRow(binding.dotDiscord, binding.tvDiscordStatus, R.color.status_ok, "Работает напрямую")
-            else -> setRow(binding.dotDiscord, binding.tvDiscordStatus, R.color.accent_primary, "Работает через сеть")
-        }
-
-        // Telegram
-        val tgActive = connected && (state as TunnelState.Connected).tgwsLink.isNotBlank()
-        when {
-            tgActive -> setRow(binding.dotTelegram, binding.tvTelegramStatus, R.color.status_ok, "Подключено")
-            settings.enableTgws && !connected -> setRow(binding.dotTelegram, binding.tvTelegramStatus, R.color.text_secondary, "Включится при старте")
-            else -> setRow(binding.dotTelegram, binding.tvTelegramStatus, R.color.text_secondary, "Выключено")
-        }
-
-        // AI
-        val aiReady = Core.activeAIDNSProvider().isNotBlank()
-        when {
-            !connected -> setRow(binding.dotAi, binding.tvAiStatus, R.color.text_secondary, "Ожидание")
-            aiReady -> setRow(binding.dotAi, binding.tvAiStatus, R.color.status_ok, "Работает")
-            else -> setRow(binding.dotAi, binding.tvAiStatus, R.color.accent_primary, "Автоподбор активен")
-        }
+    private fun buildAwgSummary(settings: AppSettings): String {
+        val parts = mutableListOf<String>()
+        if (settings.enableAwg) parts += "AmneziaWG"
+        if (settings.enableDoh) parts += "DoH DNS"
+        return if (parts.isEmpty()) "Выключено" else parts.joinToString(" + ")
     }
 
-    private fun fixVideoOrChat(serviceId: String, title: String) {
-        val ctx = requireContext()
-        val settings = settingsStore.load()
-        val netKey = DpiNetworkCache.currentNetworkKey(ctx)
-        val dot = if (serviceId == "youtube") binding.dotYoutube else binding.dotDiscord
-        val status = if (serviceId == "youtube") binding.tvYoutubeStatus else binding.tvDiscordStatus
-        val btn = if (serviceId == "youtube") binding.btnFixYoutube else binding.btnFixDiscord
-
-        btn.isEnabled = false
-        setRow(dot, status, R.color.accent_primary, "Проверка…")
-
-        viewLifecycleOwner.lifecycleScope.launch {
-            val (ok, preset) = withContext(Dispatchers.IO) {
-                runCatching {
-                    val json = Core.autoSelectDPIForServiceJSON(
-                        serviceId,
-                        settings.dpiAddr,
-                        ctx.cacheDir.absolutePath,
-                        null,
-                    )
-                    val obj = JSONObject(json)
-                    obj.optBoolean("ok", false) to obj.optString("preset")
-                }.getOrDefault(false to "")
-            }
-            if (_binding == null) return@launch
-            btn.isEnabled = true
-            if (ok && preset.isNotBlank()) {
-                DpiNetworkCache.saveStrategy(settingsStore, netKey, serviceId, preset)
-                setRow(dot, status, R.color.status_ok, "Исправлено")
-                toast("$title настроен")
-                if (BypassVpnService.state.value is TunnelState.Connected) {
-                    (activity as? MainActivity)?.requestPermissionsAndStart(store.selectedProfile())
-                }
-            } else {
-                DpiNetworkCache.saveStrategy(settingsStore, netKey, serviceId, "")
-                setRow(dot, status, R.color.accent_primary, "Через основной канал")
-                toast("$title оставлен через основной канал")
-            }
-        }
-    }
-
-    private fun fixTelegram() {
-        val settings = settingsStore.load()
-        if (!settings.enableTgws) {
-            settingsStore.save(settings.copy(enableTgws = true))
-            toast("Подключение для Telegram включено")
-            if (BypassVpnService.state.value is TunnelState.Connected) {
-                (activity as? MainActivity)?.requestPermissionsAndStart(store.selectedProfile())
-            }
-            return
-        }
-        val link = Core.tgwsProxyLink()
-        if (link.isBlank()) {
-            (activity as? MainActivity)?.requestPermissionsAndStart(store.selectedProfile())
-            return
-        }
-        runCatching {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
-        }.onFailure {
-            toast("Не удалось открыть Telegram")
-        }
-    }
-
-    private fun fixAi() {
-        binding.btnFixAi.isEnabled = false
-        setRow(binding.dotAi, binding.tvAiStatus, R.color.accent_primary, "Проверка…")
-        viewLifecycleOwner.lifecycleScope.launch {
-            val active = withContext(Dispatchers.IO) {
-                runCatching {
-                    JSONObject(Core.selectBestAIDNSJSON("chatgpt.com", null)).optString("active")
-                }.getOrDefault("")
-            }
-            if (_binding == null) return@launch
-            binding.btnFixAi.isEnabled = true
-            if (active.isNotBlank()) {
-                setRow(binding.dotAi, binding.tvAiStatus, R.color.status_ok, "Исправлено")
-                toast("Сервисы ИИ настроены")
-            } else {
-                setRow(binding.dotAi, binding.tvAiStatus, R.color.status_error, "Недоступно")
-                toast("Не удалось подобрать маршрут для ИИ")
-            }
-        }
-    }
-
-    private fun setRow(dot: View, label: android.widget.TextView, colorRes: Int, text: String) {
-        val color = requireContext().getColor(colorRes)
-        dot.backgroundTintList = ColorStateList.valueOf(color)
-        label.text = text
-        label.setTextColor(color)
-    }
-
-    private fun setStatusDot(colorRes: Int) {
-        binding.vStatusDot.backgroundTintList = ColorStateList.valueOf(requireContext().getColor(colorRes))
-    }
-
-    private fun showError(msg: String) {
-        binding.tvError.text = msg
+    private fun showError(message: String) {
+        binding.tvError.text = message
         binding.tvError.visibility = View.VISIBLE
     }
 
     private fun clearError() {
+        binding.tvError.text = ""
         binding.tvError.visibility = View.GONE
-    }
-
-    private fun toast(msg: String) {
-        Toast.makeText(requireContext(), msg, Toast.LENGTH_SHORT).show()
     }
 
     override fun onDestroyView() {
