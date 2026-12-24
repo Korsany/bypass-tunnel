@@ -18,18 +18,23 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 
 data class ReleaseInfo(
     val version: String,
     val notes: String,
     val apkUrl: String,
     val apkSize: Long,
+    val sha256: String = "",
+    val isRebuild: Boolean = false,
 )
 
 object UpdateChecker {
     private const val RELEASES_API = "https://api.github.com/repos/Korsany/bypass-tunnel/releases/latest"
     private const val PREFS = "bypass_tunnel_update"
     private const val KEY_LAST_CHECK = "last_check_ms"
+    private const val KEY_CACHED_SHA_META = "cached_sha_meta"
+    private const val KEY_CACHED_SHA_VAL = "cached_sha_val"
     private const val CHECK_INTERVAL_MS = 2 * 60 * 1000L
 
     @Volatile
@@ -70,8 +75,9 @@ object UpdateChecker {
         silent: Boolean = false,
         onFinished: ((hasUpdate: Boolean) -> Unit)? = null,
     ) {
+        val appCtx = activity.applicationContext
         scope.launch {
-            val res = withContext(Dispatchers.IO) { fetchLatest(currentVersion(activity)) }
+            val res = withContext(Dispatchers.IO) { fetchLatest(appCtx, currentVersion(appCtx)) }
             if (activity.isFinishing || activity.isDestroyed) return@launch
             res.onSuccess { info ->
                 availableUpdate = info
@@ -102,7 +108,38 @@ object UpdateChecker {
         }
     }
 
-    private fun fetchLatest(installedVersion: String): Result<ReleaseInfo?> = runCatching {
+    private fun installedApkSha256(context: Context): String {
+        return runCatching {
+            val apk = File(context.applicationInfo.sourceDir)
+            if (!apk.isFile) return ""
+            val meta = "${apk.absolutePath}:${apk.length()}:${apk.lastModified()}"
+            val sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            if (sp.getString(KEY_CACHED_SHA_META, null) == meta) {
+                return sp.getString(KEY_CACHED_SHA_VAL, "").orEmpty()
+            }
+            val hex = sha256File(apk)
+            sp.edit()
+                .putString(KEY_CACHED_SHA_META, meta)
+                .putString(KEY_CACHED_SHA_VAL, hex)
+                .apply()
+            hex
+        }.getOrDefault("")
+    }
+
+    private fun sha256File(file: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { input ->
+            val buf = ByteArray(16 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun fetchLatest(context: Context, installedVersion: String): Result<ReleaseInfo?> = runCatching {
         val conn = (URL(RELEASES_API).openConnection() as HttpURLConnection).apply {
             connectTimeout = 6000
             readTimeout = 6000
@@ -114,49 +151,77 @@ object UpdateChecker {
             if (code !in 200..299) error("HTTP $code")
             val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
             val tag = json.optString("tag_name").trim().removePrefix("v").removePrefix("V")
-            if (tag.isBlank() || !isNewer(tag, installedVersion)) return@runCatching null
+            if (tag.isBlank()) return@runCatching null
 
             val assets = json.optJSONArray("assets") ?: return@runCatching null
             var apkUrl = ""
             var apkSize = 0L
+            var remoteSha = ""
             for (i in 0 until assets.length()) {
                 val a = assets.getJSONObject(i)
                 val name = a.optString("name")
                 if (name.endsWith(".apk", ignoreCase = true)) {
                     apkUrl = a.optString("browser_download_url")
                     apkSize = a.optLong("size", 0L)
+                    remoteSha = a.optString("digest")
+                        .trim()
+                        .removePrefix("sha256:")
+                        .removePrefix("SHA256:")
+                        .lowercase()
                     break
                 }
             }
             if (apkUrl.isBlank()) return@runCatching null
+
+            val verCmp = compareVersions(tag, installedVersion)
+            val isRebuild = if (verCmp > 0) {
+                false
+            } else if (verCmp == 0 && remoteSha.length == 64) {
+                val localSha = installedApkSha256(context)
+                if (localSha.length == 64 && !remoteSha.equals(localSha, ignoreCase = true)) {
+                    true
+                } else {
+                    return@runCatching null
+                }
+            } else {
+                return@runCatching null
+            }
+
             ReleaseInfo(
                 version = tag,
                 notes = json.optString("body").trim().take(1200),
                 apkUrl = apkUrl,
                 apkSize = apkSize,
+                sha256 = remoteSha,
+                isRebuild = isRebuild,
             )
         } finally {
             conn.disconnect()
         }
     }
 
-    private fun isNewer(remote: String, local: String): Boolean {
+    private fun compareVersions(remote: String, local: String): Int {
         val r = remote.split('.').map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
         val l = local.split('.').map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
         val n = maxOf(r.size, l.size)
         for (i in 0 until n) {
             val rv = r.getOrElse(i) { 0 }
             val lv = l.getOrElse(i) { 0 }
-            if (rv != lv) return rv > lv
+            if (rv != lv) return rv.compareTo(lv)
         }
-        return false
+        return 0
     }
 
     private fun showUpdateDialog(activity: Activity, scope: CoroutineScope, info: ReleaseInfo) {
         val sizeMb = if (info.apkSize > 0) " (${String.format("%.1f", info.apkSize / 1048576.0)} МБ)" else ""
         val body = buildString {
-            appendLine("Доступна версия v${info.version}$sizeMb")
-            appendLine("Установлена: v${currentVersion(activity)}")
+            if (info.isRebuild) {
+                appendLine("Доступна обновлённая сборка v${info.version}$sizeMb")
+                appendLine("Хеш APK отличается от установленного")
+            } else {
+                appendLine("Доступна версия v${info.version}$sizeMb")
+                appendLine("Установлена: v${currentVersion(activity)}")
+            }
             if (info.notes.isNotBlank()) {
                 appendLine()
                 append(info.notes)
@@ -233,6 +298,10 @@ object UpdateChecker {
                             }
                         }
                         if (outFile.length() < 1024 * 1024) error("Файл обновления повреждён")
+                        if (info.sha256.length == 64 && !sha256File(outFile).equals(info.sha256, ignoreCase = true)) {
+                            outFile.delete()
+                            error("Хеш скачанного APK не совпал")
+                        }
                         outFile
                     } finally {
                         conn.disconnect()

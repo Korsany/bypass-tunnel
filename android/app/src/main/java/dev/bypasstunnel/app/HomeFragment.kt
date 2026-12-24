@@ -158,7 +158,11 @@ class HomeFragment : Fragment() {
         val info = UpdateChecker.availableUpdate
         if (info != null) {
             b.cardUpdateBanner.visibility = View.VISIBLE
-            b.tvUpdateBanner.text = "Доступна версия v${info.version}"
+            b.tvUpdateBanner.text = if (info.isRebuild) {
+                "Обновлённая сборка v${info.version}"
+            } else {
+                "Доступна версия v${info.version}"
+            }
         } else {
             b.cardUpdateBanner.visibility = View.GONE
         }
