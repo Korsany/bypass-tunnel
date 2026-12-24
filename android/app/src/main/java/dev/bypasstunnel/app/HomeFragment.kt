@@ -84,13 +84,17 @@ class HomeFragment : Fragment() {
         binding.btnToggle.setOnClickListener {
             clearError()
             when (BypassVpnService.state.value) {
-                is TunnelState.Connected, is TunnelState.Connecting -> BypassVpnService.stop(requireContext())
+                is TunnelState.Connected, is TunnelState.Connecting -> {
+                    binding.btnToggle.text = getString(R.string.action_connect)
+                    BypassVpnService.stop(requireContext())
+                }
                 else -> {
                     val settings = settingsStore.load()
-                    if (settings.enableAwg && selected == null) {
+                    if (settings.enableAwg && !settings.awgAutoSelect && selected == null) {
                         showError(getString(R.string.hint_no_profiles))
                         return@setOnClickListener
                     }
+                    binding.btnToggle.text = getString(R.string.action_disconnect)
                     (activity as? MainActivity)?.requestPermissionsAndStart(selected)
                 }
             }

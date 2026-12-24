@@ -98,6 +98,18 @@ object ProfilePicker {
     // Cached ping results (endpoint host -> latency ms, or -1 if unreachable)
     private val pingCache = ConcurrentHashMap<String, Long>()
 
+    /** Returns profiles sorted by lowest cached ICMP ping (uncached next, timeouts last). */
+    fun sortByLowestPing(profiles: List<AwgProfile>): List<AwgProfile> {
+        return profiles.sortedBy { p ->
+            val ms = pingCache[extractHost(p.endpoint)]
+            when {
+                ms == null -> 100_000L
+                ms < 0 -> 1_000_000L
+                else -> ms
+            }
+        }
+    }
+
     fun show(
         context: Context,
         profiles: List<AwgProfile>,
@@ -110,6 +122,8 @@ object ProfilePicker {
         if (profiles.isEmpty()) return
 
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        val settingsStore = SettingsStore(context)
+        var autoSelect = settingsStore.load().awgAutoSelect
         val items = profiles.toMutableList()
         val checkedKeys = linkedSetOf<String>()
         var multiSelect = false
@@ -117,6 +131,9 @@ object ProfilePicker {
 
         val root = LayoutInflater.from(context).inflate(R.layout.dialog_profile_picker, null)
         val headerNormal = root.findViewById<View>(R.id.headerNormal)
+        val llAutoSelectBar = root.findViewById<View>(R.id.llAutoSelectBar)
+        val cbAutoSelect = root.findViewById<CheckBox>(R.id.cbAutoSelectAwg)
+        val tvAutoHint = root.findViewById<TextView>(R.id.tvAutoSelectHint)
         val headerMulti = root.findViewById<View>(R.id.headerMulti)
         val tvTitle = root.findViewById<TextView>(R.id.tvPickerTitle)
         val tvSelectedCount = root.findViewById<TextView>(R.id.tvSelectedCount)
@@ -132,12 +149,32 @@ object ProfilePicker {
         var refreshPingsFn: ((Boolean) -> Unit)? = null
         lateinit var adapter: BaseAdapter
 
+        fun updateAutoHint() {
+            tvAutoHint.text = if (autoSelect) {
+                "Выбирается профиль с мин. пингом. Сними для ручного выбора"
+            } else {
+                "Ручной выбор — выбранный профиль используется всегда"
+            }
+        }
+        cbAutoSelect.isChecked = autoSelect
+        updateAutoHint()
+        cbAutoSelect.setOnCheckedChangeListener { _, checked ->
+            autoSelect = checked
+            settingsStore.save(settingsStore.load().copy(awgAutoSelect = checked))
+            updateAutoHint()
+            onChanged?.invoke()
+        }
+        llAutoSelectBar.setOnClickListener {
+            cbAutoSelect.isChecked = !cbAutoSelect.isChecked
+        }
+
         fun keyOf(p: AwgProfile): String = store?.profileKey(p) ?: "${p.sourcePath}::${p.name}"
 
         fun updateHeaders() {
             tvTitle.text = "Профили AmneziaWG (${items.size})"
             if (multiSelect) {
                 headerNormal.visibility = View.GONE
+                llAutoSelectBar.visibility = View.GONE
                 headerMulti.visibility = View.VISIBLE
                 tvSelectedCount.text = "Выбрано: ${checkedKeys.size}"
                 val allChecked = items.isNotEmpty() && checkedKeys.size == items.size
@@ -148,6 +185,7 @@ object ProfilePicker {
                 btnClose.text = "Готово"
             } else {
                 headerNormal.visibility = View.VISIBLE
+                llAutoSelectBar.visibility = View.VISIBLE
                 headerMulti.visibility = View.GONE
                 btnClose.text = "Закрыть"
             }
@@ -304,10 +342,12 @@ object ProfilePicker {
                     }
                 }
 
-                // Tapping empty space on the row ALWAYS selects (or toggles in multi-select).
+                // Tapping empty space on the row selects manually only when Auto-select is unchecked.
                 row.setOnClickListener {
                     if (multiSelect) {
                         toggleMultiItem(item)
+                    } else if (autoSelect) {
+                        Toast.makeText(context, "Снимите галочку «Автовыбор» для ручного выбора", Toast.LENGTH_SHORT).show()
                     } else {
                         onSelected(item)
                         dialogRef?.dismiss()

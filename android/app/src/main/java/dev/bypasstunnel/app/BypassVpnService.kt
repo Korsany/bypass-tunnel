@@ -27,6 +27,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.File
 import java.net.InetSocketAddress
+import java.util.concurrent.atomic.AtomicLong
 
 sealed interface TunnelState {
     data object Idle : TunnelState
@@ -45,13 +46,14 @@ sealed interface TunnelState {
 
 class BypassVpnService : VpnService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var startJob: Job? = null
     private var watchdogJob: Job? = null
+    private val sessionGen = AtomicLong(0)
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                stopAll()
-                stopSelf()
+                stopAllInstant()
                 return START_NOT_STICKY
             }
 
@@ -59,9 +61,13 @@ class BypassVpnService : VpnService() {
                 val sourcePath = intent.getStringExtra(EXTRA_SOURCE_PATH)
                 val profileName = intent.getStringExtra(EXTRA_PROFILE_NAME).orEmpty()
                 val isZip = intent.getBooleanExtra(EXTRA_IS_ZIP, false)
+                val myGen = sessionGen.incrementAndGet()
+                startJob?.cancel()
+                watchdogJob?.cancel()
+                _state.value = TunnelState.Connecting(profileName.ifBlank { "Подключение…" })
                 startForeground(NOTIFICATION_ID, buildNotification(getString(R.string.status_connecting)))
-                scope.launch {
-                    startAll(sourcePath, isZip, profileName)
+                startJob = scope.launch {
+                    startAll(myGen, sourcePath, isZip, profileName)
                 }
                 return START_STICKY
             }
@@ -70,10 +76,12 @@ class BypassVpnService : VpnService() {
         }
     }
 
-    private fun startAll(sourcePath: String?, isZip: Boolean, profileName: String) {
+    private fun isStale(myGen: Long): Boolean = sessionGen.get() != myGen
+
+    private fun startAll(myGen: Long, sourcePath: String?, isZip: Boolean, profileName: String) {
         try {
-            watchdogJob?.cancel()
             runCatching { Core.stop() }
+            if (isStale(myGen)) return
             val settingsStore = SettingsStore(this)
             val settings = settingsStore.load()
             val protector = Protector { fd -> protect(fd.toInt()) }
@@ -83,6 +91,12 @@ class BypassVpnService : VpnService() {
             val cachedYtDpi = DpiNetworkCache.getStrategy(settingsStore, netKey, "youtube")
             val cachedDcDpi = DpiNetworkCache.getStrategy(settingsStore, netKey, "discord")
             val hasCachedDpi = cachedYtDpi.isNotBlank() || cachedDcDpi.isNotBlank()
+            val dpiPresetToStart = when {
+                cachedYtDpi.isNotBlank() -> cachedYtDpi
+                cachedDcDpi.isNotBlank() -> cachedDcDpi
+                settings.enableDpi -> settings.dpiPresetOrArgs
+                else -> ""
+            }
 
             // Apply routing policy first (including global blacklist/whitelist and AI lists).
             val basePolicyJson = if (settings.routingMode == "custom" && settings.customPolicyJson.isNotBlank()) {
@@ -90,14 +104,17 @@ class BypassVpnService : VpnService() {
             } else {
                 Core.getPolicyJSON(settings.routingMode)
             }
+            // Only assign action "dpi" to a service if its cached strategy matches the single running ciadpi instance.
             val policyJson = applyCachedDpiToPolicy(
                 settings.buildPolicyJson(basePolicyJson),
                 cachedYtDpi,
                 cachedDcDpi,
+                dpiPresetToStart,
             )
             Core.setPolicyJSON(policyJson)
 
             val label = if (settings.enableAwg && profileName.isNotBlank()) profileName else settings.routingMode
+            if (isStale(myGen)) return
             _state.value = TunnelState.Connecting(label)
 
             // Start auxiliary local services using protected outbound sockets.
@@ -115,17 +132,12 @@ class BypassVpnService : VpnService() {
 
             var dpiActivePreset = ""
             var dpiActiveAddr = ""
-            val dpiPresetToStart = when {
-                cachedYtDpi.isNotBlank() -> cachedYtDpi
-                cachedDcDpi.isNotBlank() -> cachedDcDpi
-                settings.enableDpi -> settings.dpiPresetOrArgs
-                else -> ""
-            }
             if (dpiPresetToStart.isNotBlank() && (settings.enableDpi || hasCachedDpi)) {
                 Core.startDPI(settings.dpiAddr, dpiPresetToStart, cacheDir.absolutePath, protector)
                 dpiActivePreset = Core.dpiActivePreset()
                 dpiActiveAddr = Core.dpiListenAddr()
             }
+            if (isStale(myGen)) return
 
             // Start AmneziaWG over in-memory gVisor netstack when enabled.
             var awgActive = false
@@ -149,16 +161,14 @@ class BypassVpnService : VpnService() {
                     }
                     settingsStore.markFirstLaunchDone()
                 }
+                if (isStale(myGen)) return
 
                 val candidates = buildAwgCandidates(profileStore, sourcePath, isZip, profileName, settings.awgAutoSelect)
                 var lastErr: Exception? = null
                 for (cand in candidates) {
+                    if (isStale(myGen)) return
                     try {
                         val started = startSingleAwgProfile(cand, protector)
-                        if (settings.awgAutoSelect && candidates.size > 1) {
-                            // Verify both WireGuard handshake and a real HTTPS GET through AWG.
-                            Core.checkAWGHealth(7000)
-                        }
                         awgActive = true
                         resolvedEndpoint = started.first
                         mtu = started.second
@@ -178,6 +188,7 @@ class BypassVpnService : VpnService() {
             } else if (!dohActive && tgwsLink.isEmpty() && dpiActivePreset.isEmpty()) {
                 error("Включите хотя бы один модуль (AWG, DoH, tg-ws-proxy или ciadpi)")
             }
+            if (isStale(myGen)) return
 
             // Establish a single Android TUN interface feeding our unified gVisor router.
             val builder = Builder()
@@ -202,7 +213,12 @@ class BypassVpnService : VpnService() {
                 }
             }
 
+            if (isStale(myGen)) return
             val pfd = builder.establish() ?: error("Не удалось создать TUN-интерфейс")
+            if (isStale(myGen)) {
+                runCatching { pfd.close() }
+                return
+            }
             val detachedFd = pfd.detachFd().toLong()
 
             val cm = getSystemService(ConnectivityManager::class.java)
@@ -213,6 +229,10 @@ class BypassVpnService : VpnService() {
             Core.startRouter(detachedFd, mtu.toLong(), upstreamDns, protector, appResolver)
 
             val finalLabel = if (awgActive && activeProfileLabel.isNotBlank()) activeProfileLabel else label
+            if (isStale(myGen)) {
+                runCatching { Core.stop() }
+                return
+            }
             updateNotification("${getString(R.string.status_connected)}: $finalLabel")
             _state.value = TunnelState.Connected(
                 label = finalLabel,
@@ -224,11 +244,12 @@ class BypassVpnService : VpnService() {
                 dpiAddr = dpiActiveAddr,
             )
 
-            // Runtime watchdog: verify AWG handshake + real HTTPS periodically and auto-switch on failure.
+            // Runtime watchdog: runs immediately in background (no UI delay) and periodically every 30s.
             if (awgActive && settings.awgAutoSelect) {
-                startAwgWatchdog(protector, activeProfile, dohActive, tgwsLink, dpiActivePreset, dpiActiveAddr)
+                startAwgWatchdog(myGen, protector, activeProfile, dohActive, tgwsLink, dpiActivePreset, dpiActiveAddr)
             }
         } catch (e: Exception) {
+            if (isStale(myGen)) return
             watchdogJob?.cancel()
             runCatching { Core.stop() }
             _state.value = TunnelState.Error(e.message ?: e.javaClass.simpleName)
@@ -267,6 +288,7 @@ class BypassVpnService : VpnService() {
     }
 
     private fun startAwgWatchdog(
+        myGen: Long,
         protector: Protector,
         initialProfile: AwgProfile?,
         dohActive: Boolean,
@@ -278,26 +300,32 @@ class BypassVpnService : VpnService() {
         watchdogJob = scope.launch {
             var currentKey = initialProfile?.let { "${it.sourcePath}::${it.name}" }
             var failures = 0
-            while (isActive && Core.isRouterRunning()) {
-                delay(30_000)
-                if (!isActive || !Core.isRouterRunning()) break
+            // Brief initial check without delaying button state transition.
+            delay(1500)
+            while (isActive && !isStale(myGen) && Core.isRouterRunning()) {
                 val ok = runCatching { Core.checkAWGHealth(6000) }.isSuccess
+                if (isStale(myGen)) break
                 if (ok) {
                     failures = 0
+                    delay(30_000)
                     continue
                 }
                 failures++
-                if (failures < 2) continue
+                if (failures < 2) {
+                    delay(3_000)
+                    continue
+                }
                 failures = 0
 
                 val profileStore = ProfileStore(this@BypassVpnService)
-                val all = profileStore.listAll()
+                val all = ProfilePicker.sortByLowestPing(profileStore.listAll())
                 val nextCandidates = all.filter { "${it.sourcePath}::${it.name}" != currentKey }
                 for (cand in nextCandidates) {
-                    if (!isActive || !Core.isRouterRunning()) break
+                    if (!isActive || isStale(myGen) || !Core.isRouterRunning()) break
                     val switched = runCatching {
                         val (ep, _, _) = startSingleAwgProfile(cand, protector)
                         Core.checkAWGHealth(7000)
+                        if (isStale(myGen)) return@runCatching
                         profileStore.selectProfile(cand)
                         currentKey = "${cand.sourcePath}::${cand.name}"
                         updateNotification("${getString(R.string.status_connected)}: ${cand.displayName()}")
@@ -313,20 +341,27 @@ class BypassVpnService : VpnService() {
                     }.isSuccess
                     if (switched) break
                 }
+                delay(30_000)
             }
         }
     }
 
-    private fun applyCachedDpiToPolicy(policyJson: String, ytPreset: String, dcPreset: String): String {
-        if (ytPreset.isBlank() && dcPreset.isBlank()) return policyJson
+    private fun applyCachedDpiToPolicy(
+        policyJson: String,
+        ytPreset: String,
+        dcPreset: String,
+        activeDpiPreset: String,
+    ): String {
+        if (activeDpiPreset.isBlank()) return policyJson
         return runCatching {
             val obj = JSONObject(policyJson)
             val services = obj.optJSONArray("services") ?: return policyJson
             for (i in 0 until services.length()) {
                 val svc = services.getJSONObject(i)
                 when (svc.optString("id")) {
-                    "youtube" -> if (ytPreset.isNotBlank()) svc.put("action", "dpi")
-                    "discord" -> if (dcPreset.isNotBlank()) svc.put("action", "dpi")
+                    // Only route via ciadpi if this service's verified strategy matches the running instance.
+                    "youtube" -> if (ytPreset.isNotBlank() && ytPreset == activeDpiPreset) svc.put("action", "dpi")
+                    "discord" -> if (dcPreset.isNotBlank() && dcPreset == activeDpiPreset) svc.put("action", "dpi")
                 }
             }
             obj.toString()
@@ -342,24 +377,19 @@ class BypassVpnService : VpnService() {
     ): List<AwgProfile> {
         val all = profileStore.listAll()
         if (all.isEmpty()) return emptyList()
-        val requested = if (!sourcePath.isNullOrBlank()) {
-            all.firstOrNull { it.sourcePath == sourcePath && (!isZip || it.name == profileName) }
-        } else {
-            profileStore.selectedProfile(all)
-        }
         if (!autoSelect) {
+            val requested = if (!sourcePath.isNullOrBlank()) {
+                all.firstOrNull { it.sourcePath == sourcePath && (!isZip || it.name == profileName) }
+            } else {
+                profileStore.selectedProfile(all)
+            }
             return listOfNotNull(requested ?: all.firstOrNull())
         }
-        // Try requested/selected first, then personal generated WARP profiles, then reserve base.
-        val ordered = mutableListOf<AwgProfile>()
-        requested?.let { ordered.add(it) }
-        for (p in all) {
-            if (p !in ordered && !p.isZip) ordered.add(p)
-        }
-        for (p in all) {
-            if (p !in ordered) ordered.add(p)
-        }
-        return ordered
+        // Auto-select: sort by lowest cached ICMP ping first (personal profiles preferred on tie).
+        val byPing = ProfilePicker.sortByLowestPing(all)
+        val personal = byPing.filter { !it.isZip }
+        val reserve = byPing.filter { it.isZip }
+        return personal + reserve
     }
 
     private fun resolvePackageName(
@@ -395,22 +425,31 @@ class BypassVpnService : VpnService() {
         error("Не удалось разрешить endpoint: $rawEndpoint")
     }
 
-    private fun stopAll() {
+    private fun stopAllInstant() {
+        val stopGen = sessionGen.incrementAndGet()
+        startJob?.cancel()
         watchdogJob?.cancel()
-        runCatching { Core.stop() }
         _state.value = TunnelState.Idle
         stopForeground(STOP_FOREGROUND_REMOVE)
+        scope.launch {
+            if (!isStale(stopGen)) {
+                runCatching { Core.stop() }
+                if (!isStale(stopGen)) stopSelf()
+            }
+        }
     }
 
     override fun onRevoke() {
-        stopAll()
+        stopAllInstant()
         super.onRevoke()
     }
 
     override fun onDestroy() {
+        sessionGen.incrementAndGet()
+        startJob?.cancel()
         watchdogJob?.cancel()
-        runCatching { Core.stop() }
         _state.value = TunnelState.Idle
+        Thread { runCatching { Core.stop() } }.start()
         scope.cancel()
         super.onDestroy()
     }

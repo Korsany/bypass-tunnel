@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"sync"
 	"time"
@@ -390,17 +391,30 @@ func AppsForActionJSON(action string) (string, error) {
 }
 
 // ProbeServicesJSON probes default services (YouTube, TG, Claude, Gemini, Roblox)
-// directly or through socks5Addr, returning a JSON array of probe.Result.
+// through the active unified router (if running), or directly / via socks5Addr otherwise.
 func ProbeServicesJSON(socks5Addr string, timeoutMs int, protector Protector) (string, error) {
-	var protectFn probe.ProtectFunc
-	if protector != nil {
-		protectFn = protector.Protect
-	}
 	timeout := time.Duration(timeoutMs) * time.Millisecond
 	if timeout <= 0 {
 		timeout = 5 * time.Second
 	}
-	results := probe.ProbeAll(context.Background(), probe.DefaultTargets, strings.TrimSpace(socks5Addr), timeout, protectFn)
+	mu.RLock()
+	eng := routerEng
+	mu.RUnlock()
+
+	var results []probe.Result
+	if eng != nil {
+		results = probe.ProbeAllWithDialer(context.Background(), probe.DefaultTargets, timeout, func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, _, _ := net.SplitHostPort(addr)
+			conn, _, err := eng.RouteDialTCP(ctx, host, addr)
+			return conn, err
+		})
+	} else {
+		var protectFn probe.ProtectFunc
+		if protector != nil {
+			protectFn = protector.Protect
+		}
+		results = probe.ProbeAll(context.Background(), probe.DefaultTargets, strings.TrimSpace(socks5Addr), timeout, protectFn)
+	}
 	data, err := json.Marshal(results)
 	if err != nil {
 		return "", err

@@ -18,8 +18,10 @@
 
         <CheckBox
             android:id="@+id/cbSelect"
-            android:layout_width="28dp"
-            android:layout_height="28dp"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
             android:buttonTint="@color/accent_primary"
             android:clickable="false"
             android:focusable="false"

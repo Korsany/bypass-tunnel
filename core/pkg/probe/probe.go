@@ -83,6 +83,43 @@ func ProbeAll(ctx context.Context, targets []Target, socks5Addr string, timeout 
 	return results
 }
 
+// ProbeAllWithDialer tests all targets concurrently using a custom DialContext function
+// (e.g. router.RouteDialTCP so probes follow the exact same routing path as app traffic).
+func ProbeAllWithDialer(
+	ctx context.Context,
+	targets []Target,
+	timeout time.Duration,
+	dialFn func(ctx context.Context, network, addr string) (net.Conn, error),
+) []Result {
+	if len(targets) == 0 {
+		targets = DefaultTargets
+	}
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+	tr := &http.Transport{
+		DialContext:           dialFn,
+		TLSHandshakeTimeout:   timeout,
+		ResponseHeaderTimeout: timeout,
+		DisableKeepAlives:     true,
+	}
+	client := &http.Client{
+		Transport: tr,
+		Timeout:   timeout,
+	}
+	results := make([]Result, len(targets))
+	var wg sync.WaitGroup
+	for i, target := range targets {
+		wg.Add(1)
+		go func(idx int, t Target) {
+			defer wg.Done()
+			results[idx] = probeOne(ctx, client, t, timeout)
+		}(i, target)
+	}
+	wg.Wait()
+	return results
+}
+
 func probeOne(ctx context.Context, client *http.Client, target Target, timeout time.Duration) Result {
 	res := Result{ID: target.ID, URL: target.URL}
 	qctx, cancel := context.WithTimeout(ctx, timeout)
