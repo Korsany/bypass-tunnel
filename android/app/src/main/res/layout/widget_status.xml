@@ -32,7 +32,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="Отключено"
-            android:textColor="#E8EEEC"
+            android:textColor="#F2F2F2"
             android:textSize="13sp"
             android:textStyle="bold" />
 
@@ -44,7 +44,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="Bypass Tunnel"
-            android:textColor="#B3E8EEEC"
+            android:textColor="#B3F2F2F2"
             android:textSize="11sp" />
     </LinearLayout>
 

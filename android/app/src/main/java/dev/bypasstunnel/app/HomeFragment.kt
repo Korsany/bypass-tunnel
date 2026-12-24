@@ -108,7 +108,7 @@ class HomeFragment : Fragment() {
             }
         }
 
-        binding.btnHomeUpdate.text = "v${UpdateChecker.currentVersion(requireContext())} ↻"
+        binding.btnHomeUpdate.text = "v${UpdateChecker.currentVersion(requireContext())}"
         binding.btnHomeUpdate.setOnClickListener {
             UpdateChecker.check(requireActivity(), viewLifecycleOwner.lifecycleScope, silent = false) {
                 refreshUpdateBanner()

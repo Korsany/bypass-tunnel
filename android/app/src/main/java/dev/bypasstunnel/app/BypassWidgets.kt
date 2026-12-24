@@ -119,7 +119,7 @@ object BypassWidgets {
         when (state) {
             is TunnelState.Connected -> {
                 rv.setTextViewText(R.id.wStatusTitle, "Подключено")
-                rv.setTextColor(R.id.wStatusTitle, Color.parseColor("#78C6BE"))
+                rv.setTextColor(R.id.wStatusTitle, Color.parseColor("#E2E2E2"))
                 val mods = buildList {
                     if (state.awgActive) add("VPN")
                     if (state.dpiPreset.isNotBlank()) add("DPI")
@@ -131,7 +131,7 @@ object BypassWidgets {
             }
             is TunnelState.Connecting -> {
                 rv.setTextViewText(R.id.wStatusTitle, "Подключение…")
-                rv.setTextColor(R.id.wStatusTitle, Color.parseColor("#78C6BE"))
+                rv.setTextColor(R.id.wStatusTitle, Color.parseColor("#E2E2E2"))
                 rv.setTextViewText(R.id.wStatusSub, state.label)
             }
             is TunnelState.Error -> {
@@ -141,7 +141,7 @@ object BypassWidgets {
             }
             TunnelState.Idle -> {
                 rv.setTextViewText(R.id.wStatusTitle, "Отключено")
-                rv.setTextColor(R.id.wStatusTitle, Color.parseColor("#E8EEEC"))
+                rv.setTextColor(R.id.wStatusTitle, Color.parseColor("#F2F2F2"))
                 val mods = buildList {
                     if (settings.enableAwg) add("VPN")
                     if (settings.enableDpi) add("DPI")
