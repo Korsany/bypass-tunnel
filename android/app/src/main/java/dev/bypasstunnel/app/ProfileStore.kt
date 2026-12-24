@@ -64,6 +64,7 @@ class ProfileStore(context: Context) {
             dest.outputStream().use { output -> input.copyTo(output) }
         }
         val loaded = if (destName.endsWith(".zip", ignoreCase = true)) {
+            filterZipToStandardDns(dest)
             parseZip(dest)
         } else {
             listOf(parseConf(dest))
@@ -72,6 +73,51 @@ class ProfileStore(context: Context) {
             selectProfile(loaded.first())
         }
         return loaded
+    }
+
+    private fun filterZipToStandardDns(zipFile: File) {
+        val tmp = File(zipFile.parentFile ?: profilesDir, "${zipFile.name}.dnsfilter.tmp")
+        var kept = 0
+        try {
+            ZipFile(zipFile).use { zip ->
+                ZipOutputStream(tmp.outputStream().buffered()).use { out ->
+                    val entries = zip.entries()
+                    while (entries.hasMoreElements()) {
+                        val entry = entries.nextElement()
+                        if (entry.isDirectory || !entry.name.endsWith(".conf", ignoreCase = true)) continue
+                        val raw = zip.getInputStream(entry).readBytes()
+                        val text = raw.decodeToString()
+                        if (hasStandardDns(text)) {
+                            out.putNextEntry(ZipEntry(entry.name))
+                            out.write(raw)
+                            out.closeEntry()
+                            kept++
+                        }
+                    }
+                }
+            }
+            if (kept > 0) {
+                if (!tmp.renameTo(zipFile)) {
+                    tmp.copyTo(zipFile, overwrite = true)
+                    tmp.delete()
+                }
+            } else {
+                tmp.delete()
+            }
+        } catch (_: Exception) {
+            tmp.delete()
+        }
+    }
+
+    private fun hasStandardDns(confText: String): Boolean {
+        for (line in confText.lineSequence()) {
+            val trimmed = line.trim()
+            if (trimmed.startsWith("DNS", ignoreCase = true) && trimmed.contains('=')) {
+                val value = trimmed.substringAfter('=').trim()
+                return value.contains("1.1.1.1") || value.contains("8.8.8.8")
+            }
+        }
+        return false
     }
 
     fun saveGeneratedConf(name: String, content: String): AwgProfile {

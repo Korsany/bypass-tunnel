@@ -106,46 +106,75 @@ class BypassVpnService : VpnService() {
                 dpiActiveAddr = Core.dpiListenAddr()
             }
 
-            // Start AmneziaWG over in-memory gVisor netstack when enabled and profile is provided.
+            // Start AmneziaWG over in-memory gVisor netstack when enabled.
             var awgActive = false
             var resolvedEndpoint = ""
+            var activeProfileLabel = profileName
             var mtu = DEFAULT_MTU
             var upstreamDns = "1.1.1.1:53"
 
-            if (settings.enableAwg && !sourcePath.isNullOrBlank()) {
-                val file = File(sourcePath)
-                if (!file.exists()) {
-                    error("Файл профиля не найден: $sourcePath")
+            if (settings.enableAwg) {
+                val profileStore = ProfileStore(this)
+                if (!settingsStore.isFirstLaunchDone()) {
+                    // Generate personal WARP keys on first launch; import filtered built-in base as reserve.
+                    runCatching {
+                        val json = Core.generateWarpConfigJSON("awg2", "1111", false, protector)
+                        val obj = JSONObject(json)
+                        profileStore.saveGeneratedConf(obj.getString("name"), obj.getString("config"))
+                    }
+                    runCatching {
+                        profileStore.importFromAsset(this, "awg-configs-base.zip")
+                    }
+                    settingsStore.markFirstLaunchDone()
                 }
 
-                val confText = if (isZip) null else file.readText()
-                val infoJson = if (isZip) {
-                    Core.readProfileFromZip(sourcePath, profileName)
-                } else {
-                    Core.parseAwgConfigJSON(profileName, confText!!)
-                }
-                val info = JSONObject(infoJson)
+                val candidates = buildAwgCandidates(profileStore, sourcePath, isZip, profileName, settings.awgAutoSelect)
+                var lastErr: Exception? = null
+                for (cand in candidates) {
+                    try {
+                        val file = File(cand.sourcePath)
+                        if (!file.exists()) continue
+                        val confText = if (cand.isZip) null else file.readText()
+                        val infoJson = if (cand.isZip) {
+                            Core.readProfileFromZip(cand.sourcePath, cand.name)
+                        } else {
+                            Core.parseAwgConfigJSON(cand.name, confText!!)
+                        }
+                        val info = JSONObject(infoJson)
+                        val rawEndpoint = info.getString("endpoint")
+                        val ep = resolveEndpointSafe(rawEndpoint)
+                        val candMtu = info.optInt("mtu", 0).let { if (it in 576..9000) it else DEFAULT_MTU }
+                        var candDns = "1.1.1.1:53"
+                        val dns = info.optJSONArray("dns")
+                        if (dns != null && dns.length() > 0) {
+                            val firstDns = dns.optString(0).trim()
+                            if (firstDns.isNotEmpty()) {
+                                candDns = if (firstDns.contains(':')) "[$firstDns]:53" else "$firstDns:53"
+                            }
+                        }
 
-                // Resolve endpoint before establishing TUN routes to prevent DNS deadlock.
-                val rawEndpoint = info.getString("endpoint")
-                resolvedEndpoint = resolveEndpointSafe(rawEndpoint)
-
-                mtu = info.optInt("mtu", 0).let { if (it in 576..9000) it else DEFAULT_MTU }
-
-                val dns = info.optJSONArray("dns")
-                if (dns != null && dns.length() > 0) {
-                    val firstDns = dns.optString(0).trim()
-                    if (firstDns.isNotEmpty()) {
-                        upstreamDns = if (firstDns.contains(':')) "[$firstDns]:53" else "$firstDns:53"
+                        if (cand.isZip) {
+                            Core.startAWGNetstackFromZip(cand.sourcePath, cand.name, ep, protector)
+                        } else {
+                            Core.startAWGNetstack(cand.name, confText!!, ep, protector)
+                        }
+                        if (Core.isRunning()) {
+                            awgActive = true
+                            resolvedEndpoint = ep
+                            mtu = candMtu
+                            upstreamDns = candDns
+                            activeProfileLabel = cand.displayName()
+                            profileStore.selectProfile(cand)
+                            break
+                        }
+                    } catch (e: Exception) {
+                        lastErr = e
+                        if (!settings.awgAutoSelect) throw e
                     }
                 }
-
-                if (isZip) {
-                    Core.startAWGNetstackFromZip(sourcePath, profileName, resolvedEndpoint, protector)
-                } else {
-                    Core.startAWGNetstack(profileName, confText!!, resolvedEndpoint, protector)
+                if (!awgActive && lastErr != null) {
+                    throw lastErr
                 }
-                awgActive = Core.isRunning()
             } else if (!dohActive && tgwsLink.isEmpty() && dpiActivePreset.isEmpty()) {
                 error("Включите хотя бы один модуль (AWG, DoH, tg-ws-proxy или ciadpi)")
             }
@@ -184,9 +213,10 @@ class BypassVpnService : VpnService() {
 
             Core.startRouter(detachedFd, mtu.toLong(), upstreamDns, protector, appResolver)
 
-            updateNotification("${getString(R.string.status_connected)}: $label")
+            val finalLabel = if (awgActive && activeProfileLabel.isNotBlank()) activeProfileLabel else label
+            updateNotification("${getString(R.string.status_connected)}: $finalLabel")
             _state.value = TunnelState.Connected(
-                label = label,
+                label = finalLabel,
                 endpoint = resolvedEndpoint,
                 awgActive = awgActive,
                 dohActive = dohActive,
@@ -200,6 +230,35 @@ class BypassVpnService : VpnService() {
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
+    }
+
+    private fun buildAwgCandidates(
+        profileStore: ProfileStore,
+        sourcePath: String?,
+        isZip: Boolean,
+        profileName: String,
+        autoSelect: Boolean,
+    ): List<AwgProfile> {
+        val all = profileStore.listAll()
+        if (all.isEmpty()) return emptyList()
+        val requested = if (!sourcePath.isNullOrBlank()) {
+            all.firstOrNull { it.sourcePath == sourcePath && (!isZip || it.name == profileName) }
+        } else {
+            profileStore.selectedProfile(all)
+        }
+        if (!autoSelect) {
+            return listOfNotNull(requested ?: all.firstOrNull())
+        }
+        // Try requested/selected first, then personal generated WARP profiles, then reserve base.
+        val ordered = mutableListOf<AwgProfile>()
+        requested?.let { ordered.add(it) }
+        for (p in all) {
+            if (p !in ordered && !p.isZip) ordered.add(p)
+        }
+        for (p in all) {
+            if (p !in ordered) ordered.add(p)
+        }
+        return ordered
     }
 
     private fun resolvePackageName(
