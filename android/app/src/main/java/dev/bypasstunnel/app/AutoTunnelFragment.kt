@@ -75,6 +75,18 @@ class AutoTunnelFragment : Fragment() {
         binding.swTgws.setOnCheckedChangeListener { _, _ -> saveToggles() }
         binding.swDpi.setOnCheckedChangeListener { _, _ -> saveToggles() }
 
+        // Stage 7 Pro controls
+        binding.swAwgAuto.isChecked = current.awgAutoSelect
+        binding.swAwgAuto.setOnCheckedChangeListener { _, checked ->
+            settingsStore.save(settingsStore.load().copy(awgAutoSelect = checked))
+        }
+        refreshProStatus()
+
+        binding.btnEditLists.setOnClickListener { showListsDialog() }
+        binding.btnEditAiList.setOnClickListener { showAiListDialog() }
+        binding.btnAutoDpiYt.setOnClickListener { runDpiAutoSelect("youtube") }
+        binding.btnAutoDpiDc.setOnClickListener { runDpiAutoSelect("discord") }
+
         // AWG profile picker
         refreshAwgSummary()
         binding.btnPickAwg.setOnClickListener {
@@ -265,6 +277,184 @@ class AutoTunnelFragment : Fragment() {
                     binding.etDpiCustom.setText(winner)
                     loadPresets(winner)
                 }
+            }
+        }
+    }
+
+    private fun refreshProStatus() {
+        val ctx = context ?: return
+        val s = settingsStore.load()
+        val netKey = DpiNetworkCache.currentNetworkKey(ctx)
+        val yt = DpiNetworkCache.getStrategy(settingsStore, netKey, "youtube").ifBlank { "—" }
+        val dc = DpiNetworkCache.getStrategy(settingsStore, netKey, "discord").ifBlank { "—" }
+        val aiDns = Core.activeAIDNSProvider().ifBlank { "авто" }
+        val modeLabel = if (s.filterMode == "whitelist") "белый" else "чёрный"
+        _binding?.tvProStatus?.text = "Режим: $modeLabel • Сеть: $netKey • YT: $yt • DC: $dc • AI DNS: $aiDns"
+    }
+
+    private fun showListsDialog() {
+        val ctx = requireContext()
+        val s = settingsStore.load()
+        val density = resources.displayMetrics.density
+        val pad = (18 * density).toInt()
+        val container = android.widget.LinearLayout(ctx).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, 0)
+        }
+        val swWhitelist = com.google.android.material.materialswitch.MaterialSwitch(ctx).apply {
+            text = "Режим «Белый список» (иначе «Чёрный»)"
+            isChecked = s.filterMode == "whitelist"
+            setTextColor(ctx.getColor(R.color.text_primary))
+        }
+        val etBlDomains = android.widget.EditText(ctx).apply {
+            hint = "Чёрный список доменов (напр. *.ru, *.su)"
+            setText(s.blacklistDomains)
+            textSize = 13f
+            setTextColor(ctx.getColor(R.color.text_primary))
+        }
+        val etBlApps = android.widget.EditText(ctx).apply {
+            hint = "Чёрный список приложений (пакеты через запятую)"
+            setText(s.blacklistApps)
+            textSize = 13f
+            setTextColor(ctx.getColor(R.color.text_primary))
+        }
+        val etWlDomains = android.widget.EditText(ctx).apply {
+            hint = "Белый список доменов (через запятую)"
+            setText(s.whitelistDomains)
+            textSize = 13f
+            setTextColor(ctx.getColor(R.color.text_primary))
+        }
+        val etWlApps = android.widget.EditText(ctx).apply {
+            hint = "Белый список приложений (пакеты через запятую)"
+            setText(s.whitelistApps)
+            textSize = 13f
+            setTextColor(ctx.getColor(R.color.text_primary))
+        }
+        container.addView(swWhitelist)
+        container.addView(etBlDomains)
+        container.addView(etBlApps)
+        container.addView(etWlDomains)
+        container.addView(etWlApps)
+
+        val scroll = android.widget.ScrollView(ctx).apply { addView(container) }
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx)
+            .setTitle("Чёрный / белый список")
+            .setView(scroll)
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Сохранить") { _, _ ->
+                val updated = settingsStore.load().copy(
+                    filterMode = if (swWhitelist.isChecked) "whitelist" else "blacklist",
+                    blacklistDomains = etBlDomains.text.toString(),
+                    blacklistApps = etBlApps.text.toString(),
+                    whitelistDomains = etWlDomains.text.toString(),
+                    whitelistApps = etWlApps.text.toString(),
+                )
+                settingsStore.save(updated)
+                val base = Core.getPolicyJSON(updated.routingMode)
+                runCatching { Core.setPolicyJSON(updated.buildPolicyJson(base)) }
+                refreshProStatus()
+                toast("Списки сохранены")
+            }
+            .show()
+    }
+
+    private fun showAiListDialog() {
+        val ctx = requireContext()
+        val s = settingsStore.load()
+        val density = resources.displayMetrics.density
+        val pad = (18 * density).toInt()
+        val container = android.widget.LinearLayout(ctx).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, 0)
+        }
+        val etDomains = android.widget.EditText(ctx).apply {
+            hint = "ИИ-домены (через запятую, с поддоменами)"
+            setText(s.aiDomains)
+            textSize = 13f
+            minLines = 3
+            setTextColor(ctx.getColor(R.color.text_primary))
+        }
+        val etApps = android.widget.EditText(ctx).apply {
+            hint = "ИИ-приложения (пакеты через запятую)"
+            setText(s.aiApps)
+            textSize = 13f
+            minLines = 2
+            setTextColor(ctx.getColor(R.color.text_primary))
+        }
+        container.addView(etDomains)
+        container.addView(etApps)
+
+        val scroll = android.widget.ScrollView(ctx).apply { addView(container) }
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx)
+            .setTitle("ИИ-список (только белый)")
+            .setView(scroll)
+            .setNeutralButton("Подобрать AI DNS") { _, _ ->
+                toast("Проверка comss / geohide / malw / bezmezhau / geodema…")
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val active = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val obj = JSONObject(Core.selectBestAIDNSJSON("chatgpt.com", null))
+                            obj.optString("active")
+                        }.getOrDefault("")
+                    }
+                    if (_binding != null) {
+                        refreshProStatus()
+                        toast(if (active.isNotBlank()) "AI DNS: $active" else "Рабочий AI DNS не найден")
+                    }
+                }
+            }
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Сохранить") { _, _ ->
+                val updated = settingsStore.load().copy(
+                    aiDomains = etDomains.text.toString(),
+                    aiApps = etApps.text.toString(),
+                )
+                settingsStore.save(updated)
+                val base = Core.getPolicyJSON(updated.routingMode)
+                runCatching { Core.setPolicyJSON(updated.buildPolicyJson(base)) }
+                refreshProStatus()
+                toast("ИИ-список сохранён")
+            }
+            .show()
+    }
+
+    private fun runDpiAutoSelect(serviceId: String) {
+        val ctx = requireContext()
+        val settings = settingsStore.load()
+        val netKey = DpiNetworkCache.currentNetworkKey(ctx)
+        binding.btnAutoDpiYt.isEnabled = false
+        binding.btnAutoDpiDc.isEnabled = false
+        binding.tvProStatus.text = "Подбор ciadpi для $serviceId ($netKey)…"
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            val (ok, preset, detail) = withContext(Dispatchers.IO) {
+                runCatching {
+                    val json = Core.autoSelectDPIForServiceJSON(
+                        serviceId,
+                        settings.dpiAddr,
+                        ctx.cacheDir.absolutePath,
+                        null,
+                    )
+                    val obj = JSONObject(json)
+                    val ok = obj.optBoolean("ok", false)
+                    val preset = obj.optString("preset")
+                    val ms = obj.optLong("latency_ms", 0)
+                    val bytes = obj.optLong("bytes", 0)
+                    val err = obj.optString("error")
+                    Triple(ok, preset, if (ok) "$preset (${ms}мс, ${bytes}Б)" else "не найдено ($err)")
+                }.getOrElse { Triple(false, "", it.message ?: "ошибка") }
+            }
+            if (_binding != null) {
+                binding.btnAutoDpiYt.isEnabled = true
+                binding.btnAutoDpiDc.isEnabled = true
+                if (ok && preset.isNotBlank()) {
+                    DpiNetworkCache.saveStrategy(settingsStore, netKey, serviceId, preset)
+                    toast("$serviceId: $detail")
+                } else {
+                    DpiNetworkCache.saveStrategy(settingsStore, netKey, serviceId, "")
+                    toast("$serviceId: ciadpi не подошёл → AWG")
+                }
+                refreshProStatus()
             }
         }
     }
