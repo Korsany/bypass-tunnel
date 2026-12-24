@@ -13,17 +13,57 @@ type dnsCacheEntry struct {
 	expires time.Time
 }
 
-// ReverseDNSCache maps resolved IP addresses back to the queried hostname.
+// ReverseDNSCache maps resolved IP addresses back to the queried hostname
+// and tracks domains whose smart AI DNS resolution recently failed.
 type ReverseDNSCache struct {
-	mu      sync.RWMutex
-	entries map[netip.Addr]dnsCacheEntry
+	mu       sync.RWMutex
+	entries  map[netip.Addr]dnsCacheEntry
+	aiFailed map[string]time.Time
 }
 
 // NewReverseDNSCache creates an empty reverse DNS cache.
 func NewReverseDNSCache() *ReverseDNSCache {
 	return &ReverseDNSCache{
-		entries: make(map[netip.Addr]dnsCacheEntry, 256),
+		entries:  make(map[netip.Addr]dnsCacheEntry, 256),
+		aiFailed: make(map[string]time.Time, 32),
 	}
+}
+
+// MarkAIFailed records that smart AI DNS failed for domain for the given TTL.
+func (c *ReverseDNSCache) MarkAIFailed(domain string, ttl time.Duration) {
+	d := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
+	if d == "" {
+		return
+	}
+	if ttl <= 0 {
+		ttl = 60 * time.Second
+	}
+	c.mu.Lock()
+	c.aiFailed[d] = time.Now().Add(ttl)
+	c.mu.Unlock()
+}
+
+// ClearAIFailed clears any prior AI DNS failure marker for domain.
+func (c *ReverseDNSCache) ClearAIFailed(domain string) {
+	d := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
+	if d == "" {
+		return
+	}
+	c.mu.Lock()
+	delete(c.aiFailed, d)
+	c.mu.Unlock()
+}
+
+// IsAIFailed reports whether domain recently failed smart AI DNS resolution.
+func (c *ReverseDNSCache) IsAIFailed(domain string) bool {
+	d := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
+	if d == "" {
+		return false
+	}
+	c.mu.RLock()
+	exp, ok := c.aiFailed[d]
+	c.mu.RUnlock()
+	return ok && time.Now().Before(exp)
 }
 
 // Record stores an IP -> domain mapping for ttl duration.

@@ -48,6 +48,7 @@ var (
 	dpiEngine  = &dpi.Engine{}
 	dohSrv     *doh.Resolver
 	dohAddr    = ""
+	aiDoH      *doh.Resolver
 	tgwsSrv    *tgws.Proxy
 	routerEng  *netstack.Engine
 	flowLogger = netstack.NewFlowLogger(250)
@@ -566,12 +567,17 @@ func StartRouter(tunFD, mtu int, upstreamDNS string, protector Protector, appRes
 		},
 	})
 	if err != nil {
+		if aiResolver != nil {
+			aiResolver.Stop()
+		}
 		return err
 	}
 
 	mu.Lock()
 	old := routerEng
+	oldAI := aiDoH
 	routerEng = eng
+	aiDoH = aiResolver
 	if mode == "idle" {
 		mode = "router"
 	}
@@ -579,17 +585,25 @@ func StartRouter(tunFD, mtu int, upstreamDNS string, protector Protector, appRes
 	if old != nil {
 		old.Stop()
 	}
+	if oldAI != nil {
+		oldAI.Stop()
+	}
 	return nil
 }
 
-// StopRouter shuts down the unified gVisor netstack router.
+// StopRouter shuts down the unified gVisor netstack router and AI DNS resolver.
 func StopRouter() {
 	mu.Lock()
 	old := routerEng
+	oldAI := aiDoH
 	routerEng = nil
+	aiDoH = nil
 	mu.Unlock()
 	if old != nil {
 		old.Stop()
+	}
+	if oldAI != nil {
+		oldAI.Stop()
 	}
 }
 

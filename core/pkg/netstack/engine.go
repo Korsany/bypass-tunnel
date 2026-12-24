@@ -179,7 +179,7 @@ func Start(cfg Config) (*Engine, error) {
 	return e, nil
 }
 
-// Stop closes the TUN fd, cancels active flows, and tears down gVisor.
+// Stop closes the TUN fd, cancels active flows, and tears down gVisor without blocking indefinitely.
 func (e *Engine) Stop() {
 	e.mu.Lock()
 	if e.closed {
@@ -193,7 +193,96 @@ func (e *Engine) Stop() {
 	e.ep.Close()
 	_ = e.tunFile.Close()
 	e.stack.Close()
-	e.wg.Wait()
+
+	done := make(chan struct{})
+	go func() {
+		e.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(1500 * time.Millisecond):
+	}
+}
+
+// RouteDialTCP opens a TCP connection using the exact same policy & routing path as app traffic.
+func (e *Engine) RouteDialTCP(ctx context.Context, domain string, addr string) (net.Conn, string, error) {
+	host, portStr, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, "", err
+	}
+	var port uint16
+	if p, err := net.LookupPort("tcp", portStr); err == nil {
+		port = uint16(p)
+	}
+	ip, hasIP := netip.Addr{}, false
+	if parsed, err := netip.ParseAddr(host); err == nil {
+		ip = parsed.Unmap()
+		hasIP = true
+	}
+	if domain == "" && !hasIP {
+		domain = host
+	}
+
+	pol := e.cfg.Policy()
+	caps := e.cfg.Caps()
+	caps.AIDNSFailed = e.dnsCache.IsAIFailed(domain)
+	dec := pol.DecideFlow(domain, ip.String(), port, "tcp", "", caps)
+
+	if dec.Action == router.ActionBlock {
+		e.logger.Add("probe", "probe", domain, addr, "block", dec.Reason)
+		return nil, "block", errors.New("blocked by policy")
+	}
+
+	actualRoute := string(dec.Action)
+	actualReason := dec.Reason
+	var conn net.Conn
+	var dialErr error
+
+	switch dec.Action {
+	case router.ActionDPI:
+		dpiAddr := ""
+		if e.cfg.DPIAddr != nil {
+			dpiAddr = e.cfg.DPIAddr()
+		}
+		if dpiAddr != "" {
+			conn, dialErr = dialSOCKS5(ctx, dpiAddr, domain, port, ip)
+		} else {
+			dialErr = errors.New("ciadpi addr empty")
+		}
+		if dialErr != nil && caps.AWGEnabled && e.cfg.DialTCPAWG != nil {
+			actualRoute = "awg"
+			actualReason = dec.Reason + "-dpi-fail->awg"
+			if hasIP {
+				conn, dialErr = e.cfg.DialTCPAWG(ctx, netip.AddrPortFrom(ip, port))
+			} else {
+				conn, dialErr = e.protectedDialTCP(ctx, addr)
+			}
+		}
+	case router.ActionAWG:
+		if hasIP && e.cfg.DialTCPAWG != nil {
+			conn, dialErr = e.cfg.DialTCPAWG(ctx, netip.AddrPortFrom(ip, port))
+		} else if e.cfg.DialTCPAWG != nil && domain != "" {
+			// Resolve via protected direct UDP or DoH only for numeric dial into AWG.
+			if ips, rErr := net.DefaultResolver.LookupNetIP(ctx, "ip4", domain); rErr == nil && len(ips) > 0 {
+				conn, dialErr = e.cfg.DialTCPAWG(ctx, netip.AddrPortFrom(ips[0], port))
+			} else {
+				dialErr = errors.New("probe resolve failed")
+			}
+		} else {
+			dialErr = errors.New("AWG dialer unavailable")
+		}
+	default:
+		actualRoute = "direct"
+		conn, dialErr = e.protectedDialTCP(ctx, addr)
+	}
+
+	if dialErr != nil {
+		e.logger.Add("probe", "probe", domain, addr, actualRoute, actualReason+":err")
+		return nil, actualRoute, dialErr
+	}
+	e.logger.Add("probe", "probe", domain, addr, actualRoute, actualReason)
+	return conn, actualRoute, nil
 }
 
 // Logger returns the engine's FlowLogger.
@@ -352,6 +441,7 @@ func (e *Engine) serveTCP(clientConn net.Conn, id stack.TransportEndpointID) {
 
 	pol := e.cfg.Policy()
 	caps := e.cfg.Caps()
+	caps.AIDNSFailed = e.dnsCache.IsAIFailed(domain)
 	dec := pol.DecideFlow(domain, dstIP.String(), dstPort, "tcp", app, caps)
 
 	if dec.Action == router.ActionBlock {
@@ -442,19 +532,22 @@ func (e *Engine) serveDNS(clientConn *gonet.UDPConn, id stack.TransportEndpointI
 
 	pol := e.cfg.Policy()
 	caps := e.cfg.Caps()
-	isAI := pol.IsAI(domain, "", app)
+	isAI := pol.IsAIDomain(domain)
 
-	// AI domains use dedicated DoH (comss.one until Stage 6); never assign it to other domains.
+	// AI domains use dedicated smart DNS ONLY; never assign it to other domains
+	// and never silently substitute normal DNS on failure.
 	if isAI && e.cfg.ResolveAIDNS != nil {
 		ctx, cancel := context.WithTimeout(e.ctx, 5*time.Second)
 		resp, err := e.cfg.ResolveAIDNS(ctx, query)
 		cancel()
 		if err != nil {
-			e.logger.Add("dns", app, domain, "comss-doh", "ai-doh", "ai:err")
+			e.dnsCache.MarkAIFailed(domain, 60*time.Second)
+			e.logger.Add("dns", app, domain, "ai-dns", "ai-doh", "ai-dns-fail")
 			return
 		}
+		e.dnsCache.ClearAIFailed(domain)
 		e.dnsCache.RecordDNSResponse(resp)
-		e.logger.Add("dns", app, domain, "comss-doh", "ai-doh", "ai")
+		e.logger.Add("dns", app, domain, "ai-dns", "ai-doh", "ai")
 		_ = clientConn.SetWriteDeadline(time.Now().Add(2 * time.Second))
 		_, _ = clientConn.Write(resp)
 		return
@@ -464,9 +557,6 @@ func (e *Engine) serveDNS(clientConn *gonet.UDPConn, id stack.TransportEndpointI
 	upstreamAddr := e.cfg.UpstreamDNS
 	route := "dns-direct"
 	reason := "normal"
-	if isAI {
-		reason = "ai"
-	}
 	if caps.DoHEnabled && e.cfg.DoHAddr != nil {
 		if addr := e.cfg.DoHAddr(); addr != "" {
 			upstreamAddr = addr
@@ -529,6 +619,7 @@ func (e *Engine) serveUDP(clientConn *gonet.UDPConn, id stack.TransportEndpointI
 
 	pol := e.cfg.Policy()
 	caps := e.cfg.Caps()
+	caps.AIDNSFailed = e.dnsCache.IsAIFailed(domain)
 	dec := pol.DecideFlow(domain, dstIP.String(), dstPort, "udp", app, caps)
 
 	if dec.Action == router.ActionBlock {

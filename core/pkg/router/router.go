@@ -199,10 +199,19 @@ func (p Policy) Decide(domain, ipStr, pkg string) Action {
 
 // IsAI reports whether the given domain/ip/pkg belongs to the AI whitelist.
 func (p Policy) IsAI(domain, ipStr, pkg string) bool {
+	return p.IsAIDomain(domain) || p.IsAIApp(pkg)
+}
+
+// IsAIDomain reports whether domain matches the AI domain whitelist (with subdomains / wildcards).
+func (p Policy) IsAIDomain(domain string) bool {
 	d := normalizeDomain(domain)
+	return d != "" && matchDomainList(p.AI.Domains, d)
+}
+
+// IsAIApp reports whether pkg is in the AI app whitelist.
+func (p Policy) IsAIApp(pkg string) bool {
 	pkg = strings.TrimSpace(pkg)
-	ip, hasIP := parseAddr(ipStr)
-	return matchListGroup(p.AI, d, ip, hasIP, pkg)
+	return pkg != "" && containsExact(p.AI.Apps, pkg)
 }
 
 // IsBlacklisted reports whether the given domain/ip/pkg is in the global blacklist.
@@ -213,30 +222,49 @@ func (p Policy) IsBlacklisted(domain, ipStr, pkg string) bool {
 	return matchListGroup(p.Blacklist, d, ip, hasIP, pkg)
 }
 
-// DecideFlow evaluates a live TCP/UDP flow using the strict priority rules:
-//  1. AI list (even if also in blacklist): direct + AI DNS, AWG forbidden (fallback AWG only if AI DNS failed & not blacklisted).
-//  2. Blacklist (when not in AI): direct + normal DNS.
-//  3. Whitelist mode (when active) miss: direct.
-//  4. Custom rules & Services (ciadpi TCP; UDP 443 blocked for ciadpi targets; other UDP -> AWG).
-//  5. Fallback to AWG when ciadpi is disabled/unavailable, or direct if AWG is off.
+// DecideFlow evaluates a live TCP/UDP flow using strict priority rules:
+//  1. AI domain (even if also in blacklist):
+//     - UDP 443 (QUIC) is blocked so the app falls back to TCP with visible SNI.
+//     - If AI smart DNS failed: fallback to AWG (unless blacklisted), logged explicitly.
+//     - Otherwise: direct with AI DNS, AWG forbidden.
+//  2. Non-AI domain from an AI app: routed via AWG (NOT direct).
+//  3. Blacklist (when not an AI domain): direct with normal DNS.
+//  4. Whitelist mode (when active) miss: direct.
+//  5. Custom rules & Services (ciadpi TCP; UDP 443 blocked for ciadpi targets; other UDP -> AWG).
+//  6. Fallback to AWG when ciadpi is disabled/unavailable, or direct if AWG is off.
 func (p Policy) DecideFlow(domain, ipStr string, port uint16, proto string, pkg string, caps FlowCaps) Decision {
 	d := normalizeDomain(domain)
 	pkg = strings.TrimSpace(pkg)
 	ip, hasIP := parseAddr(ipStr)
 	isUDP := strings.EqualFold(proto, "udp")
 
-	inAI := matchListGroup(p.AI, d, ip, hasIP, pkg)
+	domainInAI := d != "" && matchDomainList(p.AI.Domains, d)
+	appInAI := pkg != "" && containsExact(p.AI.Apps, pkg)
 	inBlacklist := matchListGroup(p.Blacklist, d, ip, hasIP, pkg)
 
-	// Priority 1 & 2: AI list ALWAYS beats everything else (AWG forbidden when in blacklist too).
-	if inAI {
-		if caps.AIDNSFailed && !inBlacklist && caps.AWGEnabled {
-			return Decision{Action: ActionAWG, Reason: "ai-dns-fallback", UseAIDNS: false}
+	// Priority 1: AI domain always gets smart DNS + direct (or QUIC drop on UDP 443).
+	if domainInAI {
+		if isUDP && port == 443 {
+			return Decision{Action: ActionBlock, Reason: "ai-quic-drop", UseAIDNS: true}
+		}
+		if caps.AIDNSFailed {
+			if !inBlacklist && caps.AWGEnabled {
+				return Decision{Action: ActionAWG, Reason: "ai-dns-fail->awg", UseAIDNS: false}
+			}
+			return Decision{Action: ActionDirect, Reason: "ai-dns-fail-direct", UseAIDNS: true}
 		}
 		if inBlacklist {
 			return Decision{Action: ActionDirect, Reason: "ai+blacklist", UseAIDNS: true}
 		}
 		return Decision{Action: ActionDirect, Reason: "ai", UseAIDNS: true}
+	}
+
+	// Priority 2: Other traffic from AI apps (non-AI domains/telemetry/assets) goes through AWG.
+	if appInAI {
+		if caps.AWGEnabled {
+			return Decision{Action: ActionAWG, Reason: "ai-app->awg"}
+		}
+		return Decision{Action: ActionDirect, Reason: "ai-app-awg-off->direct"}
 	}
 
 	// Priority 3: Blacklist -> direct with normal DNS.
