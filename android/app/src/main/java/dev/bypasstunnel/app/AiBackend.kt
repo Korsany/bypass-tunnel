@@ -11,7 +11,9 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
+import java.util.UUID
 
 data class ChatMessage(val fromUser: Boolean, val text: String)
 
@@ -19,6 +21,25 @@ data class ModelInfo(
     val id: String,
     val ownedBy: String = "",
 )
+
+data class AiProviderProfile(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String = "",
+    val baseUrl: String = "",
+    val apiKey: String = "",
+    val model: String = "",
+) {
+    val isConfigured: Boolean
+        get() = baseUrl.isNotBlank() && apiKey.isNotBlank()
+
+    val displayName: String
+        get() = name.trim().ifBlank {
+            runCatching { URI(CustomOpenAiBackend.normalizeBaseUrl(baseUrl)).host }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?: "Провайдер"
+        }
+}
 
 data class CustomAiConfig(
     val baseUrl: String = "",
@@ -122,10 +143,11 @@ private fun buildHistoryMessages(
 ): MutableList<JSONObject> = mutableListOf<JSONObject>().apply {
     add(JSONObject().put("role", "system").put("content", systemPrompt))
     for (m in history.takeLast(12)) {
+        val content = if (m.fromUser) m.text else AiWidgets.stripWidgets(m.text)
         add(
             JSONObject()
                 .put("role", if (m.fromUser) "user" else "assistant")
-                .put("content", m.text),
+                .put("content", content),
         )
     }
 }

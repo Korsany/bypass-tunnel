@@ -1,15 +1,26 @@
 package dev.bypasstunnel.app
 
+import android.annotation.SuppressLint
+import android.app.Dialog
 import android.content.Intent
+import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Bundle
 import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
@@ -34,6 +45,7 @@ import java.util.Locale
 
 class ChatActivity : AppCompatActivity() {
     private val history = mutableListOf<ChatMessage>()
+    private val widgetWebViews = mutableListOf<WebView>()
     private lateinit var store: TokenStore
     private lateinit var balancePill: LinearLayout
     private lateinit var balanceIcon: ImageView
@@ -83,8 +95,8 @@ class ChatActivity : AppCompatActivity() {
             isClickable = true
             isFocusable = true
             setOnClickListener {
-                if (store.loadCustomAi().isConfigured) {
-                    showProviderDialog()
+                if (store.activeProvider() != null) {
+                    showProvidersDialog()
                 } else {
                     startActivity(Intent(this@ChatActivity, PuzzleActivity::class.java))
                 }
@@ -107,13 +119,13 @@ class ChatActivity : AppCompatActivity() {
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             setPadding(dp(10), dp(10), dp(10), dp(10))
             setColorFilter(getColor(R.color.text_primary))
-            contentDescription = "Свой провайдер"
-            setOnClickListener { showProviderDialog() }
+            contentDescription = "Провайдеры ИИ"
+            setOnClickListener { showProvidersDialog() }
         }, LinearLayout.LayoutParams(dp(40), dp(40)))
 
         root.addView(header)
 
-        // Compact control bar: model picker, thinking level, multi-agent limits & mode.
+        // Compact control bar: active provider/model picker, thinking level, multi-agent limits & mode.
         val controlsScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             setPadding(dp(16), 0, dp(16), dp(6))
@@ -123,15 +135,14 @@ class ChatActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         modelChip = makeChip {
-            val cfg = store.loadCustomAi()
-            if (cfg.isConfigured) {
-                showModelPickerDialog(cfg.baseUrl, cfg.apiKey, cfg.model) { picked ->
-                    val latest = store.loadCustomAi()
-                    store.saveCustomAi(latest.copy(model = picked))
+            val active = store.activeProvider()
+            if (active != null) {
+                showModelPickerDialog(active.baseUrl, active.apiKey, active.model) { picked ->
+                    store.upsertProvider(active.copy(model = picked), makeActive = true)
                     refreshControls()
                 }
             } else {
-                showProviderDialog()
+                showProvidersDialog()
             }
         }
         thinkingChip = makeChip { showThinkingDialog() }
@@ -179,7 +190,7 @@ class ChatActivity : AppCompatActivity() {
             setPadding(0, dp(4), 0, 0)
         }
         costHint = label("1 сообщение = 1 токен", 12f, R.color.text_secondary).apply {
-            setOnClickListener { showProviderDialog() }
+            setOnClickListener { showProvidersDialog() }
         }
         bottom.addView(costHint, LinearLayout.LayoutParams(0, -2, 1f))
         send = ImageButton(this).apply {
@@ -208,6 +219,14 @@ class ChatActivity : AppCompatActivity() {
         refreshControls()
     }
 
+    override fun onDestroy() {
+        for (wv in widgetWebViews) {
+            runCatching { wv.destroy() }
+        }
+        widgetWebViews.clear()
+        super.onDestroy()
+    }
+
     private fun makeChip(onClick: () -> Unit): TextView = label("", 12f, R.color.text_primary).apply {
         background = GradientDrawable().apply {
             setColor(getColor(R.color.bg_card))
@@ -223,29 +242,30 @@ class ChatActivity : AppCompatActivity() {
     }
 
     private fun refreshControls() {
-        val custom = store.loadCustomAi()
-        if (custom.isConfigured) {
+        val active = store.activeProvider()
+        val cfg = store.loadCustomAi()
+        if (active != null) {
             balanceIcon.visibility = View.GONE
             balanceCount.text = "API"
-            costHint.text = "Свой провайдер · без токенов"
+            costHint.text = "${active.displayName} · без токенов ›"
             modelChip.visibility = View.VISIBLE
-            val modelLabel = custom.model.trim().ifBlank { "gpt-4o-mini" }
+            val modelLabel = active.model.trim().ifBlank { "gpt-4o-mini" }
             modelChip.text = "Модель: ${shortenModel(modelLabel)}"
         } else {
             balanceIcon.visibility = View.VISIBLE
             balanceCount.text = store.tokens.toString()
-            costHint.text = "1 сообщение = 1 токен · свой API ›"
+            costHint.text = "1 сообщение = 1 токен · провайдеры ›"
             modelChip.visibility = View.GONE
         }
 
-        thinkingChip.text = "Мышление: ${custom.thinkingLevel.label}"
+        thinkingChip.text = "Мышление: ${cfg.thinkingLevel.label}"
 
-        agentsChip.text = if (custom.agentMode == AgentMode.OFF) {
+        agentsChip.text = if (cfg.agentMode == AgentMode.OFF) {
             "Агенты: Выкл"
         } else {
-            "Агенты: ${custom.agentMode.shortLabel} · ${custom.maxAgentsPerCall}×${custom.maxRounds}"
+            "Агенты: ${cfg.agentMode.shortLabel} · ${cfg.maxAgentsPerCall}×${cfg.maxRounds}"
         }
-        agentsChip.alpha = if (!custom.isConfigured && custom.agentMode != AgentMode.OFF) 0.55f else 1f
+        agentsChip.alpha = if (active == null && cfg.agentMode != AgentMode.OFF) 0.55f else 1f
     }
 
     private fun shortenModel(raw: String): String {
@@ -262,8 +282,12 @@ class ChatActivity : AppCompatActivity() {
         MaterialAlertDialogBuilder(this)
             .setTitle("Уровень размышлений")
             .setSingleChoiceItems(titles, checked) { dialog, which ->
-                val latest = store.loadCustomAi()
-                store.saveCustomAi(latest.copy(thinkingLevel = levels[which]))
+                store.saveAiPreferences(
+                    thinkingLevel = levels[which],
+                    agentMode = cur.agentMode,
+                    maxAgentsPerCall = cur.maxAgentsPerCall,
+                    maxRounds = cur.maxRounds,
+                )
                 refreshControls()
                 dialog.dismiss()
             }
@@ -383,13 +407,11 @@ class ChatActivity : AppCompatActivity() {
             .setTitle("Мультиагентность")
             .setView(container)
             .setPositiveButton("Сохранить") { _, _ ->
-                val latest = store.loadCustomAi()
-                store.saveCustomAi(
-                    latest.copy(
-                        agentMode = selectedMode,
-                        maxAgentsPerCall = maxAgents,
-                        maxRounds = maxRounds,
-                    ),
+                store.saveAiPreferences(
+                    thinkingLevel = cur.thinkingLevel,
+                    agentMode = selectedMode,
+                    maxAgentsPerCall = maxAgents,
+                    maxRounds = maxRounds,
                 )
                 refreshControls()
                 onSaved?.invoke()
@@ -442,12 +464,8 @@ class ChatActivity : AppCompatActivity() {
         }
         container.addView(search, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
 
-        val listHost = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        val listScroll = ScrollView(this).apply {
-            addView(listHost)
-        }
+        val listHost = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val listScroll = ScrollView(this).apply { addView(listHost) }
         val maxHeight = (resources.displayMetrics.heightPixels * 0.45f).toInt()
         container.addView(listScroll, LinearLayout.LayoutParams(-1, maxHeight))
 
@@ -556,15 +574,196 @@ class ChatActivity : AppCompatActivity() {
         dialog.show()
     }
 
-    private fun showProviderDialog() {
-        val cur = store.loadCustomAi()
-        val pad = dp(18)
+    private fun showProvidersDialog() {
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(pad, dp(8), pad, 0)
+            setPadding(dp(16), dp(8), dp(16), dp(4))
+        }
+        val listHost = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val scrollBox = ScrollView(this).apply { addView(listHost) }
+        val maxListHeight = (resources.displayMetrics.heightPixels * 0.48f).toInt()
+        container.addView(scrollBox, LinearLayout.LayoutParams(-1, maxListHeight.coerceAtMost(dp(360))))
+
+        val addBtn = label("+ Добавить провайдер", 14f, R.color.mono_ink).apply {
+            background = rounded(R.color.mono_light, 14)
+            gravity = Gravity.CENTER
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            isClickable = true
+            isFocusable = true
+        }
+        container.addView(addBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+
+        val agentsBtn = label("", 12f, R.color.text_secondary).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(10), dp(4), dp(2))
+            isClickable = true
+            isFocusable = true
+        }
+        container.addView(agentsBtn)
+
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle("Провайдеры ИИ")
+            .setView(container)
+            .setNegativeButton("Закрыть", null)
+            .create()
+
+        fun paintAgentsBtn() {
+            val latest = store.loadCustomAi()
+            agentsBtn.text = "Мышление: ${latest.thinkingLevel.label} · Агенты: ${latest.agentMode.shortLabel} (${latest.maxAgentsPerCall}×${latest.maxRounds}) ›"
         }
 
-        fun makeField(hint: String, value: String, secret: Boolean = false): TextInputEditText {
+        fun renderProviders() {
+            listHost.removeAllViews()
+            val providers = store.loadProviders()
+            val activeId = store.activeProvider()?.id.orEmpty()
+
+            // Built-in Pollinations row
+            val freeActive = activeId.isEmpty()
+            val freeRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = GradientDrawable().apply {
+                    setColor(getColor(if (freeActive) R.color.bg_card_elevated else R.color.bg_card))
+                    cornerRadius = dp(12).toFloat()
+                    setStroke(dp(1), getColor(if (freeActive) R.color.mono_light else R.color.divider))
+                }
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    store.setActiveProvider("")
+                    refreshControls()
+                    renderProviders()
+                }
+            }
+            val freeCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            freeCol.addView(label("Pollinations (встроенный)", 14f).apply {
+                setTypeface(typeface, if (freeActive) Typeface.BOLD else Typeface.NORMAL)
+            })
+            freeCol.addView(label("Бесплатно · тратятся токены", 11f, R.color.text_secondary))
+            freeRow.addView(freeCol, LinearLayout.LayoutParams(0, -2, 1f))
+            if (freeActive) {
+                freeRow.addView(label("✓", 14f, R.color.mono_light).apply {
+                    setTypeface(typeface, Typeface.BOLD)
+                })
+            }
+            listHost.addView(freeRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+
+            if (providers.isEmpty()) {
+                listHost.addView(
+                    label(
+                        "Свои провайдеры не добавлены. Подключи OpenRouter, Groq, Gemini, ReformBoss или OmniRoute — ключи хранятся только на устройстве и не попадают в бэкап.",
+                        12f,
+                        R.color.text_secondary,
+                    ).apply { setPadding(dp(4), dp(4), dp(4), dp(4)) },
+                )
+            }
+
+            for (p in providers) {
+                val active = p.id == activeId
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = GradientDrawable().apply {
+                        setColor(getColor(if (active) R.color.bg_card_elevated else R.color.bg_card))
+                        cornerRadius = dp(12).toFloat()
+                        setStroke(dp(1), getColor(if (active) R.color.mono_light else R.color.divider))
+                    }
+                    setPadding(dp(12), dp(10), dp(8), dp(10))
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener {
+                        if (p.isConfigured) {
+                            store.setActiveProvider(p.id)
+                            refreshControls()
+                            renderProviders()
+                        } else {
+                            showProviderEditorDialog(p) {
+                                refreshControls()
+                                renderProviders()
+                            }
+                        }
+                    }
+                }
+                val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                col.addView(label(p.displayName, 14f).apply {
+                    setTypeface(typeface, if (active) Typeface.BOLD else Typeface.NORMAL)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+                val sub = if (p.isConfigured) {
+                    val m = p.model.ifBlank { "gpt-4o-mini" }
+                    "${shortenModel(m)} · ${CustomOpenAiBackend.normalizeBaseUrl(p.baseUrl).removePrefix("https://").removePrefix("http://")}"
+                } else {
+                    "Не указан URL или ключ"
+                }
+                col.addView(label(sub, 11f, R.color.text_secondary).apply {
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+                row.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+                if (active) {
+                    row.addView(label("✓", 14f, R.color.mono_light).apply {
+                        setTypeface(typeface, Typeface.BOLD)
+                        setPadding(dp(4), 0, dp(4), 0)
+                    })
+                }
+                row.addView(label("✎", 14f, R.color.text_secondary).apply {
+                    setPadding(dp(8), dp(4), dp(8), dp(4))
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener {
+                        showProviderEditorDialog(p) {
+                            refreshControls()
+                            renderProviders()
+                        }
+                    }
+                })
+                row.addView(label("×", 18f, R.color.status_error).apply {
+                    setPadding(dp(8), dp(2), dp(8), dp(2))
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener {
+                        MaterialAlertDialogBuilder(this@ChatActivity)
+                            .setTitle("Удалить «${p.displayName}»?")
+                            .setMessage("Ключ и настройки этого провайдера будут удалены с устройства.")
+                            .setPositiveButton("Удалить") { _, _ ->
+                                store.deleteProvider(p.id)
+                                refreshControls()
+                                renderProviders()
+                            }
+                            .setNegativeButton("Отмена", null)
+                            .show()
+                    }
+                })
+                listHost.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+            }
+        }
+
+        addBtn.setOnClickListener {
+            showProviderEditorDialog(null) {
+                refreshControls()
+                renderProviders()
+            }
+        }
+        agentsBtn.setOnClickListener { showAgentsDialog { paintAgentsBtn() } }
+
+        paintAgentsBtn()
+        renderProviders()
+        dialog.show()
+    }
+
+    private fun showProviderEditorDialog(
+        existing: AiProviderProfile?,
+        onSaved: () -> Unit,
+    ) {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(8), dp(18), 0)
+        }
+
+        fun makeField(hint: String, value: String, inputType: Int, secret: Boolean = false): TextInputEditText {
             val til = TextInputLayout(this).apply {
                 this.hint = hint
                 boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
@@ -575,28 +774,34 @@ class ChatActivity : AppCompatActivity() {
                 setText(value)
                 textSize = 14f
                 setTextColor(getColor(R.color.text_primary))
-                inputType = if (secret) {
-                    InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-                } else {
-                    InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-                }
+                this.inputType = inputType
             }
             til.addView(et)
             container.addView(til)
             return et
         }
 
-        container.addView(label(
-            "OpenAI-совместимый API (OpenRouter, Groq, Gemini, ReformBoss, OmniRoute). При активном ключе токены не тратятся. Ключ хранится только на устройстве.",
-            12f,
-            R.color.text_secondary,
-        ).apply {
-            setPadding(0, 0, 0, dp(10))
-        })
-
-        val etUrl = makeField("Base URL (напр. https://openrouter.ai/api/v1)", cur.baseUrl)
-        val etKey = makeField("API Key", cur.apiKey, secret = true)
-        val etModel = makeField("Модель (напр. auto или gpt-4o-mini)", cur.model)
+        val etName = makeField(
+            "Название (напр. OpenRouter)",
+            existing?.name.orEmpty(),
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS,
+        )
+        val etUrl = makeField(
+            "Base URL (напр. https://openrouter.ai/api/v1)",
+            existing?.baseUrl.orEmpty(),
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
+        )
+        val etKey = makeField(
+            "API Key",
+            existing?.apiKey.orEmpty(),
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
+            secret = true,
+        )
+        val etModel = makeField(
+            "Модель (напр. auto или gpt-4o-mini)",
+            existing?.model.orEmpty(),
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
+        )
 
         val pickBtn = label("Выбрать модель из /models ›", 13f, R.color.mono_light).apply {
             background = rounded(R.color.bg_card_elevated, 12)
@@ -614,51 +819,25 @@ class ChatActivity : AppCompatActivity() {
                 }
             }
         }
-        container.addView(pickBtn, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
-
-        val agentsBtn = label("", 12f, R.color.text_secondary).apply {
-            setPadding(dp(4), dp(4), dp(4), dp(4))
-            isClickable = true
-            isFocusable = true
-        }
-        fun paintAgentsBtn() {
-            val latest = store.loadCustomAi()
-            agentsBtn.text = "Мышление: ${latest.thinkingLevel.label} · Агенты: ${latest.agentMode.shortLabel} (${latest.maxAgentsPerCall}×${latest.maxRounds}) ›"
-        }
-        paintAgentsBtn()
-        agentsBtn.setOnClickListener { showAgentsDialog { paintAgentsBtn() } }
-        container.addView(agentsBtn)
+        container.addView(pickBtn, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
 
         MaterialAlertDialogBuilder(this)
-            .setTitle("Свой провайдер ИИ")
+            .setTitle(if (existing == null) "Новый провайдер" else "Редактировать провайдер")
             .setView(container)
             .setPositiveButton("Сохранить") { _, _ ->
-                val latest = store.loadCustomAi()
-                val cfg = latest.copy(
+                val profile = (existing ?: AiProviderProfile()).copy(
+                    name = etName.text?.toString()?.trim().orEmpty(),
                     baseUrl = etUrl.text?.toString()?.trim().orEmpty(),
                     apiKey = etKey.text?.toString()?.trim().orEmpty(),
                     model = etModel.text?.toString()?.trim().orEmpty(),
                 )
-                store.saveCustomAi(cfg)
-                refreshControls()
-                if (cfg.isConfigured) {
-                    Toast.makeText(this, "Свой API включён — токены не тратятся", Toast.LENGTH_SHORT).show()
+                store.upsertProvider(profile, makeActive = true)
+                onSaved()
+                if (profile.isConfigured) {
+                    Toast.makeText(this, "Активен: ${profile.displayName}", Toast.LENGTH_SHORT).show()
                 } else {
-                    Toast.makeText(this, "Укажи URL и ключ — пока работает встроенный", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Укажи URL и ключ, чтобы включить провайдер", Toast.LENGTH_SHORT).show()
                 }
-            }
-            .setNeutralButton("Сбросить") { _, _ ->
-                val latest = store.loadCustomAi()
-                store.saveCustomAi(
-                    CustomAiConfig(
-                        thinkingLevel = latest.thinkingLevel,
-                        agentMode = AgentMode.OFF,
-                        maxAgentsPerCall = latest.maxAgentsPerCall,
-                        maxRounds = latest.maxRounds,
-                    ),
-                )
-                refreshControls()
-                Toast.makeText(this, "Возвращён встроенный провайдер", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Отмена", null)
             .show()
@@ -693,7 +872,14 @@ class ChatActivity : AppCompatActivity() {
         messages.addView(agentsHost, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
         val agentViews = mutableMapOf<String, AgentCardHolder>()
 
-        val answer = addBubble("…", false, topMarginDp = 6)
+        val answerHost = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val placeholder = label("…", 15f).apply {
+            setLineSpacing(0f, 1.25f)
+        }
+        answerHost.addView(placeholder, LinearLayout.LayoutParams(-1, -2))
+        messages.addView(answerHost, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         setBusy(true)
 
         activeJob = lifecycleScope.launch {
@@ -704,32 +890,228 @@ class ChatActivity : AppCompatActivity() {
                     }
                 }
                 history += ChatMessage(false, result.text)
-                answer.text = result.text
+                renderAssistantAnswer(answerHost, result.text)
                 if (result.toolsFallbackUsed) {
-                    messages.addView(
+                    answerHost.addView(
                         label("Провайдер не поддержал tool calling — ответ без субагентов.", 11f, R.color.text_secondary).apply {
-                            setPadding(0, dp(4), 0, 0)
+                            setPadding(0, dp(6), 0, 0)
                         },
                         LinearLayout.LayoutParams(-1, -2),
                     )
                 }
             } catch (e: CancellationException) {
                 if (!usingCustom) store.refund(1)
-                history.removeAt(history.lastIndex)
-                answer.text = "Остановлено."
+                if (history.isNotEmpty()) history.removeAt(history.lastIndex)
+                placeholder.text = "Остановлено."
                 refreshControls()
                 throw e
             } catch (e: Exception) {
                 if (!usingCustom) store.refund(1)
-                history.removeAt(history.lastIndex)
+                if (history.isNotEmpty()) history.removeAt(history.lastIndex)
                 val suffix = if (usingCustom) "" else " Токен вернулся."
-                answer.text = "Ошибка: ${e.message ?: "не получилось ответить"}.$suffix"
+                placeholder.text = "Ошибка: ${e.message ?: "не получилось ответить"}.$suffix"
                 refreshControls()
             } finally {
                 activeJob = null
                 setBusy(false)
                 scrollDown()
             }
+        }
+    }
+
+    private fun renderAssistantAnswer(host: LinearLayout, rawText: String) {
+        host.removeAllViews()
+        val blocks = AiWidgets.parseBlocks(rawText)
+        if (blocks.isEmpty()) {
+            host.addView(label(rawText, 15f).apply {
+                setTextIsSelectable(true)
+                setLineSpacing(0f, 1.25f)
+            }, LinearLayout.LayoutParams(-1, -2))
+            return
+        }
+        blocks.forEachIndexed { idx, block ->
+            val topMargin = if (idx == 0) 0 else dp(10)
+            when (block) {
+                is ChatBlock.Text -> {
+                    host.addView(label(block.content, 15f).apply {
+                        setTextIsSelectable(true)
+                        setLineSpacing(0f, 1.25f)
+                    }, LinearLayout.LayoutParams(-1, -2).apply { this.topMargin = topMargin })
+                }
+                is ChatBlock.Widget -> {
+                    host.addView(buildWidgetCard(block), LinearLayout.LayoutParams(-1, -2).apply {
+                        this.topMargin = topMargin
+                    })
+                }
+            }
+        }
+    }
+
+    private fun buildWidgetCard(widget: ChatBlock.Widget): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                setColor(getColor(R.color.bg_card))
+                cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), getColor(R.color.divider))
+            }
+            clipToOutline = true
+        }
+
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(8), dp(8), dp(8))
+        }
+        head.addView(label(widget.title, 13f).apply {
+            setTypeface(typeface, Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+
+        if (!widget.pending) {
+            val expandBtn = label("Развернуть", 11f, R.color.mono_light).apply {
+                background = rounded(R.color.bg_card_elevated, 10)
+                setPadding(dp(9), dp(5), dp(9), dp(5))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { openWidgetFullscreen(widget) }
+            }
+            head.addView(expandBtn, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+        }
+        card.addView(head)
+
+        if (widget.pending) {
+            card.addView(label("Генерация виджета…", 12f, R.color.text_secondary).apply {
+                setPadding(dp(12), dp(4), dp(12), dp(12))
+            })
+            return card
+        }
+
+        val divider = View(this).apply { setBackgroundColor(getColor(R.color.divider)) }
+        card.addView(divider, LinearLayout.LayoutParams(-1, dp(1)))
+
+        val wv = createSandboxedWebView(widget.html, widget.size) { heightPx ->
+            val lp = heightPx.coerceIn(dp(widget.size.minDp), dp(widget.size.maxDp))
+            return@createSandboxedWebView lp
+        }
+        widgetWebViews += wv
+        card.addView(wv, LinearLayout.LayoutParams(-1, dp(widget.size.defaultDp)))
+        return card
+    }
+
+    private fun openWidgetFullscreen(widget: ChatBlock.Widget) {
+        val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(getColor(R.color.bg_surface))
+        }
+        val topBar = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(14), dp(12), dp(10))
+        }
+        topBar.addView(label(widget.title, 16f).apply {
+            setTypeface(typeface, Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        val closeBtn = label("Закрыть", 13f, R.color.mono_light).apply {
+            background = rounded(R.color.bg_card, 12)
+            setPadding(dp(12), dp(7), dp(12), dp(7))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { dialog.dismiss() }
+        }
+        topBar.addView(closeBtn)
+        root.addView(topBar)
+        root.addView(View(this).apply { setBackgroundColor(getColor(R.color.divider)) }, LinearLayout.LayoutParams(-1, dp(1)))
+
+        val wv = createSandboxedWebView(widget.html, WidgetSize.FULL, clampHeight = null)
+        root.addView(wv, LinearLayout.LayoutParams(-1, 0, 1f))
+        dialog.setContentView(root)
+        dialog.setOnDismissListener {
+            runCatching { wv.destroy() }
+        }
+        dialog.show()
+    }
+
+    @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
+    private fun createSandboxedWebView(
+        html: String,
+        size: WidgetSize,
+        clampHeight: ((Int) -> Int)?,
+    ): WebView {
+        lateinit var wv: WebView
+        wv = WebView(this).apply {
+            setBackgroundColor(Color.parseColor("#121212"))
+            isVerticalScrollBarEnabled = false
+            isHorizontalScrollBarEnabled = false
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = false
+                databaseEnabled = false
+                allowFileAccess = false
+                allowContentAccess = false
+                @Suppress("DEPRECATION")
+                allowFileAccessFromFileURLs = false
+                @Suppress("DEPRECATION")
+                allowUniversalAccessFromFileURLs = false
+                setSupportMultipleWindows(false)
+                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                cacheMode = WebSettings.LOAD_NO_CACHE
+            }
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                    openExternalSafe(request.url?.toString())
+                    return true
+                }
+            }
+            addJavascriptInterface(
+                object {
+                    @JavascriptInterface
+                    fun onHeight(cssHeight: Int) {
+                        if (clampHeight == null || cssHeight <= 0) return
+                        val targetPx = clampHeight(dp(cssHeight))
+                        runOnUiThread {
+                            val lp = wv.layoutParams ?: return@runOnUiThread
+                            if (Math.abs(lp.height - targetPx) >= dp(4)) {
+                                lp.height = targetPx
+                                wv.layoutParams = lp
+                            }
+                        }
+                    }
+
+                    @JavascriptInterface
+                    fun onLink(url: String?) {
+                        runOnUiThread { openExternalSafe(url) }
+                    }
+                },
+                "__btWidget",
+            )
+            // Keep interactive canvas/sliders draggable inside parent ScrollView.
+            if (clampHeight != null) {
+                setOnTouchListener { v, event ->
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE ->
+                            v.parent?.requestDisallowInterceptTouchEvent(true)
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                            v.parent?.requestDisallowInterceptTouchEvent(false)
+                    }
+                    false
+                }
+            }
+            layoutParams = ViewGroup.LayoutParams(-1, dp(size.defaultDp))
+            // Opaque null origin: matches sandbox="allow-scripts" with no access to app files or storage.
+            loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+        }
+        return wv
+    }
+
+    private fun openExternalSafe(rawUrl: String?) {
+        val url = rawUrl?.trim().orEmpty()
+        if (!url.startsWith("https://", ignoreCase = true) && !url.startsWith("http://", ignoreCase = true)) return
+        runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         }
     }
 
