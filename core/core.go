@@ -543,7 +543,6 @@ func StartRouter(tunFD, mtu int, upstreamDNS string, protector Protector, appRes
 
 	// Dedicated smart DNS switcher strictly for AI domains (never assigned to other domains).
 	mu.RLock()
-	usePlain := aiPlainFirst
 	prefID := aiPreferredDNS
 	mu.RUnlock()
 	aiResolver, aiErr := doh.NewAISwitcher(dohProtectFn)
@@ -552,8 +551,7 @@ func StartRouter(tunFD, mtu int, upstreamDNS string, protector Protector, appRes
 		if prefID != "" {
 			aiResolver.SetPreferredProvider(prefID)
 		}
-		if usePlain {
-			resolveAIFn = doh.PlainThenDoH(tunnel.DialUDP, doh.GeoHidePlainServers, aiResolver.Resolve,
+		plainThenDoH := doh.PlainThenDoH(tunnel.DialUDP, doh.GeoHidePlainServers, aiResolver.Resolve,
 				func(domain, source, result string) {
 					flowLogger.Add("dns", "", domain, source, "ai-answer", result)
 					if strings.Contains(result, "rcode=0") {
@@ -570,8 +568,7 @@ func StartRouter(tunFD, mtu int, upstreamDNS string, protector Protector, appRes
 						mu.Unlock()
 					}
 				})
-		} else {
-			resolveAIFn = func(ctx context.Context, query []byte) ([]byte, error) {
+		dohOnly := func(ctx context.Context, query []byte) ([]byte, error) {
 				resp, err := aiResolver.Resolve(ctx, query)
 				if err == nil {
 					if pid := aiResolver.ActiveProviderID(); pid != "" {
@@ -580,8 +577,16 @@ func StartRouter(tunFD, mtu int, upstreamDNS string, protector Protector, appRes
 						mu.Unlock()
 					}
 				}
-				return resp, err
+			return resp, err
+		}
+		resolveAIFn = func(ctx context.Context, query []byte) ([]byte, error) {
+			mu.RLock()
+			plain := aiPlainFirst && aiPreferredDNS == ""
+			mu.RUnlock()
+			if plain {
+				return plainThenDoH(ctx, query)
 			}
+			return dohOnly(ctx, query)
 		}
 	}
 

@@ -97,8 +97,8 @@ func Start(cfg Config) (*Engine, error) {
 		logger = NewFlowLogger(250)
 	}
 
-	// Ensure blocking mode isn't stuck in non-blocking loop issues with os.File.
-	_ = unix.SetNonblock(cfg.TunFD, false)
+	// Non-blocking fd is handled by Go's poller, so Close() interrupts a pending Read immediately.
+	_ = unix.SetNonblock(cfg.TunFD, true)
 	tunFile := os.NewFile(uintptr(cfg.TunFD), "bypass-tun")
 
 	s := stack.New(stack.Options{
@@ -724,7 +724,38 @@ func (e *Engine) serveUDP(clientConn *gonet.UDPConn, id stack.TransportEndpointI
 	}
 	defer upstream.Close()
 	e.logger.Add("udp", app, domain, dstStr, "direct", dec.Reason)
-	relayBidirectional(clientConn, upstream)
+	relayDatagrams(clientConn, upstream)
+}
+
+const udpIdleTimeout = 60 * time.Second
+
+// relayDatagrams relays connected UDP sockets until both directions are idle.
+// The caller closes both conns, which unblocks the remaining goroutine.
+func relayDatagrams(a, b net.Conn) {
+	done := make(chan struct{}, 2)
+	touch := func() {
+		d := time.Now().Add(udpIdleTimeout)
+		_ = a.SetReadDeadline(d)
+		_ = b.SetReadDeadline(d)
+	}
+	touch()
+	pipe := func(dst, src net.Conn) {
+		defer func() { done <- struct{}{} }()
+		buf := make([]byte, 32*1024)
+		for {
+			n, err := src.Read(buf)
+			if err != nil {
+				return
+			}
+			touch()
+			if _, err := dst.Write(buf[:n]); err != nil {
+				return
+			}
+		}
+	}
+	go pipe(a, b)
+	go pipe(b, a)
+	<-done
 }
 
 func relayUDP(client net.Conn, upstream net.PacketConn, remoteAddr net.Addr) {

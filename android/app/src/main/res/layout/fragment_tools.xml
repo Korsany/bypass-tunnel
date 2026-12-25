@@ -42,6 +42,15 @@
                 android:src="@drawable/ic_menu" />
         </LinearLayout>
 
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnOpenChat"
+            android:layout_width="match_parent"
+            android:layout_height="60dp"
+            android:layout_marginTop="14dp"
+            android:text="Чат с ИИ"
+            android:textAllCaps="false"
+            app:cornerRadius="18dp" />
+
         <!-- 1. Backup -->
         <LinearLayout
             android:layout_width="match_parent"

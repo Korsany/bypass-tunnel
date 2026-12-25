@@ -13,6 +13,7 @@ import androidx.core.app.NotificationCompat
 import core.AppResolver
 import core.Core
 import core.Protector
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -24,6 +25,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import java.io.File
 import java.net.InetSocketAddress
@@ -49,7 +52,6 @@ class BypassVpnService : VpnService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var startJob: Job? = null
     private var watchdogJob: Job? = null
-    private val sessionGen = AtomicLong(0)
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -80,6 +82,12 @@ class BypassVpnService : VpnService() {
 
     private fun isStale(myGen: Long): Boolean = sessionGen.get() != myGen
 
+    /** Serializes short engine mutations. A stale session can no longer touch the core. */
+    private suspend fun <T> withCore(myGen: Long, block: () -> T): T = coreLock.withLock {
+        if (isStale(myGen)) throw CancellationException("stale session")
+        block()
+    }
+
     private fun publishState(newState: TunnelState) {
         _state.value = newState
         BypassWidgets.updateAll(this, newState)
@@ -87,8 +95,7 @@ class BypassVpnService : VpnService() {
 
     private suspend fun startAll(myGen: Long, sourcePath: String?, isZip: Boolean, profileName: String) {
         try {
-            runCatching { Core.stop() }
-            if (isStale(myGen)) return
+            withCore(myGen) { runCatching { Core.stop() } }
             val settingsStore = SettingsStore(this)
             val settings = settingsStore.load()
             val protector = Protector { fd -> protect(fd.toInt()) }
@@ -120,7 +127,7 @@ class BypassVpnService : VpnService() {
                 manualDpi = settings.enableDpi,
                 awgEnabled = settings.enableAwg,
             )
-            Core.setPolicyJSON(policyJson)
+            withCore(myGen) { Core.setPolicyJSON(policyJson) }
 
             val label = if (settings.enableAwg && profileName.isNotBlank()) profileName else settings.routingMode
             if (isStale(myGen)) return
@@ -129,20 +136,24 @@ class BypassVpnService : VpnService() {
             // Start auxiliary local services using protected outbound sockets.
             var dohActive = false
             if (settings.enableDoh) {
-                Core.startDoH("127.0.0.1:5335", settings.dohEndpoints, protector)
+                withCore(myGen) { Core.startDoH("127.0.0.1:5335", settings.dohEndpoints, protector) }
                 dohActive = Core.isDoHRunning()
             }
 
             var tgwsLink = ""
             if (settings.enableTgws) {
                 val secret = settingsStore.getOrCreateTgwsSecret()
-                tgwsLink = Core.startTGWS(settings.tgwsAddr, secret, settings.tgwsCfWorkers, protector)
+                tgwsLink = withCore(myGen) {
+                    Core.startTGWS(settings.tgwsAddr, secret, settings.tgwsCfWorkers, protector)
+                }
             }
 
             var dpiActivePreset = ""
             var dpiActiveAddr = ""
             if (dpiPresetToStart.isNotBlank() && (settings.enableDpi || hasCachedDpi)) {
-                Core.startDPI(settings.dpiAddr, dpiPresetToStart, cacheDir.absolutePath, protector)
+                withCore(myGen) {
+                    Core.startDPI(settings.dpiAddr, dpiPresetToStart, cacheDir.absolutePath, protector)
+                }
                 dpiActivePreset = Core.dpiActivePreset()
                 dpiActiveAddr = Core.dpiListenAddr()
             }
@@ -177,7 +188,7 @@ class BypassVpnService : VpnService() {
                 for (cand in candidates) {
                     if (isStale(myGen)) return
                     try {
-                        val started = startSingleAwgProfile(cand, protector)
+                        val started = startSingleAwgProfile(myGen, cand, protector)
                         awgActive = true
                         resolvedEndpoint = started.first
                         mtu = started.second
@@ -186,6 +197,8 @@ class BypassVpnService : VpnService() {
                         activeProfile = cand
                         profileStore.selectProfile(cand)
                         break
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         lastErr = e
                         if (!settings.awgAutoSelect) throw e
@@ -222,28 +235,20 @@ class BypassVpnService : VpnService() {
                 }
             }
 
-            if (isStale(myGen)) return
-            val pfd = builder.establish() ?: error("Не удалось создать TUN-интерфейс")
-            if (isStale(myGen)) {
-                runCatching { pfd.close() }
-                return
-            }
-            val detachedFd = pfd.detachFd().toLong()
-
             val cm = getSystemService(ConnectivityManager::class.java)
             val appResolver = AppResolver { proto, srcIP, srcPort, dstIP, dstPort ->
                 resolvePackageName(cm, proto.toInt(), srcIP, srcPort.toInt(), dstIP, dstPort.toInt())
             }
-
+            // establish + startRouter are one step: stop can't slip in between and leak the TUN fd.
             val preferredAiDns = if (settings.aiDnsMode == "manual") settings.aiDnsProvider else ""
-            Core.setAIConfig(settings.aiPlainFirst, preferredAiDns)
-            Core.startRouter(detachedFd, mtu.toLong(), upstreamDns, protector, appResolver)
+            withCore(myGen) {
+                Core.setAIConfig(settings.aiPlainFirst, preferredAiDns)
+                val pfd = builder.establish() ?: error("Не удалось создать TUN-интерфейс")
+                Core.startRouter(pfd.detachFd().toLong(), mtu.toLong(), upstreamDns, protector, appResolver)
+            }
 
             val finalLabel = if (awgActive && activeProfileLabel.isNotBlank()) activeProfileLabel else label
-            if (isStale(myGen)) {
-                runCatching { Core.stop() }
-                return
-            }
+            if (isStale(myGen)) return
             updateNotification("${getString(R.string.status_connected)}: $finalLabel")
             publishState(
                 TunnelState.Connected(
@@ -266,14 +271,15 @@ class BypassVpnService : VpnService() {
         } catch (e: Exception) {
             if (isStale(myGen)) return
             watchdogJob?.cancel()
-            runCatching { Core.stop() }
+            coreLock.withLock { if (!isStale(myGen)) runCatching { Core.stop() } }
+            if (isStale(myGen)) return
             publishState(TunnelState.Error(e.message ?: e.javaClass.simpleName))
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
     }
 
-    private fun startSingleAwgProfile(cand: AwgProfile, protector: Protector): Triple<String, Int, String> {
+    private suspend fun startSingleAwgProfile(myGen: Long, cand: AwgProfile, protector: Protector): Triple<String, Int, String> {
         val file = File(cand.sourcePath)
         if (!file.exists()) error("Файл профиля не найден: ${cand.sourcePath}")
         val confText = if (cand.isZip) null else file.readText()
@@ -293,12 +299,14 @@ class BypassVpnService : VpnService() {
                 candDns = if (firstDns.contains(':')) "[$firstDns]:53" else "$firstDns:53"
             }
         }
-        if (cand.isZip) {
-            Core.startAWGNetstackFromZip(cand.sourcePath, cand.name, ep, protector)
-        } else {
-            Core.startAWGNetstack(cand.name, confText!!, ep, protector)
+        withCore(myGen) {
+            if (cand.isZip) {
+                Core.startAWGNetstackFromZip(cand.sourcePath, cand.name, ep, protector)
+            } else {
+                Core.startAWGNetstack(cand.name, confText!!, ep, protector)
+            }
+            if (!Core.isRunning()) error("AWG не запустился: ${cand.displayName()}")
         }
-        if (!Core.isRunning()) error("AWG не запустился: ${cand.displayName()}")
         return Triple(ep, candMtu, candDns)
     }
 
@@ -340,7 +348,7 @@ class BypassVpnService : VpnService() {
                 for (cand in nextCandidates) {
                     if (!isActive || isStale(myGen) || !Core.isRouterRunning()) break
                     val switched = runCatching {
-                        val (ep, _, _) = startSingleAwgProfile(cand, protector)
+                        val (ep, _, _) = startSingleAwgProfile(myGen, cand, protector)
                         Core.checkAWGHealth(7000)
                         if (isStale(myGen)) return@runCatching
                         profileStore.selectProfile(cand)
@@ -465,10 +473,8 @@ class BypassVpnService : VpnService() {
         publishState(TunnelState.Idle)
         stopForeground(STOP_FOREGROUND_REMOVE)
         scope.launch {
-            if (!isStale(stopGen)) {
-                runCatching { Core.stop() }
-                if (!isStale(stopGen)) stopSelf()
-            }
+            coreLock.withLock { if (!isStale(stopGen)) runCatching { Core.stop() } }
+            if (!isStale(stopGen)) stopSelf()
         }
     }
 
@@ -478,11 +484,13 @@ class BypassVpnService : VpnService() {
     }
 
     override fun onDestroy() {
-        sessionGen.incrementAndGet()
+        val destroyGen = sessionGen.incrementAndGet()
         startJob?.cancel()
         watchdogJob?.cancel()
         publishState(TunnelState.Idle)
-        Thread { runCatching { Core.stop() } }.start()
+        CoroutineScope(Dispatchers.IO).launch {
+            coreLock.withLock { if (sessionGen.get() == destroyGen) runCatching { Core.stop() } }
+        }
         scope.cancel()
         super.onDestroy()
     }
@@ -539,6 +547,10 @@ class BypassVpnService : VpnService() {
     }
 
     companion object {
+        // Shared across service instances: the Go core is process-global.
+        private val coreLock = Mutex()
+        private val sessionGen = AtomicLong(0)
+
         const val ACTION_START = "dev.bypasstunnel.app.action.START"
         const val ACTION_STOP = "dev.bypasstunnel.app.action.STOP"
         const val EXTRA_SOURCE_PATH = "source_path"
