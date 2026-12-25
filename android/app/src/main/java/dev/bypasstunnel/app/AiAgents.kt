@@ -87,17 +87,6 @@ object AiAgents {
             "Ты встроенный помощник в Android-приложении Bypass Tunnel. " +
                 "Отвечай кратко, по делу и на русском языке, если пользователь не просит другой язык.",
         )
-        append("\n\n## Интерактивные вставки (виджеты)\n")
-        append(
-            "Когда интерактивная демонстрация, график, калькулятор или схема объясняют лучше текста, верни отдельный блок:\n" +
-                "```widget title=\"Короткое название\" size=\"card\"\n" +
-                "<!doctype html><html>...самодостаточный html/css/js...</html>\n" +
-                "```\n" +
-                "- `size=\"inline\"` — компактный блок; `size=\"card\"` — карточка в тексте; `size=\"full\"` — большая сцена (есть кнопка «Развернуть»).\n" +
-                "- Тёмный монохром: фон `#121212`, карточки `#1E1E1E`, текст `#F2F2F2`, акцент `#E2E2E2`.\n" +
-                "- Без сетевых запросов к API, без `iframe`, `document.cookie`, `localStorage` и `height: 100vh` у `body`.\n" +
-                "- Максимум 2 виджета на ответ и только если они реально помогают.",
-        )
         append("\n\n## Режим\n")
         append(
             when (thinkingLevel) {
@@ -140,7 +129,6 @@ object AiAgents {
                 "- Не задавай вопросов и не проси уточнений: реши задачу с тем, что есть.\n" +
                 "- Не пересказывай задание и не пиши вступления.\n" +
                 "- Проверяй факты и вычисления; если не уверен, скажи одной строкой.\n" +
-                "- Виджеты не делай: это работа ведущего агента.\n" +
                 "- Компактно, без воды.",
         )
         val trimmedRole = role.trim()
@@ -262,7 +250,7 @@ object AiAgents {
         var total = 0
         for (msg in history.asReversed()) {
             if (picked.size >= TRANSCRIPT_MESSAGES) break
-            val body = if (msg.fromUser) msg.text.trim() else AiWidgets.stripWidgets(msg.text).trim()
+            val body = msg.text.trim()
             if (body.isEmpty()) continue
             val clipped = if (body.length > TRANSCRIPT_MESSAGE_CHARS) {
                 body.take(TRANSCRIPT_MESSAGE_CHARS) + "…"

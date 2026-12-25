@@ -1,26 +1,15 @@
 package dev.bypasstunnel.app
 
-import android.annotation.SuppressLint
-import android.app.Dialog
 import android.content.Intent
-import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.net.Uri
 import android.os.Bundle
 import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
-import android.view.ViewGroup
-import android.webkit.JavascriptInterface
-import android.webkit.WebResourceRequest
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
@@ -44,9 +33,10 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 
 class ChatActivity : AppCompatActivity() {
-    private val history = mutableListOf<ChatMessage>()
-    private val widgetWebViews = mutableListOf<WebView>()
+    private val actionRows = mutableListOf<View>()
     private lateinit var store: TokenStore
+    private lateinit var chatStore: ChatStore
+    private lateinit var conversation: Conversation
     private lateinit var balancePill: LinearLayout
     private lateinit var balanceIcon: ImageView
     private lateinit var balanceCount: TextView
@@ -64,6 +54,8 @@ class ChatActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = TokenStore(this)
+        chatStore = ChatStore(this)
+        conversation = chatStore.load(chatStore.lastActiveChatId) ?: Conversation()
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -111,7 +103,17 @@ class ChatActivity : AppCompatActivity() {
             setTypeface(typeface, Typeface.BOLD)
         }
         balancePill.addView(balanceCount)
-        header.addView(balancePill, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) })
+        header.addView(balancePill, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6) })
+
+        header.addView(ImageButton(this).apply {
+            setImageResource(R.drawable.ic_menu)
+            background = getDrawable(R.drawable.bg_glass_icon_btn)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(9), dp(9), dp(9), dp(9))
+            setColorFilter(getColor(R.color.text_primary))
+            contentDescription = "История чатов"
+            setOnClickListener { showChatsDialog() }
+        }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(6) })
 
         header.addView(ImageButton(this).apply {
             setImageResource(R.drawable.ic_pro)
@@ -212,6 +214,7 @@ class ChatActivity : AppCompatActivity() {
         root.addView(composer, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(14), dp(4), dp(14), dp(12)) })
 
         setInsetContent(root)
+        renderConversation()
     }
 
     override fun onResume() {
@@ -220,10 +223,7 @@ class ChatActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        for (wv in widgetWebViews) {
-            runCatching { wv.destroy() }
-        }
-        widgetWebViews.clear()
+        activeJob?.cancel()
         super.onDestroy()
     }
 
@@ -271,6 +271,114 @@ class ChatActivity : AppCompatActivity() {
     private fun shortenModel(raw: String): String {
         val tail = raw.substringAfterLast('/')
         return if (tail.length <= 22) tail else tail.take(21) + "…"
+    }
+
+    private fun showChatsDialog() {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(4))
+        }
+        val newBtn = label("+ Новый чат", 14f, R.color.mono_ink).apply {
+            background = rounded(R.color.mono_light, 14)
+            gravity = Gravity.CENTER
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            isClickable = true
+            isFocusable = true
+        }
+        container.addView(newBtn, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+
+        val listHost = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val scrollBox = ScrollView(this).apply { addView(listHost) }
+        val maxListHeight = (resources.displayMetrics.heightPixels * 0.5f).toInt()
+        container.addView(scrollBox, LinearLayout.LayoutParams(-1, maxListHeight.coerceAtMost(dp(380))))
+
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle("Чаты")
+            .setView(container)
+            .setNegativeButton("Закрыть", null)
+            .create()
+
+        fun renderList() {
+            listHost.removeAllViews()
+            val items = chatStore.list()
+            if (items.isEmpty()) {
+                listHost.addView(label("Сохранённых чатов пока нет.", 13f, R.color.text_secondary).apply {
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(20), 0, dp(20))
+                })
+                return
+            }
+            for (meta in items) {
+                val active = meta.id == conversation.id
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = GradientDrawable().apply {
+                        setColor(getColor(if (active) R.color.bg_card_elevated else R.color.bg_card))
+                        cornerRadius = dp(12).toFloat()
+                        setStroke(dp(1), getColor(if (active) R.color.mono_light else R.color.divider))
+                    }
+                    setPadding(dp(12), dp(10), dp(8), dp(10))
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener {
+                        activeJob?.cancel()
+                        chatStore.load(meta.id)?.let { loaded ->
+                            conversation = loaded
+                            chatStore.lastActiveChatId = loaded.id
+                            renderConversation()
+                        }
+                        dialog.dismiss()
+                    }
+                }
+                val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                col.addView(label(meta.title, 14f).apply {
+                    setTypeface(typeface, if (active) Typeface.BOLD else Typeface.NORMAL)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+                col.addView(label("${meta.messageCount} сообщ. · ${meta.preview}", 11f, R.color.text_secondary).apply {
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+                row.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+                row.addView(label("×", 18f, R.color.status_error).apply {
+                    setPadding(dp(10), dp(4), dp(8), dp(4))
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener {
+                        MaterialAlertDialogBuilder(this@ChatActivity)
+                            .setTitle("Удалить чат?")
+                            .setMessage("«${meta.title}» будет удалён с устройства.")
+                            .setPositiveButton("Удалить") { _, _ ->
+                                val deletingCurrent = meta.id == conversation.id
+                                chatStore.delete(meta.id)
+                                if (deletingCurrent) {
+                                    activeJob?.cancel()
+                                    conversation = chatStore.load(chatStore.lastActiveChatId) ?: Conversation()
+                                    renderConversation()
+                                }
+                                renderList()
+                            }
+                            .setNegativeButton("Отмена", null)
+                            .show()
+                    }
+                })
+                listHost.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+            }
+        }
+
+        newBtn.setOnClickListener {
+            activeJob?.cancel()
+            conversation = Conversation()
+            chatStore.lastActiveChatId = ""
+            renderConversation()
+            dialog.dismiss()
+        }
+
+        renderList()
+        dialog.show()
     }
 
     private fun showThinkingDialog() {
@@ -618,7 +726,6 @@ class ChatActivity : AppCompatActivity() {
             val providers = store.loadProviders()
             val activeId = store.activeProvider()?.id.orEmpty()
 
-            // Built-in Pollinations row
             val freeActive = activeId.isEmpty()
             val freeRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -843,11 +950,58 @@ class ChatActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun renderConversation() {
+        actionRows.clear()
+        messages.removeAllViews()
+        greeting.visibility = if (conversation.messages.isEmpty()) View.VISIBLE else View.GONE
+        for (msg in conversation.messages) {
+            if (msg.fromUser) {
+                addUserBubble(msg)
+            } else {
+                addSavedAssistantBlock(msg)
+            }
+        }
+        scrollDown()
+    }
+
     private fun submit() {
         val text = input.text.toString().trim()
         if (text.isEmpty() || activeJob?.isActive == true) return
-
         val custom = store.loadCustomAi()
+        if (!custom.isConfigured && !store.spend(1)) {
+            startActivity(Intent(this, PuzzleActivity::class.java))
+            return
+        }
+        refreshControls()
+        input.setText("")
+        greeting.visibility = View.GONE
+
+        val userMsg = ChatMessage(fromUser = true, text = text)
+        conversation.messages += userMsg
+        conversation.updateAutoTitle()
+        chatStore.save(conversation)
+        addUserBubble(userMsg)
+        runAssistantGeneration(custom, chargeTokenAlreadySpent = !custom.isConfigured)
+    }
+
+    private fun retryFromMessage(msgId: String) {
+        if (activeJob?.isActive == true) return
+        val custom = store.loadCustomAi()
+        if (!custom.isConfigured && !store.spend(1)) {
+            startActivity(Intent(this, PuzzleActivity::class.java))
+            return
+        }
+        if (!conversation.prepareRetry(msgId)) {
+            if (!custom.isConfigured) store.refund(1)
+            return
+        }
+        chatStore.save(conversation)
+        refreshControls()
+        renderConversation()
+        runAssistantGeneration(custom, chargeTokenAlreadySpent = !custom.isConfigured)
+    }
+
+    private fun runAssistantGeneration(custom: CustomAiConfig, chargeTokenAlreadySpent: Boolean) {
         val usingCustom = custom.isConfigured
         val backend: AiBackend = if (usingCustom) {
             CustomOpenAiBackend(custom)
@@ -855,41 +1009,77 @@ class ChatActivity : AppCompatActivity() {
             PollinationsBackend(custom.thinkingLevel)
         }
 
-        if (!usingCustom && !store.spend(1)) {
-            startActivity(Intent(this, PuzzleActivity::class.java))
-            return
-        }
-        refreshControls()
-        input.setText("")
-        greeting.visibility = View.GONE
-        history += ChatMessage(true, text)
-        addBubble(text, true)
-
         val agentsHost = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
         }
         messages.addView(agentsHost, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
         val agentViews = mutableMapOf<String, AgentCardHolder>()
+        val agentRuns = mutableMapOf<String, AgentRun>()
 
-        val answerHost = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        val placeholder = label("…", 15f).apply {
+        val reasoningCard = ReasoningCardHolder(this)
+        messages.addView(reasoningCard.card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+
+        val answerHost = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val streamingView = label("…", 15f).apply {
+            setTextIsSelectable(true)
             setLineSpacing(0f, 1.25f)
         }
-        answerHost.addView(placeholder, LinearLayout.LayoutParams(-1, -2))
+        answerHost.addView(streamingView, LinearLayout.LayoutParams(-1, -2))
         messages.addView(answerHost, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+
+        val liveContent = StringBuilder()
+        val liveReasoning = StringBuilder()
+        var reasoningStartMs = 0L
+        var reasoningElapsedMs = 0L
+
         setBusy(true)
+        scrollDown()
 
         activeJob = lifecycleScope.launch {
             try {
-                val result = backend.replyTurn(history.toList()) { run ->
+                val result = backend.replyTurn(conversation.messages.toList()) { event ->
                     runOnUiThread {
-                        upsertAgentCard(agentsHost, agentViews, run)
+                        when (event) {
+                            is AiStreamEvent.ReasoningDelta -> {
+                                if (reasoningStartMs == 0L) reasoningStartMs = System.currentTimeMillis()
+                                liveReasoning.append(event.text)
+                                reasoningCard.update(liveReasoning.toString(), thinking = true, ms = 0L)
+                                scrollDown()
+                            }
+                            is AiStreamEvent.ContentDelta -> {
+                                if (reasoningStartMs != 0L && reasoningElapsedMs == 0L) {
+                                    reasoningElapsedMs = System.currentTimeMillis() - reasoningStartMs
+                                    reasoningCard.update(liveReasoning.toString(), thinking = false, ms = reasoningElapsedMs)
+                                }
+                                liveContent.append(event.text)
+                                streamingView.text = liveContent.toString()
+                                scrollDown()
+                            }
+                            is AiStreamEvent.AgentUpdate -> {
+                                agentRuns[event.run.id] = event.run
+                                upsertAgentCard(agentsHost, agentViews, event.run)
+                            }
+                        }
                     }
                 }
-                history += ChatMessage(false, result.text)
+
+                val finalReasoning = result.reasoning.ifBlank { liveReasoning.toString().trim() }
+                val finalReasoningMs = if (result.reasoningMs > 0L) result.reasoningMs else reasoningElapsedMs
+                if (finalReasoning.isNotEmpty()) {
+                    reasoningCard.update(finalReasoning, thinking = false, ms = finalReasoningMs)
+                }
+
+                val assistantMsg = ChatMessage(
+                    fromUser = false,
+                    text = result.text,
+                    reasoning = finalReasoning,
+                    reasoningMs = finalReasoningMs,
+                    agents = result.agents,
+                )
+                conversation.messages += assistantMsg
+                chatStore.save(conversation)
+
                 renderAssistantAnswer(answerHost, result.text)
                 if (result.toolsFallbackUsed) {
                     answerHost.addView(
@@ -899,17 +1089,51 @@ class ChatActivity : AppCompatActivity() {
                         LinearLayout.LayoutParams(-1, -2),
                     )
                 }
+                addAssistantActions(answerHost, assistantMsg)
             } catch (e: CancellationException) {
-                if (!usingCustom) store.refund(1)
-                if (history.isNotEmpty()) history.removeAt(history.lastIndex)
-                placeholder.text = "Остановлено."
-                refreshControls()
+                val partialText = liveContent.toString().trim()
+                val partialReasoning = liveReasoning.toString().trim()
+                if (partialText.isNotEmpty() || partialReasoning.isNotEmpty() || agentRuns.isNotEmpty()) {
+                    val savedText = if (partialText.isNotEmpty()) partialText else "Остановлено."
+                    val stoppedMsg = ChatMessage(
+                        fromUser = false,
+                        text = savedText,
+                        reasoning = partialReasoning,
+                        reasoningMs = reasoningElapsedMs,
+                        agents = agentRuns.values.map {
+                            if (it.state == AgentState.RUNNING) it.copy(state = AgentState.STOPPED) else it
+                        },
+                        status = "stopped",
+                    )
+                    conversation.messages += stoppedMsg
+                    chatStore.save(conversation)
+                    if (partialReasoning.isNotEmpty()) {
+                        reasoningCard.update(partialReasoning, thinking = false, ms = reasoningElapsedMs)
+                    }
+                    streamingView.text = if (partialText.isNotEmpty()) "$partialText\n\n[Остановлено]" else "Остановлено."
+                    addAssistantActions(answerHost, stoppedMsg)
+                } else {
+                    if (chargeTokenAlreadySpent) store.refund(1)
+                    streamingView.text = "Остановлено."
+                    refreshControls()
+                }
                 throw e
             } catch (e: Exception) {
-                if (!usingCustom) store.refund(1)
-                if (history.isNotEmpty()) history.removeAt(history.lastIndex)
+                if (chargeTokenAlreadySpent) store.refund(1)
                 val suffix = if (usingCustom) "" else " Токен вернулся."
-                placeholder.text = "Ошибка: ${e.message ?: "не получилось ответить"}.$suffix"
+                val errText = "Ошибка: ${e.message ?: "не получилось ответить"}.$suffix"
+                val errMsg = ChatMessage(
+                    fromUser = false,
+                    text = errText,
+                    reasoning = liveReasoning.toString().trim(),
+                    reasoningMs = reasoningElapsedMs,
+                    agents = agentRuns.values.toList(),
+                    status = "error",
+                )
+                conversation.messages += errMsg
+                chatStore.save(conversation)
+                streamingView.text = errText
+                addAssistantActions(answerHost, errMsg)
                 refreshControls()
             } finally {
                 activeJob = null
@@ -919,199 +1143,143 @@ class ChatActivity : AppCompatActivity() {
         }
     }
 
-    private fun renderAssistantAnswer(host: LinearLayout, rawText: String) {
-        host.removeAllViews()
-        val blocks = AiWidgets.parseBlocks(rawText)
-        if (blocks.isEmpty()) {
-            host.addView(label(rawText, 15f).apply {
-                setTextIsSelectable(true)
-                setLineSpacing(0f, 1.25f)
-            }, LinearLayout.LayoutParams(-1, -2))
-            return
-        }
-        blocks.forEachIndexed { idx, block ->
-            val topMargin = if (idx == 0) 0 else dp(10)
-            when (block) {
-                is ChatBlock.Text -> {
-                    host.addView(label(block.content, 15f).apply {
-                        setTextIsSelectable(true)
-                        setLineSpacing(0f, 1.25f)
-                    }, LinearLayout.LayoutParams(-1, -2).apply { this.topMargin = topMargin })
-                }
-                is ChatBlock.Widget -> {
-                    host.addView(buildWidgetCard(block), LinearLayout.LayoutParams(-1, -2).apply {
-                        this.topMargin = topMargin
-                    })
-                }
-            }
-        }
-    }
-
-    private fun buildWidgetCard(widget: ChatBlock.Widget): View {
-        val card = LinearLayout(this).apply {
+    private fun addUserBubble(msg: ChatMessage) {
+        val wrap = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply {
-                setColor(getColor(R.color.bg_card))
-                cornerRadius = dp(14).toFloat()
-                setStroke(dp(1), getColor(R.color.divider))
-            }
-            clipToOutline = true
+            gravity = Gravity.END
         }
+        val bubble = label(msg.text, 15f).apply {
+            setTextIsSelectable(true)
+            setLineSpacing(0f, 1.25f)
+            background = rounded(R.color.bg_card_elevated, 18)
+            setPadding(dp(15), dp(10), dp(15), dp(10))
+            maxWidth = (resources.displayMetrics.widthPixels * 0.8f).toInt()
+        }
+        wrap.addView(bubble, LinearLayout.LayoutParams(-2, -2))
 
-        val head = LinearLayout(this).apply {
+        val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(8), dp(8), dp(8))
+            gravity = Gravity.END
+            setPadding(0, dp(3), dp(4), 0)
         }
-        head.addView(label(widget.title, 13f).apply {
-            setTypeface(typeface, Typeface.BOLD)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-        }, LinearLayout.LayoutParams(0, -2, 1f))
+        actions.addView(makeActionChip("Копировать") {
+            SharedUiHelpers.copyToClipboard(this, "Промпт", msg.text, "Промпт скопирован")
+        })
+        actions.addView(makeActionChip("Повторить") {
+            retryFromMessage(msg.id)
+        }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(10) })
+        actionRows += actions
+        wrap.addView(actions, LinearLayout.LayoutParams(-2, -2))
 
-        if (!widget.pending) {
-            val expandBtn = label("Развернуть", 11f, R.color.mono_light).apply {
-                background = rounded(R.color.bg_card_elevated, 10)
-                setPadding(dp(9), dp(5), dp(9), dp(5))
-                isClickable = true
-                isFocusable = true
-                setOnClickListener { openWidgetFullscreen(widget) }
-            }
-            head.addView(expandBtn, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
-        }
-        card.addView(head)
-
-        if (widget.pending) {
-            card.addView(label("Генерация виджета…", 12f, R.color.text_secondary).apply {
-                setPadding(dp(12), dp(4), dp(12), dp(12))
-            })
-            return card
-        }
-
-        val divider = View(this).apply { setBackgroundColor(getColor(R.color.divider)) }
-        card.addView(divider, LinearLayout.LayoutParams(-1, dp(1)))
-
-        val wv = createSandboxedWebView(widget.html, widget.size) { heightPx ->
-            val lp = heightPx.coerceIn(dp(widget.size.minDp), dp(widget.size.maxDp))
-            return@createSandboxedWebView lp
-        }
-        widgetWebViews += wv
-        card.addView(wv, LinearLayout.LayoutParams(-1, dp(widget.size.defaultDp)))
-        return card
+        messages.addView(wrap, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
     }
 
-    private fun openWidgetFullscreen(widget: ChatBlock.Widget) {
-        val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(getColor(R.color.bg_surface))
+    private fun addSavedAssistantBlock(msg: ChatMessage) {
+        if (msg.agents.isNotEmpty()) {
+            val agentsHost = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            val holders = mutableMapOf<String, AgentCardHolder>()
+            for (run in msg.agents) upsertAgentCard(agentsHost, holders, run)
+            messages.addView(agentsHost, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         }
-        val topBar = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(14), dp(12), dp(10))
+
+        if (msg.reasoning.isNotBlank()) {
+            val rc = ReasoningCardHolder(this)
+            rc.update(msg.reasoning, thinking = false, ms = msg.reasoningMs)
+            messages.addView(rc.card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         }
-        topBar.addView(label(widget.title, 16f).apply {
-            setTypeface(typeface, Typeface.BOLD)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        val closeBtn = label("Закрыть", 13f, R.color.mono_light).apply {
-            background = rounded(R.color.bg_card, 12)
-            setPadding(dp(12), dp(7), dp(12), dp(7))
+
+        val answerHost = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        renderAssistantAnswer(answerHost, msg.text)
+        if (msg.status == "stopped") {
+            answerHost.addView(
+                label("[Остановлено]", 11f, R.color.text_secondary).apply { setPadding(0, dp(3), 0, 0) },
+                LinearLayout.LayoutParams(-1, -2),
+            )
+        }
+        addAssistantActions(answerHost, msg)
+        messages.addView(answerHost, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = if (msg.agents.isEmpty() && msg.reasoning.isBlank()) dp(12) else dp(6)
+        })
+    }
+
+    private fun addAssistantActions(host: LinearLayout, msg: ChatMessage) {
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.START
+            setPadding(0, dp(6), 0, 0)
+        }
+        actions.addView(makeActionChip("Копировать") {
+            SharedUiHelpers.copyToClipboard(this, "Ответ ИИ", msg.text, "Ответ скопирован")
+        })
+        actions.addView(makeActionChip("Перезагрузить") {
+            retryFromMessage(msg.id)
+        }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(12) })
+        actionRows += actions
+        host.addView(actions, LinearLayout.LayoutParams(-1, -2))
+    }
+
+    private fun makeActionChip(text: String, onClick: () -> Unit): TextView =
+        label(text, 11f, R.color.text_secondary).apply {
+            setPadding(dp(2), dp(2), dp(2), dp(2))
             isClickable = true
             isFocusable = true
-            setOnClickListener { dialog.dismiss() }
+            setOnClickListener { onClick() }
         }
-        topBar.addView(closeBtn)
-        root.addView(topBar)
-        root.addView(View(this).apply { setBackgroundColor(getColor(R.color.divider)) }, LinearLayout.LayoutParams(-1, dp(1)))
 
-        val wv = createSandboxedWebView(widget.html, WidgetSize.FULL, clampHeight = null)
-        root.addView(wv, LinearLayout.LayoutParams(-1, 0, 1f))
-        dialog.setContentView(root)
-        dialog.setOnDismissListener {
-            runCatching { wv.destroy() }
-        }
-        dialog.show()
+    private fun renderAssistantAnswer(host: LinearLayout, rawText: String) {
+        host.removeAllViews()
+        host.addView(label(rawText, 15f).apply {
+            setTextIsSelectable(true)
+            setLineSpacing(0f, 1.25f)
+        }, LinearLayout.LayoutParams(-1, -2))
     }
 
-    @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
-    private fun createSandboxedWebView(
-        html: String,
-        size: WidgetSize,
-        clampHeight: ((Int) -> Int)?,
-    ): WebView {
-        lateinit var wv: WebView
-        wv = WebView(this).apply {
-            setBackgroundColor(Color.parseColor("#121212"))
-            isVerticalScrollBarEnabled = false
-            isHorizontalScrollBarEnabled = false
-            settings.apply {
-                javaScriptEnabled = true
-                domStorageEnabled = false
-                databaseEnabled = false
-                allowFileAccess = false
-                allowContentAccess = false
-                @Suppress("DEPRECATION")
-                allowFileAccessFromFileURLs = false
-                @Suppress("DEPRECATION")
-                allowUniversalAccessFromFileURLs = false
-                setSupportMultipleWindows(false)
-                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                cacheMode = WebSettings.LOAD_NO_CACHE
-            }
-            webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                    openExternalSafe(request.url?.toString())
-                    return true
-                }
-            }
-            addJavascriptInterface(
-                object {
-                    @JavascriptInterface
-                    fun onHeight(cssHeight: Int) {
-                        if (clampHeight == null || cssHeight <= 0) return
-                        val targetPx = clampHeight(dp(cssHeight))
-                        runOnUiThread {
-                            val lp = wv.layoutParams ?: return@runOnUiThread
-                            if (Math.abs(lp.height - targetPx) >= dp(4)) {
-                                lp.height = targetPx
-                                wv.layoutParams = lp
-                            }
-                        }
-                    }
-
-                    @JavascriptInterface
-                    fun onLink(url: String?) {
-                        runOnUiThread { openExternalSafe(url) }
-                    }
-                },
-                "__btWidget",
-            )
-            // Keep interactive canvas/sliders draggable inside parent ScrollView.
-            if (clampHeight != null) {
-                setOnTouchListener { v, event ->
-                    when (event.actionMasked) {
-                        MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE ->
-                            v.parent?.requestDisallowInterceptTouchEvent(true)
-                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
-                            v.parent?.requestDisallowInterceptTouchEvent(false)
-                    }
-                    false
-                }
-            }
-            layoutParams = ViewGroup.LayoutParams(-1, dp(size.defaultDp))
-            // Opaque null origin: matches sandbox="allow-scripts" with no access to app files or storage.
-            loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+    private inner class ReasoningCardHolder(ctx: ChatActivity) {
+        private var expanded = false
+        private val headerText = ctx.label("Рассуждение", 12f, R.color.text_secondary).apply {
+            maxLines = 1
         }
-        return wv
-    }
+        private val chevron = ctx.label("▸", 12f, R.color.text_secondary)
+        private val bodyView = ctx.label("", 12f, R.color.text_secondary).apply {
+            typeface = Typeface.MONOSPACE
+            setTextIsSelectable(true)
+            setLineSpacing(0f, 1.2f)
+            visibility = View.GONE
+            setPadding(0, ctx.dp(6), 0, 0)
+        }
+        val card = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            background = GradientDrawable().apply {
+                setColor(ctx.getColor(R.color.bg_card))
+                cornerRadius = ctx.dp(12).toFloat()
+                setStroke(ctx.dp(1), ctx.getColor(R.color.divider))
+            }
+            setPadding(ctx.dp(12), ctx.dp(8), ctx.dp(12), ctx.dp(8))
+            val head = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(headerText, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(chevron)
+                setOnClickListener {
+                    expanded = !expanded
+                    bodyView.visibility = if (expanded) View.VISIBLE else View.GONE
+                    chevron.text = if (expanded) "▾" else "▸"
+                }
+            }
+            addView(head)
+            addView(bodyView)
+        }
 
-    private fun openExternalSafe(rawUrl: String?) {
-        val url = rawUrl?.trim().orEmpty()
-        if (!url.startsWith("https://", ignoreCase = true) && !url.startsWith("http://", ignoreCase = true)) return
-        runCatching {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        fun update(text: String, thinking: Boolean, ms: Long) {
+            if (text.isBlank()) return
+            card.visibility = View.VISIBLE
+            headerText.text = when {
+                thinking -> "Думает…"
+                ms > 0L -> String.format(Locale.US, "Рассуждение · %.1f с", ms / 1000.0)
+                else -> "Рассуждение"
+            }
+            bodyView.text = text
         }
     }
 
@@ -1232,25 +1400,10 @@ class ChatActivity : AppCompatActivity() {
             send.contentDescription = "Отправить"
             send.alpha = 1f
         }
-    }
-
-    private fun addBubble(text: String, fromUser: Boolean, topMarginDp: Int = 14): TextView {
-        val view = label(text, 15f).apply {
-            setTextIsSelectable(true)
-            setLineSpacing(0f, 1.25f)
-            if (fromUser) {
-                background = rounded(R.color.bg_card_elevated, 18)
-                setPadding(dp(15), dp(10), dp(15), dp(10))
-                maxWidth = (resources.displayMetrics.widthPixels * 0.8f).toInt()
-            }
+        for (row in actionRows) {
+            row.isEnabled = !busy
+            row.alpha = if (busy) 0.4f else 1f
         }
-        val params = LinearLayout.LayoutParams(if (fromUser) -2 else -1, -2).apply {
-            gravity = if (fromUser) Gravity.END else Gravity.START
-            topMargin = dp(topMarginDp)
-        }
-        messages.addView(view, params)
-        scrollDown()
-        return view
     }
 
     private fun scrollDown() {

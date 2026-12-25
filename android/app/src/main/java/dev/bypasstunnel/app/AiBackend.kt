@@ -13,9 +13,8 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.util.TreeMap
 import java.util.UUID
-
-data class ChatMessage(val fromUser: Boolean, val text: String)
 
 data class ModelInfo(
     val id: String,
@@ -54,8 +53,16 @@ data class CustomAiConfig(
         get() = baseUrl.isNotBlank() && apiKey.isNotBlank()
 }
 
+sealed class AiStreamEvent {
+    data class ReasoningDelta(val text: String) : AiStreamEvent()
+    data class ContentDelta(val text: String) : AiStreamEvent()
+    data class AgentUpdate(val run: AgentRun) : AiStreamEvent()
+}
+
 data class ChatTurnResult(
     val text: String,
+    val reasoning: String = "",
+    val reasoningMs: Long = 0L,
     val agents: List<AgentRun> = emptyList(),
     val toolsFallbackUsed: Boolean = false,
 )
@@ -66,7 +73,7 @@ fun interface AiBackend {
 
     suspend fun replyTurn(
         history: List<ChatMessage>,
-        onAgentUpdate: (AgentRun) -> Unit,
+        onEvent: (AiStreamEvent) -> Unit,
     ): ChatTurnResult = ChatTurnResult(text = reply(history))
 }
 
@@ -143,13 +150,17 @@ private fun buildHistoryMessages(
 ): MutableList<JSONObject> = mutableListOf<JSONObject>().apply {
     add(JSONObject().put("role", "system").put("content", systemPrompt))
     for (m in history.takeLast(12)) {
-        val content = if (m.fromUser) m.text else AiWidgets.stripWidgets(m.text)
         add(
             JSONObject()
                 .put("role", if (m.fromUser) "user" else "assistant")
-                .put("content", content),
+                .put("content", m.text),
         )
     }
+}
+
+private fun optNonNullString(obj: JSONObject, key: String): String {
+    val v = obj.opt(key)
+    return if (v is String && v != "null") v else ""
 }
 
 private fun parseToolCalls(message: JSONObject): List<ToolCall> {
@@ -158,9 +169,9 @@ private fun parseToolCalls(message: JSONObject): List<ToolCall> {
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
             val fn = obj.optJSONObject("function") ?: continue
-            val name = fn.optString("name").trim()
+            val name = optNonNullString(fn, "name").trim()
             if (name.isEmpty()) continue
-            val id = obj.optString("id").trim().ifEmpty { "call_$i" }
+            val id = optNonNullString(obj, "id").trim().ifEmpty { "call_$i" }
             val args = when (val raw = fn.opt("arguments")) {
                 is String -> raw
                 is JSONObject -> raw.toString()
@@ -186,6 +197,43 @@ private fun toWireToolCalls(calls: List<ToolCall>): JSONArray = JSONArray().appl
         )
     }
 }
+
+/** Stitches streamed OpenAI tool_call delta chunks by index. */
+private class ToolAccumulator {
+    private class Slot(var id: String = "", var name: String = "", val args: StringBuilder = StringBuilder())
+    private val slots = TreeMap<Int, Slot>()
+
+    fun apply(deltaArr: JSONArray) {
+        for (i in 0 until deltaArr.length()) {
+            val raw = deltaArr.optJSONObject(i) ?: continue
+            val idx = raw.optInt("index", i)
+            val slot = slots.getOrPut(idx) { Slot() }
+            val id = optNonNullString(raw, "id")
+            if (id.isNotEmpty()) slot.id = id
+            val fn = raw.optJSONObject("function") ?: continue
+            val name = optNonNullString(fn, "name")
+            if (name.isNotEmpty()) slot.name = name
+            val args = optNonNullString(fn, "arguments")
+            if (args.isNotEmpty()) slot.args.append(args)
+        }
+    }
+
+    fun finish(): List<ToolCall> = slots.entries.mapNotNull { (idx, slot) ->
+        if (slot.name.isBlank()) return@mapNotNull null
+        ToolCall(
+            id = slot.id.ifBlank { "call_$idx" },
+            name = slot.name,
+            arguments = slot.args.toString(),
+        )
+    }
+}
+
+private data class RoundOutcome(
+    val content: String,
+    val reasoning: String,
+    val reasoningMs: Long,
+    val toolCalls: List<ToolCall>,
+)
 
 class PollinationsBackend(
     private val thinkingLevel: ThinkingLevel = ThinkingLevel.AUTO,
@@ -221,8 +269,7 @@ class PollinationsBackend(
             .optJSONArray("choices")
             ?.optJSONObject(0)
             ?.optJSONObject("message")
-            ?.optString("content")
-            ?.trim()
+            ?.let { optNonNullString(it, "content").trim() }
             .orEmpty()
         if (content.isBlank()) error("Пустой ответ от модели")
         return content
@@ -244,7 +291,7 @@ class CustomOpenAiBackend(private val config: CustomAiConfig) : AiBackend {
 
     override suspend fun replyTurn(
         history: List<ChatMessage>,
-        onAgentUpdate: (AgentRun) -> Unit,
+        onEvent: (AiStreamEvent) -> Unit,
     ): ChatTurnResult {
         val maxAgents = AiAgents.clampAgents(config.maxAgentsPerCall)
         val maxRounds = AiAgents.clampRounds(config.maxRounds)
@@ -271,7 +318,9 @@ class CustomOpenAiBackend(private val config: CustomAiConfig) : AiBackend {
             ),
         )
 
-        var lastContent = ""
+        val totalContent = StringBuilder()
+        val totalReasoning = StringBuilder()
+        var totalReasoningMs = 0L
 
         for (round in 0 until maxRounds) {
             val startMode = when {
@@ -279,10 +328,11 @@ class CustomOpenAiBackend(private val config: CustomAiConfig) : AiBackend {
                 forceFirst -> MODE_TOOLS_REQUIRED
                 else -> MODE_TOOLS_AUTO
             }
-            val (message, usedMode) = callRoundWithFallback(
+            val (outcome, usedMode) = callRoundWithFallback(
                 messages = messages,
                 toolDef = toolDef,
                 startMode = startMode,
+                onEvent = onEvent,
             )
             if (usedMode > startMode && startMode < MODE_NO_TOOLS) {
                 toolsFallbackUsed = true
@@ -291,14 +341,22 @@ class CustomOpenAiBackend(private val config: CustomAiConfig) : AiBackend {
                 toolsEnabled = false
             }
 
-            val content = message.optString("content").let { if (it == "null") "" else it.trim() }
-            if (content.isNotEmpty()) lastContent = content
+            if (outcome.reasoning.isNotEmpty()) {
+                totalReasoning.append(outcome.reasoning)
+            }
+            totalReasoningMs += outcome.reasoningMs
+            if (outcome.content.isNotEmpty()) {
+                totalContent.append(outcome.content)
+            }
 
-            val toolCalls = parseToolCalls(message)
+            val toolCalls = outcome.toolCalls
             if (toolCalls.isEmpty() || !toolsEnabled) {
-                if (lastContent.isBlank()) error("Пустой ответ от модели")
+                val finalText = totalContent.toString().trim()
+                if (finalText.isBlank()) error("Пустой ответ от модели")
                 return ChatTurnResult(
-                    text = lastContent,
+                    text = finalText,
+                    reasoning = totalReasoning.toString().trim(),
+                    reasoningMs = totalReasoningMs,
                     agents = allRuns.toList(),
                     toolsFallbackUsed = toolsFallbackUsed,
                 )
@@ -306,7 +364,7 @@ class CustomOpenAiBackend(private val config: CustomAiConfig) : AiBackend {
 
             messages += JSONObject()
                 .put("role", "assistant")
-                .put("content", content)
+                .put("content", outcome.content)
                 .put("tool_calls", toWireToolCalls(toolCalls))
             forceFirst = false
 
@@ -331,19 +389,18 @@ class CustomOpenAiBackend(private val config: CustomAiConfig) : AiBackend {
 
             val runningPairs = jobs.map { (callIdx, spec) ->
                 val model = spec.model.trim().ifBlank { mainModel }
-                val run = AgentRun(
+                callIdx to AgentRun(
                     title = spec.title,
                     task = spec.task,
                     role = spec.role,
                     model = model,
                     state = AgentState.RUNNING,
                 )
-                callIdx to run
             }
 
             for ((_, run) in runningPairs) {
                 allRuns += run
-                onAgentUpdate(run)
+                onEvent(AiStreamEvent.AgentUpdate(run))
             }
 
             val finishedPairs = try {
@@ -351,7 +408,7 @@ class CustomOpenAiBackend(private val config: CustomAiConfig) : AiBackend {
                     runningPairs.map { (callIdx, run) ->
                         async {
                             val finished = runSubagent(run, transcript)
-                            onAgentUpdate(finished)
+                            onEvent(AiStreamEvent.AgentUpdate(finished))
                             callIdx to finished
                         }
                     }.awaitAll()
@@ -361,7 +418,7 @@ class CustomOpenAiBackend(private val config: CustomAiConfig) : AiBackend {
                     if (allRuns[i].state == AgentState.RUNNING) {
                         val stopped = allRuns[i].copy(state = AgentState.STOPPED)
                         allRuns[i] = stopped
-                        onAgentUpdate(stopped)
+                        onEvent(AiStreamEvent.AgentUpdate(stopped))
                     }
                 }
                 throw e
@@ -391,13 +448,17 @@ class CustomOpenAiBackend(private val config: CustomAiConfig) : AiBackend {
             }
         }
 
-        // Round cap reached: ask once more without tools for a clean final synthesis.
-        val finalMsg = callRound(messages, toolDef, MODE_NO_TOOLS)
-        val finalText = finalMsg.optString("content").let { if (it == "null") "" else it.trim() }
-            .ifBlank { lastContent }
+        // Round cap reached: one final streaming round without tools for synthesis.
+        val finalOutcome = callRoundStream(messages, toolDef, MODE_NO_TOOLS, onEvent)
+        if (finalOutcome.reasoning.isNotEmpty()) totalReasoning.append(finalOutcome.reasoning)
+        totalReasoningMs += finalOutcome.reasoningMs
+        if (finalOutcome.content.isNotEmpty()) totalContent.append(finalOutcome.content)
+        val finalText = totalContent.toString().trim()
         if (finalText.isBlank()) error("Пустой ответ от модели")
         return ChatTurnResult(
             text = finalText,
+            reasoning = totalReasoning.toString().trim(),
+            reasoningMs = totalReasoningMs,
             agents = allRuns.toList(),
             toolsFallbackUsed = toolsFallbackUsed,
         )
@@ -407,11 +468,12 @@ class CustomOpenAiBackend(private val config: CustomAiConfig) : AiBackend {
         messages: List<JSONObject>,
         toolDef: JSONObject,
         startMode: Int,
-    ): Pair<JSONObject, Int> {
+        onEvent: (AiStreamEvent) -> Unit,
+    ): Pair<RoundOutcome, Int> {
         var mode = startMode
         while (true) {
             try {
-                return callRound(messages, toolDef, mode) to mode
+                return callRoundStream(messages, toolDef, mode, onEvent) to mode
             } catch (e: HttpApiException) {
                 if (mode < MODE_NO_TOOLS && isToolRejection(e)) {
                     mode++
@@ -422,31 +484,168 @@ class CustomOpenAiBackend(private val config: CustomAiConfig) : AiBackend {
         }
     }
 
-    private suspend fun callRound(
+    private suspend fun callRoundStream(
         messages: List<JSONObject>,
         toolDef: JSONObject,
         mode: Int,
-    ): JSONObject {
+        onEvent: (AiStreamEvent) -> Unit,
+    ): RoundOutcome = withContext(Dispatchers.IO) {
         val body = JSONObject()
             .put("model", mainModel)
-            .put("stream", false)
+            .put("stream", true)
             .put("messages", JSONArray(messages))
         if (mode < MODE_NO_TOOLS) {
             body.put("tools", JSONArray().put(toolDef))
             body.put("tool_choice", if (mode == MODE_TOOLS_REQUIRED) "required" else "auto")
         }
-        val raw = executeHttp(
-            url = chatEndpoint,
-            method = "POST",
-            apiKey = apiKey,
-            jsonBody = body.toString(),
-            readTimeoutMs = 90_000,
-        )
-        return JSONObject(raw)
-            .optJSONArray("choices")
-            ?.optJSONObject(0)
-            ?.optJSONObject("message")
-            ?: error("Пустой ответ от модели")
+
+        val conn = (URL(chatEndpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 15_000
+            readTimeout = 120_000
+            setRequestProperty("User-Agent", "BypassTunnel/1.3")
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            setRequestProperty("Accept", "text/event-stream, application/json")
+            if (apiKey.isNotBlank()) {
+                setRequestProperty("Authorization", "Bearer $apiKey")
+            }
+        }
+        val cancelHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
+            if (cause is CancellationException) {
+                Thread { runCatching { conn.disconnect() } }.start()
+            }
+        }
+        try {
+            val bytes = body.toString().toByteArray(Charsets.UTF_8)
+            conn.setFixedLengthStreamingMode(bytes.size)
+            conn.outputStream.use { it.write(bytes) }
+
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                val raw = conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                throw HttpApiException(code, raw, extractApiError(code, raw))
+            }
+
+            val contentType = conn.contentType.orEmpty().lowercase()
+            val input = conn.inputStream
+            if (!contentType.contains("event-stream")) {
+                // Provider returned plain JSON despite stream: true.
+                val raw = input.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                if (raw.trimStart().startsWith("{")) {
+                    val obj = JSONObject(raw)
+                    val msg = obj.optJSONArray("choices")
+                        ?.optJSONObject(0)
+                        ?.optJSONObject("message")
+                        ?: error("Пустой ответ от модели")
+                    val reasoning = optNonNullString(msg, "reasoning_content")
+                        .ifEmpty { optNonNullString(msg, "reasoning") }
+                    val content = optNonNullString(msg, "content")
+                    if (reasoning.isNotEmpty()) onEvent(AiStreamEvent.ReasoningDelta(reasoning))
+                    if (content.isNotEmpty()) onEvent(AiStreamEvent.ContentDelta(content))
+                    return@withContext RoundOutcome(
+                        content = content,
+                        reasoning = reasoning,
+                        reasoningMs = 0L,
+                        toolCalls = parseToolCalls(msg),
+                    )
+                }
+                // Some proxies send SSE without event-stream content-type header: decode anyway.
+                val dec = SseDecoder()
+                val contentBuf = StringBuilder()
+                val reasoningBuf = StringBuilder()
+                val tools = ToolAccumulator()
+                for (payload in dec.push(raw.toByteArray(Charsets.UTF_8)) + dec.finish()) {
+                    processSsePayload(payload, contentBuf, reasoningBuf, tools, onEvent)
+                }
+                return@withContext RoundOutcome(
+                    content = contentBuf.toString(),
+                    reasoning = reasoningBuf.toString(),
+                    reasoningMs = 0L,
+                    toolCalls = tools.finish(),
+                )
+            }
+
+            val decoder = SseDecoder()
+            val buf = ByteArray(4096)
+            val contentBuf = StringBuilder()
+            val reasoningBuf = StringBuilder()
+            val tools = ToolAccumulator()
+            var reasoningStartMs: Long? = null
+            var reasoningTotalMs = 0L
+            var done = false
+
+            while (!done) {
+                val read = input.read(buf)
+                if (read < 0) break
+                val payloads = decoder.push(buf, read)
+                for (payload in payloads) {
+                    if (payload.trim() == "[DONE]") {
+                        done = true
+                        break
+                    }
+                    val hadContent = contentBuf.length
+                    val hadReasoning = reasoningBuf.length
+                    processSsePayload(payload, contentBuf, reasoningBuf, tools, onEvent)
+                    if (reasoningBuf.length > hadReasoning && reasoningStartMs == null) {
+                        reasoningStartMs = System.currentTimeMillis()
+                    }
+                    if (contentBuf.length > hadContent && reasoningStartMs != null) {
+                        reasoningTotalMs += System.currentTimeMillis() - reasoningStartMs
+                        reasoningStartMs = null
+                    }
+                }
+            }
+            if (!done) {
+                for (payload in decoder.finish()) {
+                    if (payload.trim() != "[DONE]") {
+                        processSsePayload(payload, contentBuf, reasoningBuf, tools, onEvent)
+                    }
+                }
+            }
+            if (reasoningStartMs != null) {
+                reasoningTotalMs += System.currentTimeMillis() - reasoningStartMs
+            }
+
+            RoundOutcome(
+                content = contentBuf.toString(),
+                reasoning = reasoningBuf.toString(),
+                reasoningMs = reasoningTotalMs,
+                toolCalls = tools.finish(),
+            )
+        } finally {
+            cancelHandle.dispose()
+            conn.disconnect()
+        }
+    }
+
+    private fun processSsePayload(
+        payload: String,
+        contentBuf: StringBuilder,
+        reasoningBuf: StringBuilder,
+        tools: ToolAccumulator,
+        onEvent: (AiStreamEvent) -> Unit,
+    ) {
+        val chunk = runCatching { JSONObject(payload) }.getOrNull() ?: return
+        val choices = chunk.optJSONArray("choices") ?: return
+        for (i in 0 until choices.length()) {
+            val delta = choices.optJSONObject(i)?.optJSONObject("delta") ?: continue
+            val reasoning = optNonNullString(delta, "reasoning_content")
+                .ifEmpty { optNonNullString(delta, "reasoning") }
+            if (reasoning.isNotEmpty()) {
+                reasoningBuf.append(reasoning)
+                onEvent(AiStreamEvent.ReasoningDelta(reasoning))
+            }
+            val content = optNonNullString(delta, "content")
+            if (content.isNotEmpty()) {
+                contentBuf.append(content)
+                onEvent(AiStreamEvent.ContentDelta(content))
+            }
+            val toolCalls = delta.optJSONArray("tool_calls")
+            if (toolCalls != null && toolCalls.length() > 0) {
+                tools.apply(toolCalls)
+            }
+        }
     }
 
     private suspend fun runSubagent(run: AgentRun, transcript: String): AgentRun {
@@ -482,8 +681,7 @@ class CustomOpenAiBackend(private val config: CustomAiConfig) : AiBackend {
                 .optJSONArray("choices")
                 ?.optJSONObject(0)
                 ?.optJSONObject("message")
-                ?.optString("content")
-                ?.let { if (it == "null") "" else it.trim() }
+                ?.let { optNonNullString(it, "content").trim() }
                 .orEmpty()
             val ms = System.currentTimeMillis() - started
             if (content.isBlank()) {
@@ -550,7 +748,7 @@ class CustomOpenAiBackend(private val config: CustomAiConfig) : AiBackend {
                 val item = arr.optJSONObject(i) ?: continue
                 val id = item.optString("id").trim()
                 if (id.isEmpty() || !seen.add(id)) continue
-                val owner = item.optString("owned_by").let { if (it == "null") "" else it.trim() }
+                val owner = optNonNullString(item, "owned_by").trim()
                 result += ModelInfo(id = id, ownedBy = owner)
             }
             result.sortBy { it.id.lowercase() }
