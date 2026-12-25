@@ -1228,10 +1228,37 @@ class ChatActivity : AppCompatActivity() {
 
     private fun renderAssistantAnswer(host: LinearLayout, rawText: String) {
         host.removeAllViews()
-        host.addView(label(rawText, 15f).apply {
-            setTextIsSelectable(true)
-            setLineSpacing(0f, 1.25f)
-        }, LinearLayout.LayoutParams(-1, -2))
+        val blocks = NativeWidgetRenderer.parseBlocks(rawText)
+        if (blocks.isEmpty()) {
+            host.addView(label(rawText, 15f).apply {
+                setTextIsSelectable(true)
+                setLineSpacing(0f, 1.25f)
+            }, LinearLayout.LayoutParams(-1, -2))
+            return
+        }
+        blocks.forEachIndexed { idx, block ->
+            val topMargin = if (idx == 0) 0 else dp(10)
+            when (block) {
+                is ChatBlock.Text -> {
+                    host.addView(label(block.content, 15f).apply {
+                        setTextIsSelectable(true)
+                        setLineSpacing(0f, 1.25f)
+                    }, LinearLayout.LayoutParams(-1, -2).apply { this.topMargin = topMargin })
+                }
+                is ChatBlock.HtmlWidget -> {
+                    host.addView(
+                        NativeWidgetRenderer.buildHtmlWidgetCard(this, block),
+                        LinearLayout.LayoutParams(-1, -2).apply { this.topMargin = topMargin },
+                    )
+                }
+                is ChatBlock.UiWidget -> {
+                    host.addView(
+                        NativeWidgetRenderer.buildUiWidgetCard(this, block),
+                        LinearLayout.LayoutParams(-1, -2).apply { this.topMargin = topMargin },
+                    )
+                }
+            }
+        }
     }
 
     private inner class ReasoningCardHolder(ctx: ChatActivity) {
@@ -1276,7 +1303,7 @@ class ChatActivity : AppCompatActivity() {
             card.visibility = View.VISIBLE
             headerText.text = when {
                 thinking -> "Думает…"
-                ms > 0L -> String.format(Locale.US, "Рассуждение · %.1f с", ms / 1000.0)
+                ms >= 100L -> String.format(Locale.US, "Рассуждение · %.1f с", ms / 1000.0)
                 else -> "Рассуждение"
             }
             bodyView.text = text
