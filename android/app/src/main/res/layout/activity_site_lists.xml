@@ -25,9 +25,11 @@
             android:insetBottom="0dp"
             android:minWidth="0dp"
             android:padding="0dp"
-            android:text="←"
-            android:textColor="@color/text_primary"
-            android:textSize="20sp" />
+            app:icon="@drawable/ic_back"
+            app:iconGravity="textStart"
+            app:iconPadding="0dp"
+            app:iconSize="22dp"
+            app:iconTint="@color/text_primary" />
 
         <TextView
             android:id="@+id/tvScreenTitle"

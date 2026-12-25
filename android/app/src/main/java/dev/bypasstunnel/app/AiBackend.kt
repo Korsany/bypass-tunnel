@@ -66,6 +66,7 @@ data class ChatTurnResult(
     val reasoningMs: Long = 0L,
     val agents: List<AgentRun> = emptyList(),
     val toolsFallbackUsed: Boolean = false,
+    val nonStreamNote: String? = null,
 )
 
 /** Ошибку бросай исключением: токен тогда вернётся. */
@@ -164,6 +165,27 @@ private fun optNonNullString(obj: JSONObject, key: String): String {
     return if (v is String && v != "null") v else ""
 }
 
+/** Extracts text whether provider returns a plain string or an array of `{type:"text", text:"..."}` parts. */
+private fun extractTextField(obj: JSONObject, key: String): String {
+    val v = obj.opt(key) ?: return ""
+    return when (v) {
+        is String -> if (v == "null") "" else v
+        is JSONArray -> buildString {
+            for (i in 0 until v.length()) {
+                val part = v.opt(i)
+                when (part) {
+                    is String -> append(part)
+                    is JSONObject -> {
+                        val t = optNonNullString(part, "text")
+                        if (t.isNotEmpty()) append(t)
+                    }
+                }
+            }
+        }
+        else -> ""
+    }
+}
+
 private fun parseToolCalls(message: JSONObject): List<ToolCall> {
     val arr = message.optJSONArray("tool_calls") ?: return emptyList()
     return buildList {
@@ -234,6 +256,7 @@ private data class RoundOutcome(
     val reasoning: String,
     val reasoningMs: Long,
     val toolCalls: List<ToolCall>,
+    val nonStreamNote: String? = null,
 )
 
 class PollinationsBackend(
@@ -305,6 +328,7 @@ class CustomOpenAiBackend(private val config: CustomAiConfig) : AiBackend {
         var toolsEnabled = initialMode < MODE_NO_TOOLS
         var forceFirst = initialMode == MODE_TOOLS_REQUIRED
         var toolsFallbackUsed = false
+        var nonStreamNote: String? = null
         val allRuns = mutableListOf<AgentRun>()
         val transcript = AiAgents.buildTranscript(history)
         val toolDef = AiAgents.toolDefinition(maxAgents)
@@ -341,6 +365,9 @@ class CustomOpenAiBackend(private val config: CustomAiConfig) : AiBackend {
             if (usedMode == MODE_NO_TOOLS) {
                 toolsEnabled = false
             }
+            if (outcome.nonStreamNote != null) {
+                nonStreamNote = outcome.nonStreamNote
+            }
 
             if (outcome.reasoning.isNotEmpty()) {
                 totalReasoning.append(outcome.reasoning)
@@ -360,6 +387,7 @@ class CustomOpenAiBackend(private val config: CustomAiConfig) : AiBackend {
                     reasoningMs = totalReasoningMs,
                     agents = allRuns.toList(),
                     toolsFallbackUsed = toolsFallbackUsed,
+                    nonStreamNote = nonStreamNote,
                 )
             }
 
@@ -509,7 +537,7 @@ class CustomOpenAiBackend(private val config: CustomAiConfig) : AiBackend {
             readTimeout = 120_000
             setRequestProperty("User-Agent", "BypassTunnel/1.3")
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            setRequestProperty("Accept", if (wantStream) "text/event-stream, application/json" else "application/json")
+            setRequestProperty("Accept", if (wantStream) "text/event-stream" else "application/json")
             // Prevent transparent gzip buffering that stalls live SSE chunks until stream end.
             setRequestProperty("Accept-Encoding", "identity")
             setRequestProperty("Cache-Control", "no-cache")
@@ -543,9 +571,9 @@ class CustomOpenAiBackend(private val config: CustomAiConfig) : AiBackend {
                         ?.optJSONObject(0)
                         ?.optJSONObject("message")
                         ?: error("Пустой ответ от модели")
-                    val reasoning = optNonNullString(msg, "reasoning_content")
-                        .ifEmpty { optNonNullString(msg, "reasoning") }
-                    val content = optNonNullString(msg, "content")
+                    val reasoning = extractTextField(msg, "reasoning_content")
+                        .ifEmpty { extractTextField(msg, "reasoning") }
+                    val content = extractTextField(msg, "content")
                     if (reasoning.isNotEmpty()) onEvent(AiStreamEvent.ReasoningDelta(reasoning))
                     if (content.isNotEmpty()) onEvent(AiStreamEvent.ContentDelta(content))
                     return@withContext RoundOutcome(
@@ -553,6 +581,7 @@ class CustomOpenAiBackend(private val config: CustomAiConfig) : AiBackend {
                         reasoning = reasoning,
                         reasoningMs = 0L,
                         toolCalls = parseToolCalls(msg),
+                        nonStreamNote = if (wantStream) "Провайдер ответил без стрима (JSON)" else null,
                     )
                 }
                 val dec = SseDecoder()
@@ -623,9 +652,9 @@ class CustomOpenAiBackend(private val config: CustomAiConfig) : AiBackend {
                     ?.optJSONObject(0)
                     ?.optJSONObject("message")
                     ?: error("Пустой ответ от модели")
-                val reasoning = optNonNullString(msg, "reasoning_content")
-                    .ifEmpty { optNonNullString(msg, "reasoning") }
-                val content = optNonNullString(msg, "content")
+                val reasoning = extractTextField(msg, "reasoning_content")
+                    .ifEmpty { extractTextField(msg, "reasoning") }
+                val content = extractTextField(msg, "content")
                 if (reasoning.isNotEmpty()) onEvent(AiStreamEvent.ReasoningDelta(reasoning))
                 if (content.isNotEmpty()) onEvent(AiStreamEvent.ContentDelta(content))
                 return@withContext RoundOutcome(
@@ -633,6 +662,7 @@ class CustomOpenAiBackend(private val config: CustomAiConfig) : AiBackend {
                     reasoning = reasoning,
                     reasoningMs = 0L,
                     toolCalls = parseToolCalls(msg),
+                    nonStreamNote = "Провайдер ответил без стрима (JSON)",
                 )
             }
             if (reasoningStartMs != null) {
@@ -662,13 +692,13 @@ class CustomOpenAiBackend(private val config: CustomAiConfig) : AiBackend {
         val choices = chunk.optJSONArray("choices") ?: return
         for (i in 0 until choices.length()) {
             val delta = choices.optJSONObject(i)?.optJSONObject("delta") ?: continue
-            val reasoning = optNonNullString(delta, "reasoning_content")
-                .ifEmpty { optNonNullString(delta, "reasoning") }
+            val reasoning = extractTextField(delta, "reasoning_content")
+                .ifEmpty { extractTextField(delta, "reasoning") }
             if (reasoning.isNotEmpty()) {
                 reasoningBuf.append(reasoning)
                 onEvent(AiStreamEvent.ReasoningDelta(reasoning))
             }
-            val content = optNonNullString(delta, "content")
+            val content = extractTextField(delta, "content")
             if (content.isNotEmpty()) {
                 contentBuf.append(content)
                 onEvent(AiStreamEvent.ContentDelta(content))

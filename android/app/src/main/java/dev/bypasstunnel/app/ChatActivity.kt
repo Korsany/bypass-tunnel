@@ -50,6 +50,7 @@ class ChatActivity : AppCompatActivity() {
     private lateinit var input: EditText
     private lateinit var send: ImageButton
     private var activeJob: Job? = null
+    private var lastScrollMs: Long = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -343,10 +344,13 @@ class ChatActivity : AppCompatActivity() {
                     ellipsize = TextUtils.TruncateAt.END
                 })
                 row.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
-                row.addView(label("×", 18f, R.color.status_error).apply {
-                    setPadding(dp(10), dp(4), dp(8), dp(4))
-                    isClickable = true
-                    isFocusable = true
+                row.addView(ImageButton(this).apply {
+                    setImageResource(R.drawable.ic_close)
+                    background = getDrawable(R.drawable.bg_glass_icon_btn)
+                    scaleType = ImageView.ScaleType.CENTER_INSIDE
+                    setPadding(dp(7), dp(7), dp(7), dp(7))
+                    setColorFilter(getColor(R.color.status_error))
+                    contentDescription = "Удалить чат"
                     setOnClickListener {
                         MaterialAlertDialogBuilder(this@ChatActivity)
                             .setTitle("Удалить чат?")
@@ -364,7 +368,7 @@ class ChatActivity : AppCompatActivity() {
                             .setNegativeButton("Отмена", null)
                             .show()
                     }
-                })
+                }, LinearLayout.LayoutParams(dp(32), dp(32)))
                 listHost.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
             }
         }
@@ -642,10 +646,11 @@ class ChatActivity : AppCompatActivity() {
                 }
                 row.addView(textCol, LinearLayout.LayoutParams(0, -2, 1f))
                 if (active) {
-                    row.addView(label("✓", 14f, R.color.mono_light).apply {
-                        setTypeface(typeface, Typeface.BOLD)
-                        setPadding(dp(8), 0, 0, 0)
-                    })
+                    row.addView(ImageView(this).apply {
+                        setImageResource(R.drawable.ic_check)
+                        setColorFilter(getColor(R.color.mono_light))
+                        contentDescription = "Выбрано"
+                    }, LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginStart = dp(8) })
                 }
                 listHost.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
             }
@@ -762,9 +767,11 @@ class ChatActivity : AppCompatActivity() {
             freeCol.addView(label("Бесплатно · тратятся токены", 11f, R.color.text_secondary))
             freeRow.addView(freeCol, LinearLayout.LayoutParams(0, -2, 1f))
             if (freeActive) {
-                freeRow.addView(label("✓", 14f, R.color.mono_light).apply {
-                    setTypeface(typeface, Typeface.BOLD)
-                })
+                freeRow.addView(ImageView(this).apply {
+                    setImageResource(R.drawable.ic_check)
+                    setColorFilter(getColor(R.color.mono_light))
+                    contentDescription = "Активен"
+                }, LinearLayout.LayoutParams(dp(18), dp(18)))
             }
             listHost.addView(freeRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
 
@@ -822,26 +829,33 @@ class ChatActivity : AppCompatActivity() {
                 })
                 row.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
                 if (active) {
-                    row.addView(label("✓", 14f, R.color.mono_light).apply {
-                        setTypeface(typeface, Typeface.BOLD)
-                        setPadding(dp(4), 0, dp(4), 0)
-                    })
+                    row.addView(ImageView(this).apply {
+                        setImageResource(R.drawable.ic_check)
+                        setColorFilter(getColor(R.color.mono_light))
+                        contentDescription = "Активен"
+                    }, LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(4) })
                 }
-                row.addView(label("✎", 14f, R.color.text_secondary).apply {
-                    setPadding(dp(8), dp(4), dp(8), dp(4))
-                    isClickable = true
-                    isFocusable = true
+                row.addView(ImageButton(this).apply {
+                    setImageResource(R.drawable.ic_edit)
+                    background = getDrawable(R.drawable.bg_glass_icon_btn)
+                    scaleType = ImageView.ScaleType.CENTER_INSIDE
+                    setPadding(dp(7), dp(7), dp(7), dp(7))
+                    setColorFilter(getColor(R.color.text_secondary))
+                    contentDescription = "Редактировать"
                     setOnClickListener {
                         showProviderEditorDialog(p) {
                             refreshControls()
                             renderProviders()
                         }
                     }
-                })
-                row.addView(label("×", 18f, R.color.status_error).apply {
-                    setPadding(dp(8), dp(2), dp(8), dp(2))
-                    isClickable = true
-                    isFocusable = true
+                }, LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(2) })
+                row.addView(ImageButton(this).apply {
+                    setImageResource(R.drawable.ic_close)
+                    background = getDrawable(R.drawable.bg_glass_icon_btn)
+                    scaleType = ImageView.ScaleType.CENTER_INSIDE
+                    setPadding(dp(7), dp(7), dp(7), dp(7))
+                    setColorFilter(getColor(R.color.status_error))
+                    contentDescription = "Удалить"
                     setOnClickListener {
                         MaterialAlertDialogBuilder(this@ChatActivity)
                             .setTitle("Удалить «${p.displayName}»?")
@@ -854,7 +868,7 @@ class ChatActivity : AppCompatActivity() {
                             .setNegativeButton("Отмена", null)
                             .show()
                     }
-                })
+                }, LinearLayout.LayoutParams(dp(32), dp(32)))
                 listHost.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
             }
         }
@@ -1057,7 +1071,7 @@ class ChatActivity : AppCompatActivity() {
                                 liveReasoning.append(event.text)
                                 val elapsed = System.currentTimeMillis() - reasoningStartMs
                                 reasoningCard.update(liveReasoning.toString(), thinking = true, ms = elapsed)
-                                scrollDown()
+                                scrollDown(force = false)
                             }
                             is AiStreamEvent.ContentDelta -> {
                                 if (reasoningStartMs != 0L && reasoningElapsedMs == 0L) {
@@ -1066,7 +1080,7 @@ class ChatActivity : AppCompatActivity() {
                                 }
                                 liveContent.append(event.text)
                                 streamingView.text = liveContent.toString()
-                                scrollDown()
+                                scrollDown(force = false)
                             }
                             is AiStreamEvent.AgentUpdate -> {
                                 agentRuns[event.run.id] = event.run
@@ -1097,6 +1111,14 @@ class ChatActivity : AppCompatActivity() {
                     answerHost.addView(
                         label("Провайдер не поддержал tool calling — ответ без субагентов.", 11f, R.color.text_secondary).apply {
                             setPadding(0, dp(6), 0, 0)
+                        },
+                        LinearLayout.LayoutParams(-1, -2),
+                    )
+                }
+                if (!result.nonStreamNote.isNullOrBlank()) {
+                    answerHost.addView(
+                        label(result.nonStreamNote, 11f, R.color.text_secondary).apply {
+                            setPadding(0, dp(4), 0, 0)
                         },
                         LinearLayout.LayoutParams(-1, -2),
                     )
@@ -1283,8 +1305,11 @@ class ChatActivity : AppCompatActivity() {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
-        private val chevron = ctx.label("▸", 13f, R.color.text_secondary).apply {
-            setPadding(ctx.dp(8), 0, 0, 0)
+        private val chevron = ImageView(ctx).apply {
+            setImageResource(R.drawable.ic_chevron_down)
+            setColorFilter(ctx.getColor(R.color.text_secondary))
+            rotation = -90f
+            layoutParams = LinearLayout.LayoutParams(ctx.dp(18), ctx.dp(18)).apply { marginStart = ctx.dp(6) }
         }
         private val bodyView = ctx.label("", 12f, R.color.text_secondary).apply {
             typeface = Typeface.MONOSPACE
@@ -1310,11 +1335,18 @@ class ChatActivity : AppCompatActivity() {
                 false
             }
         }
-        private val collapseFooter = ctx.label("Скрыть ▴", 11f, R.color.text_secondary).apply {
-            gravity = Gravity.END
+        private val collapseFooter = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
             setPadding(0, ctx.dp(6), 0, ctx.dp(2))
             isClickable = true
             isFocusable = true
+            addView(ctx.label("Скрыть", 11f, R.color.text_secondary))
+            addView(ImageView(ctx).apply {
+                setImageResource(R.drawable.ic_chevron_down)
+                setColorFilter(ctx.getColor(R.color.text_secondary))
+                rotation = 180f
+            }, LinearLayout.LayoutParams(ctx.dp(14), ctx.dp(14)).apply { marginStart = ctx.dp(4) })
         }
         private val bodyContainer = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -1327,7 +1359,7 @@ class ChatActivity : AppCompatActivity() {
         private fun toggle() {
             expanded = !expanded
             bodyContainer.visibility = if (expanded) View.VISIBLE else View.GONE
-            chevron.text = if (expanded) "▾" else "▸"
+            chevron.rotation = if (expanded) 0f else -90f
             if (expanded) {
                 bodyScroll.post { bodyScroll.fullScroll(View.FOCUS_DOWN) }
             }
@@ -1500,7 +1532,10 @@ class ChatActivity : AppCompatActivity() {
         }
     }
 
-    private fun scrollDown() {
+    private fun scrollDown(force: Boolean = true) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (!force && now - lastScrollMs < 90L) return
+        lastScrollMs = now
         scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
     }
 }

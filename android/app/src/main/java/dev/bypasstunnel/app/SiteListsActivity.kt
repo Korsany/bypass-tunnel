@@ -67,7 +67,7 @@ class SiteListsActivity : AppCompatActivity() {
             val base = Core.getPolicyJSON(updated.routingMode)
             Core.setPolicyJSON(updated.buildPolicyJson(base))
         }
-        tvAutoSaved.text = "Сохранено ✓"
+        tvAutoSaved.text = "Сохранено"
         tvAutoSaved.setTextColor(getColor(R.color.accent_primary))
     }
 

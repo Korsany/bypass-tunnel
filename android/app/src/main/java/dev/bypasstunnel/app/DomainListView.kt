@@ -85,19 +85,23 @@ class DomainListView(
                 textSize = 14f
                 setTextColor(context.getColor(R.color.text_primary))
             }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-            row.addView(TextView(context).apply {
-                text = "✕"
-                textSize = 18f
+            row.addView(android.widget.ImageButton(context).apply {
+                setImageResource(R.drawable.ic_close)
+                background = context.getDrawable(R.drawable.bg_glass_icon_btn)
+                scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
+                setColorFilter(context.getColor(R.color.text_secondary))
                 contentDescription = "Удалить $domain"
-                val pad = (12 * resources.displayMetrics.density).toInt()
-                setPadding(pad, pad / 2, pad, pad / 2)
-                setTextColor(context.getColor(R.color.text_secondary))
+                val pad = (7 * resources.displayMetrics.density).toInt()
+                setPadding(pad, pad, pad, pad)
                 setOnClickListener {
                     items.remove(domain)
                     render()
                     onChanged?.invoke()
                 }
-            })
+            }, LayoutParams(
+                (32 * resources.displayMetrics.density).toInt(),
+                (32 * resources.displayMetrics.density).toInt(),
+            ))
             rows.addView(row)
         }
     }
