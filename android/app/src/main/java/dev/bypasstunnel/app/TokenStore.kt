@@ -143,6 +143,7 @@ class TokenStore(context: Context) {
             agentMode = AgentMode.fromId(p.getString("agent_mode", null)),
             maxAgentsPerCall = AiAgents.clampAgents(p.getInt("max_agents_per_call", AiAgents.MAX_AGENTS_LIMIT)),
             maxRounds = AiAgents.clampRounds(p.getInt("max_rounds", AiAgents.MAX_ROUNDS_LIMIT)),
+            streamEnabled = p.getBoolean("stream_enabled", true),
         )
     }
 
@@ -151,12 +152,14 @@ class TokenStore(context: Context) {
         agentMode: AgentMode,
         maxAgentsPerCall: Int,
         maxRounds: Int,
+        streamEnabled: Boolean = p.getBoolean("stream_enabled", true),
     ) {
         p.edit()
             .putString("thinking_level", thinkingLevel.id)
             .putString("agent_mode", agentMode.id)
             .putInt("max_agents_per_call", AiAgents.clampAgents(maxAgentsPerCall))
             .putInt("max_rounds", AiAgents.clampRounds(maxRounds))
+            .putBoolean("stream_enabled", streamEnabled)
             .apply()
     }
 

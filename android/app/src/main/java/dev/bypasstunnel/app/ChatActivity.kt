@@ -503,7 +503,17 @@ class ChatActivity : AppCompatActivity() {
             })
         }
         container.addView(roundsValue)
-        container.addView(roundsSeek, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+        container.addView(roundsSeek, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+
+        var streamEnabled = cur.streamEnabled
+        val streamSwitch = android.widget.Switch(this).apply {
+            text = "Стриминг ответа (SSE)"
+            setTextColor(getColor(R.color.text_primary))
+            textSize = 13f
+            isChecked = streamEnabled
+            setOnCheckedChangeListener { _, checked -> streamEnabled = checked }
+        }
+        container.addView(streamSwitch, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
 
         container.addView(label(
             "Если провайдер не поддерживает tool calling, чат автоматически откатится к обычному ответу. Во время работы кнопку отправки можно нажать, чтобы остановить запрос и всех субагентов.",
@@ -512,7 +522,7 @@ class ChatActivity : AppCompatActivity() {
         ).apply { setPadding(0, dp(6), 0, 0) })
 
         MaterialAlertDialogBuilder(this)
-            .setTitle("Мультиагентность")
+            .setTitle("Мультиагентность и поток")
             .setView(container)
             .setPositiveButton("Сохранить") { _, _ ->
                 store.saveAiPreferences(
@@ -520,6 +530,7 @@ class ChatActivity : AppCompatActivity() {
                     agentMode = selectedMode,
                     maxAgentsPerCall = maxAgents,
                     maxRounds = maxRounds,
+                    streamEnabled = streamEnabled,
                 )
                 refreshControls()
                 onSaved?.invoke()
@@ -1044,7 +1055,8 @@ class ChatActivity : AppCompatActivity() {
                             is AiStreamEvent.ReasoningDelta -> {
                                 if (reasoningStartMs == 0L) reasoningStartMs = System.currentTimeMillis()
                                 liveReasoning.append(event.text)
-                                reasoningCard.update(liveReasoning.toString(), thinking = true, ms = 0L)
+                                val elapsed = System.currentTimeMillis() - reasoningStartMs
+                                reasoningCard.update(liveReasoning.toString(), thinking = true, ms = elapsed)
                                 scrollDown()
                             }
                             is AiStreamEvent.ContentDelta -> {
@@ -1160,14 +1172,14 @@ class ChatActivity : AppCompatActivity() {
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
-            setPadding(0, dp(3), dp(4), 0)
+            setPadding(0, dp(4), dp(2), 0)
         }
-        actions.addView(makeActionChip("Копировать") {
+        actions.addView(makeActionIcon(R.drawable.ic_copy, "Копировать промпт") {
             SharedUiHelpers.copyToClipboard(this, "Промпт", msg.text, "Промпт скопирован")
         })
-        actions.addView(makeActionChip("Повторить") {
+        actions.addView(makeActionIcon(R.drawable.ic_refresh, "Повторить промпт") {
             retryFromMessage(msg.id)
-        }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(10) })
+        }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginStart = dp(4) })
         actionRows += actions
         wrap.addView(actions, LinearLayout.LayoutParams(-2, -2))
 
@@ -1208,21 +1220,25 @@ class ChatActivity : AppCompatActivity() {
             gravity = Gravity.START
             setPadding(0, dp(6), 0, 0)
         }
-        actions.addView(makeActionChip("Копировать") {
+        actions.addView(makeActionIcon(R.drawable.ic_copy, "Копировать ответ") {
             SharedUiHelpers.copyToClipboard(this, "Ответ ИИ", msg.text, "Ответ скопирован")
         })
-        actions.addView(makeActionChip("Перезагрузить") {
+        actions.addView(makeActionIcon(R.drawable.ic_refresh, "Перезагрузить ответ") {
             retryFromMessage(msg.id)
-        }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(12) })
+        }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginStart = dp(4) })
         actionRows += actions
         host.addView(actions, LinearLayout.LayoutParams(-1, -2))
     }
 
-    private fun makeActionChip(text: String, onClick: () -> Unit): TextView =
-        label(text, 11f, R.color.text_secondary).apply {
-            setPadding(dp(2), dp(2), dp(2), dp(2))
-            isClickable = true
-            isFocusable = true
+    private fun makeActionIcon(iconRes: Int, description: String, onClick: () -> Unit): ImageButton =
+        ImageButton(this).apply {
+            setImageResource(iconRes)
+            background = getDrawable(R.drawable.bg_glass_icon_btn)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(7), dp(7), dp(7), dp(7))
+            setColorFilter(getColor(R.color.text_secondary))
+            contentDescription = description
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
             setOnClickListener { onClick() }
         }
 
@@ -1265,15 +1281,58 @@ class ChatActivity : AppCompatActivity() {
         private var expanded = false
         private val headerText = ctx.label("Рассуждение", 12f, R.color.text_secondary).apply {
             maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
         }
-        private val chevron = ctx.label("▸", 12f, R.color.text_secondary)
+        private val chevron = ctx.label("▸", 13f, R.color.text_secondary).apply {
+            setPadding(ctx.dp(8), 0, 0, 0)
+        }
         private val bodyView = ctx.label("", 12f, R.color.text_secondary).apply {
             typeface = Typeface.MONOSPACE
             setTextIsSelectable(true)
-            setLineSpacing(0f, 1.2f)
-            visibility = View.GONE
-            setPadding(0, ctx.dp(6), 0, 0)
+            setLineSpacing(0f, 1.22f)
         }
+        private val bodyScroll = object : ScrollView(ctx) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val maxPx = ctx.dp(240)
+                val capped = MeasureSpec.makeMeasureSpec(maxPx, MeasureSpec.AT_MOST)
+                super.onMeasure(widthMeasureSpec, capped)
+            }
+        }.apply {
+            isVerticalScrollBarEnabled = true
+            addView(bodyView, LinearLayout.LayoutParams(-1, -2))
+            setOnTouchListener { v, event ->
+                when (event.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_MOVE ->
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                    android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL ->
+                        v.parent?.requestDisallowInterceptTouchEvent(false)
+                }
+                false
+            }
+        }
+        private val collapseFooter = ctx.label("Скрыть ▴", 11f, R.color.text_secondary).apply {
+            gravity = Gravity.END
+            setPadding(0, ctx.dp(6), 0, ctx.dp(2))
+            isClickable = true
+            isFocusable = true
+        }
+        private val bodyContainer = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(0, ctx.dp(4), 0, 0)
+            addView(bodyScroll, LinearLayout.LayoutParams(-1, -2))
+            addView(collapseFooter, LinearLayout.LayoutParams(-1, -2))
+        }
+
+        private fun toggle() {
+            expanded = !expanded
+            bodyContainer.visibility = if (expanded) View.VISIBLE else View.GONE
+            chevron.text = if (expanded) "▾" else "▸"
+            if (expanded) {
+                bodyScroll.post { bodyScroll.fullScroll(View.FOCUS_DOWN) }
+            }
+        }
+
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -1282,31 +1341,39 @@ class ChatActivity : AppCompatActivity() {
                 cornerRadius = ctx.dp(12).toFloat()
                 setStroke(ctx.dp(1), ctx.getColor(R.color.divider))
             }
-            setPadding(ctx.dp(12), ctx.dp(8), ctx.dp(12), ctx.dp(8))
+            setPadding(ctx.dp(12), ctx.dp(2), ctx.dp(12), ctx.dp(2))
             val head = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = ctx.dp(38)
+                isClickable = true
+                isFocusable = true
+                setPadding(0, ctx.dp(6), 0, ctx.dp(6))
                 addView(headerText, LinearLayout.LayoutParams(0, -2, 1f))
                 addView(chevron)
-                setOnClickListener {
-                    expanded = !expanded
-                    bodyView.visibility = if (expanded) View.VISIBLE else View.GONE
-                    chevron.text = if (expanded) "▾" else "▸"
-                }
+                setOnClickListener { toggle() }
             }
+            collapseFooter.setOnClickListener { if (expanded) toggle() }
             addView(head)
-            addView(bodyView)
+            addView(bodyContainer)
         }
 
         fun update(text: String, thinking: Boolean, ms: Long) {
             if (text.isBlank()) return
             card.visibility = View.VISIBLE
             headerText.text = when {
-                thinking -> "Думает…"
+                thinking -> {
+                    val tail = text.lineSequence().lastOrNull { it.isNotBlank() }?.trim().orEmpty()
+                    val t = if (ms >= 100L) String.format(Locale.US, " · %.1f с", ms / 1000.0) else ""
+                    if (tail.isNotEmpty() && !expanded) "Думает…$t — $tail" else "Думает…$t"
+                }
                 ms >= 100L -> String.format(Locale.US, "Рассуждение · %.1f с", ms / 1000.0)
                 else -> "Рассуждение"
             }
             bodyView.text = text
+            if (thinking && expanded) {
+                bodyScroll.post { bodyScroll.fullScroll(View.FOCUS_DOWN) }
+            }
         }
     }
 

@@ -12,6 +12,8 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import dev.bypasstunnel.app.databinding.ActivityMainBinding
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
@@ -41,6 +43,9 @@ class MainActivity : AppCompatActivity() {
 
         if (savedInstanceState == null) {
             switchTab(HomeFragment())
+            lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                UpdateChecker.cleanupStaleCache(applicationContext)
+            }
             UpdateChecker.checkAuto(this, lifecycleScope) { hasUpdate ->
                 (supportFragmentManager.findFragmentById(R.id.fragmentContainer) as? HomeFragment)?.refreshUpdateBanner()
                 if (!hasUpdate) {

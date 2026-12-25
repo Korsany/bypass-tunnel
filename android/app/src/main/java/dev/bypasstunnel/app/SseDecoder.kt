@@ -3,8 +3,8 @@ package dev.bypasstunnel.app
 import java.io.ByteArrayOutputStream
 
 /**
- * Port of Sloy's sse.rs: incremental byte-level SSE decoder that preserves multibyte UTF-8
- * sequences split across arbitrary TCP chunks.
+ * Incremental byte-level SSE decoder that preserves multibyte UTF-8 sequences split across TCP
+ * chunks and also flushes single-newline OpenAI `data:` lines from non-strict proxies.
  */
 class SseDecoder {
     private val buf = ByteArrayOutputStream()
@@ -39,8 +39,14 @@ class SseDecoder {
             } else if (bytes[start] != ':'.code.toByte()) {
                 val line = String(bytes, start, end - start, Charsets.UTF_8)
                 if (line.startsWith("data:")) {
-                    val rest = line.substring(5)
-                    pending += if (rest.startsWith(' ')) rest.substring(1) else rest
+                    val payload = line.substring(5).let { if (it.startsWith(' ')) it.substring(1) else it }
+                    val trimmed = payload.trim()
+                    // Flush complete JSON/[DONE] immediately even if proxy skips the blank line.
+                    if (trimmed == "[DONE]" || (pending.isEmpty() && trimmed.startsWith('{') && trimmed.endsWith('}'))) {
+                        out += payload
+                    } else {
+                        pending += payload
+                    }
                 }
             }
             start = nl + 1

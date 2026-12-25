@@ -48,6 +48,7 @@ data class CustomAiConfig(
     val agentMode: AgentMode = AgentMode.OFF,
     val maxAgentsPerCall: Int = AiAgents.MAX_AGENTS_LIMIT,
     val maxRounds: Int = AiAgents.MAX_ROUNDS_LIMIT,
+    val streamEnabled: Boolean = true,
 ) {
     val isConfigured: Boolean
         get() = baseUrl.isNotBlank() && apiKey.isNotBlank()
@@ -490,9 +491,10 @@ class CustomOpenAiBackend(private val config: CustomAiConfig) : AiBackend {
         mode: Int,
         onEvent: (AiStreamEvent) -> Unit,
     ): RoundOutcome = withContext(Dispatchers.IO) {
+        val wantStream = config.streamEnabled
         val body = JSONObject()
             .put("model", mainModel)
-            .put("stream", true)
+            .put("stream", wantStream)
             .put("messages", JSONArray(messages))
         if (mode < MODE_NO_TOOLS) {
             body.put("tools", JSONArray().put(toolDef))
@@ -502,11 +504,15 @@ class CustomOpenAiBackend(private val config: CustomAiConfig) : AiBackend {
         val conn = (URL(chatEndpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
+            useCaches = false
             connectTimeout = 15_000
             readTimeout = 120_000
             setRequestProperty("User-Agent", "BypassTunnel/1.3")
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            setRequestProperty("Accept", "text/event-stream, application/json")
+            setRequestProperty("Accept", if (wantStream) "text/event-stream, application/json" else "application/json")
+            // Prevent transparent gzip buffering that stalls live SSE chunks until stream end.
+            setRequestProperty("Accept-Encoding", "identity")
+            setRequestProperty("Cache-Control", "no-cache")
             if (apiKey.isNotBlank()) {
                 setRequestProperty("Authorization", "Bearer $apiKey")
             }
@@ -529,8 +535,7 @@ class CustomOpenAiBackend(private val config: CustomAiConfig) : AiBackend {
 
             val contentType = conn.contentType.orEmpty().lowercase()
             val input = conn.inputStream
-            if (!contentType.contains("event-stream")) {
-                // Provider returned plain JSON despite stream: true.
+            if (!wantStream || contentType.contains("json")) {
                 val raw = input.bufferedReader(Charsets.UTF_8).use { it.readText() }
                 if (raw.trimStart().startsWith("{")) {
                     val obj = JSONObject(raw)
@@ -550,13 +555,14 @@ class CustomOpenAiBackend(private val config: CustomAiConfig) : AiBackend {
                         toolCalls = parseToolCalls(msg),
                     )
                 }
-                // Some proxies send SSE without event-stream content-type header: decode anyway.
                 val dec = SseDecoder()
                 val contentBuf = StringBuilder()
                 val reasoningBuf = StringBuilder()
                 val tools = ToolAccumulator()
                 for (payload in dec.push(raw.toByteArray(Charsets.UTF_8)) + dec.finish()) {
-                    processSsePayload(payload, contentBuf, reasoningBuf, tools, onEvent)
+                    if (payload.trim() != "[DONE]") {
+                        processSsePayload(payload, contentBuf, reasoningBuf, tools, onEvent)
+                    }
                 }
                 return@withContext RoundOutcome(
                     content = contentBuf.toString(),
@@ -567,10 +573,12 @@ class CustomOpenAiBackend(private val config: CustomAiConfig) : AiBackend {
             }
 
             val decoder = SseDecoder()
-            val buf = ByteArray(4096)
+            val buf = ByteArray(1024)
             val contentBuf = StringBuilder()
             val reasoningBuf = StringBuilder()
+            val rawFallback = StringBuilder()
             val tools = ToolAccumulator()
+            var seenEvent = false
             var reasoningStartMs: Long? = null
             var reasoningTotalMs = 0L
             var done = false
@@ -578,8 +586,12 @@ class CustomOpenAiBackend(private val config: CustomAiConfig) : AiBackend {
             while (!done) {
                 val read = input.read(buf)
                 if (read < 0) break
+                if (!seenEvent && rawFallback.length < 256 * 1024) {
+                    rawFallback.append(String(buf, 0, read, Charsets.UTF_8))
+                }
                 val payloads = decoder.push(buf, read)
                 for (payload in payloads) {
+                    seenEvent = true
                     if (payload.trim() == "[DONE]") {
                         done = true
                         break
@@ -598,10 +610,30 @@ class CustomOpenAiBackend(private val config: CustomAiConfig) : AiBackend {
             }
             if (!done) {
                 for (payload in decoder.finish()) {
+                    seenEvent = true
                     if (payload.trim() != "[DONE]") {
                         processSsePayload(payload, contentBuf, reasoningBuf, tools, onEvent)
                     }
                 }
+            }
+            // Fallback for proxies that return plain JSON without application/json header.
+            if (!seenEvent && rawFallback.toString().trimStart().startsWith("{")) {
+                val msg = JSONObject(rawFallback.toString())
+                    .optJSONArray("choices")
+                    ?.optJSONObject(0)
+                    ?.optJSONObject("message")
+                    ?: error("Пустой ответ от модели")
+                val reasoning = optNonNullString(msg, "reasoning_content")
+                    .ifEmpty { optNonNullString(msg, "reasoning") }
+                val content = optNonNullString(msg, "content")
+                if (reasoning.isNotEmpty()) onEvent(AiStreamEvent.ReasoningDelta(reasoning))
+                if (content.isNotEmpty()) onEvent(AiStreamEvent.ContentDelta(content))
+                return@withContext RoundOutcome(
+                    content = content,
+                    reasoning = reasoning,
+                    reasoningMs = 0L,
+                    toolCalls = parseToolCalls(msg),
+                )
             }
             if (reasoningStartMs != null) {
                 reasoningTotalMs += System.currentTimeMillis() - reasoningStartMs

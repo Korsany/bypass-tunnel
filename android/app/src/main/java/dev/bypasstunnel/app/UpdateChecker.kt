@@ -69,6 +69,23 @@ object UpdateChecker {
         check(activity, scope, silent = true, onFinished = onFinished)
     }
 
+    fun cleanupStaleCache(context: Context) {
+        runCatching {
+            File(context.cacheDir, "updates").deleteRecursively()
+            File(context.cacheDir, "WebView").deleteRecursively()
+            File(context.cacheDir, "org.chromium.android_webview").deleteRecursively()
+            val webViewDir = File(context.applicationInfo.dataDir, "app_webview")
+            if (webViewDir.isDirectory) {
+                File(webViewDir, "Default/Cache").deleteRecursively()
+                File(webViewDir, "Default/Code Cache").deleteRecursively()
+                File(webViewDir, "Default/GPUCache").deleteRecursively()
+                File(webViewDir, "Default/DawnGraphiteCache").deleteRecursively()
+                File(webViewDir, "Default/DawnWebGPUCache").deleteRecursively()
+                File(webViewDir, "Default/Service Worker").deleteRecursively()
+            }
+        }
+    }
+
     fun check(
         activity: Activity,
         scope: CoroutineScope,
@@ -82,6 +99,7 @@ object UpdateChecker {
             res.onSuccess { info ->
                 availableUpdate = info
                 if (info == null) {
+                    withContext(Dispatchers.IO) { cleanupStaleCache(appCtx) }
                     if (!silent) {
                         Toast.makeText(activity, "Установлена последняя версия (${currentVersion(activity)})", Toast.LENGTH_SHORT).show()
                     }
