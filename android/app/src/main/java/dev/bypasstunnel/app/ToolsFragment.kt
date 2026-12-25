@@ -117,6 +117,9 @@ class ToolsFragment : Fragment() {
         binding.btnPinStatusWidget.setOnClickListener {
             BypassWidgets.requestPin(requireContext(), StatusWidgetProvider::class.java)
         }
+        binding.btnCustomizeWidgets.setOnClickListener {
+            SharedUiHelpers.showWidgetsDialog(requireContext())
+        }
 
         binding.tvAppVersionInfo.text =
             "Версия v${UpdateChecker.currentVersion(requireContext())}. Проверка релизов на GitHub, отзывы уходят анонимно."

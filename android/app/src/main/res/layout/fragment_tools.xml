@@ -235,6 +235,17 @@
                     android:text="+ Статус (3×1)"
                     app:cornerRadius="12dp" />
             </LinearLayout>
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnCustomizeWidgets"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="Настроить прозрачность и стиль"
+                android:textAllCaps="false"
+                android:textColor="@color/text_primary"
+                app:cornerRadius="12dp" />
         </LinearLayout>
 
         <!-- 4. Updates & Feedback -->

@@ -25,4 +25,18 @@ class TokenStore(context: Context) {
     fun completeLevel(reward: Int) {
         p.edit().putInt("tokens", tokens + reward).putInt("level", level + 1).apply()
     }
+
+    fun loadCustomAi(): CustomAiConfig = CustomAiConfig(
+        baseUrl = p.getString("custom_base_url", "").orEmpty(),
+        apiKey = p.getString("custom_api_key", "").orEmpty(),
+        model = p.getString("custom_model", "").orEmpty(),
+    )
+
+    fun saveCustomAi(config: CustomAiConfig) {
+        p.edit()
+            .putString("custom_base_url", config.baseUrl.trim())
+            .putString("custom_api_key", config.apiKey.trim())
+            .putString("custom_model", config.model.trim())
+            .apply()
+    }
 }

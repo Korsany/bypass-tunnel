@@ -6,14 +6,78 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
 import android.net.VpnService
 import android.os.Build
+import android.view.View
 import android.widget.RemoteViews
 import android.widget.Toast
 
+data class WidgetStyleConfig(
+    val bgOpacity: Int = 80, // 0..100
+    val cornerDp: Int = 20,  // 8..32
+    val showBorder: Boolean = true,
+    val showStatusDot: Boolean = false,
+    val lightTheme: Boolean = false,
+)
+
 object BypassWidgets {
     const val ACTION_TOGGLE = "dev.bypasstunnel.app.WIDGET_TOGGLE"
+    private const val PREFS = "bypass_tunnel_settings"
+
+    fun loadStyle(context: Context): WidgetStyleConfig {
+        val sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return WidgetStyleConfig(
+            bgOpacity = sp.getInt("widget_bg_opacity", 80).coerceIn(0, 100),
+            cornerDp = sp.getInt("widget_corner_dp", 20).coerceIn(8, 32),
+            showBorder = sp.getBoolean("widget_show_border", true),
+            showStatusDot = sp.getBoolean("widget_show_dot", false),
+            lightTheme = sp.getBoolean("widget_light_theme", false),
+        )
+    }
+
+    fun saveStyle(context: Context, style: WidgetStyleConfig) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putInt("widget_bg_opacity", style.bgOpacity.coerceIn(0, 100))
+            .putInt("widget_corner_dp", style.cornerDp.coerceIn(8, 32))
+            .putBoolean("widget_show_border", style.showBorder)
+            .putBoolean("widget_show_dot", style.showStatusDot)
+            .putBoolean("widget_light_theme", style.lightTheme)
+            .apply()
+        updateAll(context)
+    }
+
+    fun renderCardBitmap(widthPx: Int, heightPx: Int, density: Float, style: WidgetStyleConfig): Bitmap {
+        val w = widthPx.coerceAtLeast(16)
+        val h = heightPx.coerceAtLeast(16)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val strokePx = if (style.showBorder) 1.2f * density else 0f
+        val inset = strokePx / 2f
+        val rect = RectF(inset, inset, w - inset, h - inset)
+        val r = style.cornerDp * density
+
+        val alpha = ((style.bgOpacity.coerceIn(0, 100) / 100f) * 255f).toInt()
+        val baseRgb = if (style.lightTheme) Color.rgb(0xE2, 0xE2, 0xE2) else Color.rgb(0x16, 0x16, 0x16)
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(alpha, Color.red(baseRgb), Color.green(baseRgb), Color.blue(baseRgb))
+        }
+        canvas.drawRoundRect(rect, r, r, fillPaint)
+
+        if (style.showBorder) {
+            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.style = Paint.Style.STROKE
+                strokeWidth = strokePx
+                color = if (style.lightTheme) 0x33121212 else 0x30FFFFFF
+            }
+            canvas.drawRoundRect(rect, r, r, borderPaint)
+        }
+        return bmp
+    }
 
     fun requestPin(context: Context, providerClass: Class<out AppWidgetProvider>) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -89,10 +153,12 @@ object BypassWidgets {
 
     fun buildToggleViews(context: Context, state: TunnelState): RemoteViews {
         val active = state is TunnelState.Connected || state is TunnelState.Connecting
+        val style = loadStyle(context)
+        val d = context.resources.displayMetrics.density
         val rv = RemoteViews(context.packageName, R.layout.widget_toggle)
-        rv.setImageViewResource(
-            R.id.wToggleDot,
-            if (active) R.drawable.bg_widget_dot_on else R.drawable.bg_widget_dot_off,
+        rv.setImageViewBitmap(
+            R.id.wToggleBg,
+            renderCardBitmap((140 * d).toInt(), (72 * d).toInt(), d, style),
         )
         rv.setImageViewResource(
             R.id.wToggleSwitch,
@@ -104,9 +170,17 @@ object BypassWidgets {
 
     fun buildStatusViews(context: Context, state: TunnelState): RemoteViews {
         val settings = SettingsStore(context).load()
+        val style = loadStyle(context)
+        val d = context.resources.displayMetrics.density
         val rv = RemoteViews(context.packageName, R.layout.widget_status)
         val active = state is TunnelState.Connected || state is TunnelState.Connecting
 
+        rv.setImageViewBitmap(
+            R.id.wStatusBg,
+            renderCardBitmap((260 * d).toInt(), (72 * d).toInt(), d, style),
+        )
+
+        rv.setViewVisibility(R.id.wStatusDot, if (style.showStatusDot) View.VISIBLE else View.GONE)
         rv.setImageViewResource(
             R.id.wStatusDot,
             if (active) R.drawable.bg_widget_dot_on else R.drawable.bg_widget_dot_off,
@@ -116,10 +190,14 @@ object BypassWidgets {
             if (active) R.drawable.ic_widget_switch_on else R.drawable.ic_widget_switch_off,
         )
 
+        val titleColor = if (style.lightTheme) Color.parseColor("#121212") else Color.parseColor("#F2F2F2")
+        val subColor = if (style.lightTheme) Color.parseColor("#99121212") else Color.parseColor("#B3F2F2F2")
+        rv.setTextColor(R.id.wStatusSub, subColor)
+
         when (state) {
             is TunnelState.Connected -> {
                 rv.setTextViewText(R.id.wStatusTitle, "Подключено")
-                rv.setTextColor(R.id.wStatusTitle, Color.parseColor("#E2E2E2"))
+                rv.setTextColor(R.id.wStatusTitle, titleColor)
                 val mods = buildList {
                     if (state.awgActive) add("VPN")
                     if (state.dpiPreset.isNotBlank()) add("DPI")
@@ -131,7 +209,7 @@ object BypassWidgets {
             }
             is TunnelState.Connecting -> {
                 rv.setTextViewText(R.id.wStatusTitle, "Подключение…")
-                rv.setTextColor(R.id.wStatusTitle, Color.parseColor("#E2E2E2"))
+                rv.setTextColor(R.id.wStatusTitle, titleColor)
                 rv.setTextViewText(R.id.wStatusSub, state.label)
             }
             is TunnelState.Error -> {
@@ -141,7 +219,7 @@ object BypassWidgets {
             }
             TunnelState.Idle -> {
                 rv.setTextViewText(R.id.wStatusTitle, "Отключено")
-                rv.setTextColor(R.id.wStatusTitle, Color.parseColor("#F2F2F2"))
+                rv.setTextColor(R.id.wStatusTitle, titleColor)
                 val mods = buildList {
                     if (settings.enableAwg) add("VPN")
                     if (settings.enableDpi) add("DPI")
@@ -163,20 +241,21 @@ object BypassWidgets {
 
 class ToggleWidgetProvider : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
+        super.onReceive(context, intent)
         if (intent.action == BypassWidgets.ACTION_TOGGLE) {
             BypassWidgets.handleToggle(context)
-            return
         }
-        super.onReceive(context, intent)
     }
 
-    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        appWidgetManager.updateAppWidget(appWidgetIds, BypassWidgets.buildToggleViews(context, BypassVpnService.state.value))
+    override fun onUpdate(context: Context, mgr: AppWidgetManager, ids: IntArray) {
+        val rv = BypassWidgets.buildToggleViews(context, BypassVpnService.state.value)
+        mgr.updateAppWidget(ids, rv)
     }
 }
 
 class StatusWidgetProvider : AppWidgetProvider() {
-    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        appWidgetManager.updateAppWidget(appWidgetIds, BypassWidgets.buildStatusViews(context, BypassVpnService.state.value))
+    override fun onUpdate(context: Context, mgr: AppWidgetManager, ids: IntArray) {
+        val rv = BypassWidgets.buildStatusViews(context, BypassVpnService.state.value)
+        mgr.updateAppWidget(ids, rv)
     }
 }
