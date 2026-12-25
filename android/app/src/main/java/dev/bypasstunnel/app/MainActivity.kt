@@ -41,7 +41,6 @@ class MainActivity : AppCompatActivity() {
 
         if (savedInstanceState == null) {
             switchTab(HomeFragment())
-            TelemetryClient.pingAsync(this)
             UpdateChecker.checkAuto(this, lifecycleScope) { hasUpdate ->
                 (supportFragmentManager.findFragmentById(R.id.fragmentContainer) as? HomeFragment)?.refreshUpdateBanner()
                 if (!hasUpdate) {

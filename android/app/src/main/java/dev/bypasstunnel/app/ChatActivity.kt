@@ -1,16 +1,23 @@
 package dev.bypasstunnel.app
 
 import android.content.Intent
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.text.Editable
 import android.text.InputType
+import android.text.TextUtils
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -19,7 +26,11 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
 
 class ChatActivity : AppCompatActivity() {
     private val history = mutableListOf<ChatMessage>()
@@ -27,12 +38,16 @@ class ChatActivity : AppCompatActivity() {
     private lateinit var balancePill: LinearLayout
     private lateinit var balanceIcon: ImageView
     private lateinit var balanceCount: TextView
+    private lateinit var modelChip: TextView
+    private lateinit var thinkingChip: TextView
+    private lateinit var agentsChip: TextView
     private lateinit var costHint: TextView
     private lateinit var messages: LinearLayout
     private lateinit var scroll: ScrollView
     private lateinit var greeting: TextView
     private lateinit var input: EditText
     private lateinit var send: ImageButton
+    private var activeJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -45,7 +60,7 @@ class ChatActivity : AppCompatActivity() {
 
         val header = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(12), dp(16), dp(10))
+            setPadding(dp(16), dp(12), dp(16), dp(8))
         }
         header.addView(ImageButton(this).apply {
             setImageResource(R.drawable.ic_back)
@@ -57,7 +72,7 @@ class ChatActivity : AppCompatActivity() {
         }, LinearLayout.LayoutParams(dp(40), dp(40)))
 
         header.addView(label("Чат с ИИ", 20f).apply {
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTypeface(typeface, Typeface.BOLD)
             setPadding(dp(12), 0, 0, 0)
         }, LinearLayout.LayoutParams(0, -2, 1f))
 
@@ -81,7 +96,7 @@ class ChatActivity : AppCompatActivity() {
         }
         balancePill.addView(balanceIcon, LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(6) })
         balanceCount = label("", 14f).apply {
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTypeface(typeface, Typeface.BOLD)
         }
         balancePill.addView(balanceCount)
         header.addView(balancePill, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) })
@@ -98,6 +113,36 @@ class ChatActivity : AppCompatActivity() {
 
         root.addView(header)
 
+        // Compact control bar: model picker, thinking level, multi-agent limits & mode.
+        val controlsScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            setPadding(dp(16), 0, dp(16), dp(6))
+        }
+        val controlsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        modelChip = makeChip {
+            val cfg = store.loadCustomAi()
+            if (cfg.isConfigured) {
+                showModelPickerDialog(cfg.baseUrl, cfg.apiKey, cfg.model) { picked ->
+                    val latest = store.loadCustomAi()
+                    store.saveCustomAi(latest.copy(model = picked))
+                    refreshControls()
+                }
+            } else {
+                showProviderDialog()
+            }
+        }
+        thinkingChip = makeChip { showThinkingDialog() }
+        agentsChip = makeChip { showAgentsDialog() }
+
+        controlsRow.addView(modelChip, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) })
+        controlsRow.addView(thinkingChip, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) })
+        controlsRow.addView(agentsChip, LinearLayout.LayoutParams(-2, -2))
+        controlsScroll.addView(controlsRow)
+        root.addView(controlsScroll)
+
         messages = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(8), dp(18), dp(8))
@@ -105,7 +150,7 @@ class ChatActivity : AppCompatActivity() {
         scroll = ScrollView(this).apply { addView(messages) }
         greeting = label("Чем помочь?", 24f).apply {
             gravity = Gravity.CENTER
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTypeface(typeface, Typeface.BOLD)
             setTextColor(getColor(R.color.text_secondary))
         }
         val body = FrameLayout(this)
@@ -143,7 +188,13 @@ class ChatActivity : AppCompatActivity() {
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             setPadding(dp(10), dp(10), dp(10), dp(10))
             contentDescription = "Отправить"
-            setOnClickListener { submit() }
+            setOnClickListener {
+                if (activeJob?.isActive == true) {
+                    activeJob?.cancel()
+                } else {
+                    submit()
+                }
+            }
         }
         bottom.addView(send, LinearLayout.LayoutParams(dp(44), dp(44)))
         composer.addView(bottom)
@@ -154,20 +205,355 @@ class ChatActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        refreshBalance()
+        refreshControls()
     }
 
-    private fun refreshBalance() {
+    private fun makeChip(onClick: () -> Unit): TextView = label("", 12f, R.color.text_primary).apply {
+        background = GradientDrawable().apply {
+            setColor(getColor(R.color.bg_card))
+            cornerRadius = dp(16).toFloat()
+            setStroke(dp(1), getColor(R.color.divider))
+        }
+        setPadding(dp(12), dp(6), dp(12), dp(6))
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        isClickable = true
+        isFocusable = true
+        setOnClickListener { onClick() }
+    }
+
+    private fun refreshControls() {
         val custom = store.loadCustomAi()
         if (custom.isConfigured) {
             balanceIcon.visibility = View.GONE
             balanceCount.text = "API"
             costHint.text = "Свой провайдер · без токенов"
+            modelChip.visibility = View.VISIBLE
+            val modelLabel = custom.model.trim().ifBlank { "gpt-4o-mini" }
+            modelChip.text = "Модель: ${shortenModel(modelLabel)}"
         } else {
             balanceIcon.visibility = View.VISIBLE
             balanceCount.text = store.tokens.toString()
             costHint.text = "1 сообщение = 1 токен · свой API ›"
+            modelChip.visibility = View.GONE
         }
+
+        thinkingChip.text = "Мышление: ${custom.thinkingLevel.label}"
+
+        agentsChip.text = if (custom.agentMode == AgentMode.OFF) {
+            "Агенты: Выкл"
+        } else {
+            "Агенты: ${custom.agentMode.shortLabel} · ${custom.maxAgentsPerCall}×${custom.maxRounds}"
+        }
+        agentsChip.alpha = if (!custom.isConfigured && custom.agentMode != AgentMode.OFF) 0.55f else 1f
+    }
+
+    private fun shortenModel(raw: String): String {
+        val tail = raw.substringAfterLast('/')
+        return if (tail.length <= 22) tail else tail.take(21) + "…"
+    }
+
+    private fun showThinkingDialog() {
+        val cur = store.loadCustomAi()
+        val levels = ThinkingLevel.entries
+        val titles = levels.map { "${it.label} — ${it.note}" }.toTypedArray()
+        val checked = levels.indexOf(cur.thinkingLevel).coerceAtLeast(0)
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Уровень размышлений")
+            .setSingleChoiceItems(titles, checked) { dialog, which ->
+                val latest = store.loadCustomAi()
+                store.saveCustomAi(latest.copy(thinkingLevel = levels[which]))
+                refreshControls()
+                dialog.dismiss()
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    private fun showAgentsDialog(onSaved: (() -> Unit)? = null) {
+        val cur = store.loadCustomAi()
+        var selectedMode = cur.agentMode
+        var maxAgents = cur.maxAgentsPerCall
+        var maxRounds = cur.maxRounds
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(8), dp(18), dp(4))
+        }
+
+        if (!cur.isConfigured) {
+            container.addView(label(
+                "Субагенты (tool calling) работают со своим OpenAI-совместимым API. На встроенном Pollinations они не запускаются.",
+                12f,
+                R.color.text_secondary,
+            ).apply { setPadding(0, 0, 0, dp(10)) })
+        }
+
+        container.addView(label("Режим", 13f).apply {
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(0, 0, 0, dp(6))
+        })
+
+        val modeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, dp(4))
+        }
+        val modeNote = label(selectedMode.note, 12f, R.color.text_secondary).apply {
+            setPadding(0, dp(4), 0, dp(14))
+        }
+        val modeButtons = mutableMapOf<AgentMode, TextView>()
+
+        fun paintModes() {
+            modeButtons.forEach { (mode, btn) ->
+                val active = mode == selectedMode
+                btn.background = GradientDrawable().apply {
+                    setColor(getColor(if (active) R.color.mono_light else R.color.bg_card_elevated))
+                    cornerRadius = dp(12).toFloat()
+                }
+                btn.setTextColor(getColor(if (active) R.color.mono_ink else R.color.text_primary))
+            }
+            modeNote.text = selectedMode.note
+        }
+
+        AgentMode.entries.forEachIndexed { idx, mode ->
+            val btn = label(mode.shortLabel, 13f).apply {
+                gravity = Gravity.CENTER
+                setTypeface(typeface, Typeface.BOLD)
+                setPadding(dp(8), dp(9), dp(8), dp(9))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    selectedMode = mode
+                    paintModes()
+                }
+            }
+            modeButtons[mode] = btn
+            modeRow.addView(btn, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                if (idx > 0) marginStart = dp(6)
+            })
+        }
+        paintModes()
+        container.addView(modeRow)
+        container.addView(modeNote)
+
+        val agentsValue = label("Макс. субагентов за вызов: $maxAgents", 13f).apply {
+            setPadding(0, 0, 0, dp(2))
+        }
+        val agentsSeek = SeekBar(this).apply {
+            max = AiAgents.MAX_AGENTS_LIMIT - AiAgents.MIN_AGENTS
+            progress = maxAgents - AiAgents.MIN_AGENTS
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                    maxAgents = AiAgents.MIN_AGENTS + progress
+                    agentsValue.text = "Макс. субагентов за вызов: $maxAgents"
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) = Unit
+                override fun onStopTrackingTouch(sb: SeekBar?) = Unit
+            })
+        }
+        container.addView(agentsValue)
+        container.addView(agentsSeek, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+
+        val roundsValue = label("Макс. раундов за ответ: $maxRounds", 13f).apply {
+            setPadding(0, 0, 0, dp(2))
+        }
+        val roundsSeek = SeekBar(this).apply {
+            max = AiAgents.MAX_ROUNDS_LIMIT - AiAgents.MIN_ROUNDS
+            progress = maxRounds - AiAgents.MIN_ROUNDS
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                    maxRounds = AiAgents.MIN_ROUNDS + progress
+                    roundsValue.text = "Макс. раундов за ответ: $maxRounds"
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) = Unit
+                override fun onStopTrackingTouch(sb: SeekBar?) = Unit
+            })
+        }
+        container.addView(roundsValue)
+        container.addView(roundsSeek, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+
+        container.addView(label(
+            "Если провайдер не поддерживает tool calling, чат автоматически откатится к обычному ответу. Во время работы кнопку отправки можно нажать, чтобы остановить запрос и всех субагентов.",
+            12f,
+            R.color.text_secondary,
+        ).apply { setPadding(0, dp(6), 0, 0) })
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Мультиагентность")
+            .setView(container)
+            .setPositiveButton("Сохранить") { _, _ ->
+                val latest = store.loadCustomAi()
+                store.saveCustomAi(
+                    latest.copy(
+                        agentMode = selectedMode,
+                        maxAgentsPerCall = maxAgents,
+                        maxRounds = maxRounds,
+                    ),
+                )
+                refreshControls()
+                onSaved?.invoke()
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    private fun showModelPickerDialog(
+        baseUrl: String,
+        apiKey: String,
+        currentModel: String,
+        onPicked: (String) -> Unit,
+    ) {
+        if (baseUrl.isBlank()) {
+            Toast.makeText(this, "Сначала укажи Base URL", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), 0)
+        }
+
+        val topRow = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(8))
+        }
+        val status = label("", 12f, R.color.text_secondary)
+        val refreshBtn = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_refresh)
+            background = getDrawable(R.drawable.bg_glass_icon_btn)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setColorFilter(getColor(R.color.text_primary))
+            contentDescription = "Обновить список моделей"
+        }
+        topRow.addView(status, LinearLayout.LayoutParams(0, -2, 1f))
+        topRow.addView(refreshBtn, LinearLayout.LayoutParams(dp(36), dp(36)))
+        container.addView(topRow)
+
+        val search = EditText(this).apply {
+            hint = "Поиск модели…"
+            textSize = 14f
+            maxLines = 1
+            background = rounded(R.color.bg_card_elevated, 12)
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            setTextColor(getColor(R.color.text_primary))
+            setHintTextColor(getColor(R.color.text_secondary))
+        }
+        container.addView(search, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+
+        val listHost = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val listScroll = ScrollView(this).apply {
+            addView(listHost)
+        }
+        val maxHeight = (resources.displayMetrics.heightPixels * 0.45f).toInt()
+        container.addView(listScroll, LinearLayout.LayoutParams(-1, maxHeight))
+
+        var cachedModels: List<ModelInfo> = store.loadModelsCache(baseUrl)
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle("Выбор модели")
+            .setView(container)
+            .setNegativeButton("Закрыть", null)
+            .create()
+
+        fun renderList(query: String) {
+            listHost.removeAllViews()
+            val needle = query.trim().lowercase(Locale.ROOT)
+            val rows = buildList {
+                add(ModelInfo(id = "auto", ownedBy = "router"))
+                addAll(cachedModels.filterNot { it.id.equals("auto", ignoreCase = true) })
+            }.filter { m ->
+                needle.isEmpty() ||
+                    m.id.lowercase(Locale.ROOT).contains(needle) ||
+                    m.ownedBy.lowercase(Locale.ROOT).contains(needle)
+            }
+            if (rows.isEmpty()) {
+                listHost.addView(label("Ничего не нашлось", 13f, R.color.text_secondary).apply {
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(20), 0, dp(20))
+                })
+                return
+            }
+            for (m in rows) {
+                val active = m.id == currentModel.trim() ||
+                    (currentModel.isBlank() && m.id == "auto")
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = rounded(if (active) R.color.bg_card_elevated else R.color.bg_surface, 12)
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener {
+                        onPicked(m.id)
+                        dialog.dismiss()
+                    }
+                }
+                val textCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                textCol.addView(label(if (m.id == "auto") "Auto" else m.id, 14f).apply {
+                    setTypeface(typeface, if (active) Typeface.BOLD else Typeface.NORMAL)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+                if (m.ownedBy.isNotEmpty()) {
+                    textCol.addView(label(m.ownedBy, 11f, R.color.text_secondary).apply {
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                    })
+                }
+                row.addView(textCol, LinearLayout.LayoutParams(0, -2, 1f))
+                if (active) {
+                    row.addView(label("✓", 14f, R.color.mono_light).apply {
+                        setTypeface(typeface, Typeface.BOLD)
+                        setPadding(dp(8), 0, 0, 0)
+                    })
+                }
+                listHost.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+            }
+        }
+
+        fun fetchAndUpdate() {
+            status.text = "Загрузка /models…"
+            refreshBtn.isEnabled = false
+            refreshBtn.alpha = 0.5f
+            lifecycleScope.launch {
+                try {
+                    val models = CustomOpenAiBackend.fetchModels(baseUrl, apiKey)
+                    withContext(Dispatchers.Main) {
+                        cachedModels = models
+                        store.saveModelsCache(baseUrl, models)
+                        status.text = "${models.size} моделей · кэш обновлён"
+                        renderList(search.text.toString())
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    status.text = "Ошибка: ${e.message ?: "не удалось загрузить"}"
+                } finally {
+                    refreshBtn.isEnabled = true
+                    refreshBtn.alpha = 1f
+                }
+            }
+        }
+
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                renderList(s?.toString().orEmpty())
+            }
+        })
+        refreshBtn.setOnClickListener { fetchAndUpdate() }
+
+        renderList("")
+        if (cachedModels.isNotEmpty()) {
+            status.text = "${cachedModels.size} моделей (из кэша)"
+        } else {
+            fetchAndUpdate()
+        }
+        dialog.show()
     }
 
     private fun showProviderDialog() {
@@ -201,7 +587,7 @@ class ChatActivity : AppCompatActivity() {
         }
 
         container.addView(label(
-            "OpenAI-совместимый API (OpenRouter, Groq, Gemini, OmniRoute). При активном ключе токены не тратятся. Ключ хранится только на устройстве.",
+            "OpenAI-совместимый API (OpenRouter, Groq, Gemini, ReformBoss, OmniRoute). При активном ключе токены не тратятся. Ключ хранится только на устройстве.",
             12f,
             R.color.text_secondary,
         ).apply {
@@ -210,19 +596,51 @@ class ChatActivity : AppCompatActivity() {
 
         val etUrl = makeField("Base URL (напр. https://openrouter.ai/api/v1)", cur.baseUrl)
         val etKey = makeField("API Key", cur.apiKey, secret = true)
-        val etModel = makeField("Модель (напр. gpt-4o-mini)", cur.model)
+        val etModel = makeField("Модель (напр. auto или gpt-4o-mini)", cur.model)
+
+        val pickBtn = label("Выбрать модель из /models ›", 13f, R.color.mono_light).apply {
+            background = rounded(R.color.bg_card_elevated, 12)
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                showModelPickerDialog(
+                    baseUrl = etUrl.text?.toString()?.trim().orEmpty(),
+                    apiKey = etKey.text?.toString()?.trim().orEmpty(),
+                    currentModel = etModel.text?.toString()?.trim().orEmpty(),
+                ) { picked ->
+                    etModel.setText(picked)
+                }
+            }
+        }
+        container.addView(pickBtn, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+
+        val agentsBtn = label("", 12f, R.color.text_secondary).apply {
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            isClickable = true
+            isFocusable = true
+        }
+        fun paintAgentsBtn() {
+            val latest = store.loadCustomAi()
+            agentsBtn.text = "Мышление: ${latest.thinkingLevel.label} · Агенты: ${latest.agentMode.shortLabel} (${latest.maxAgentsPerCall}×${latest.maxRounds}) ›"
+        }
+        paintAgentsBtn()
+        agentsBtn.setOnClickListener { showAgentsDialog { paintAgentsBtn() } }
+        container.addView(agentsBtn)
 
         MaterialAlertDialogBuilder(this)
             .setTitle("Свой провайдер ИИ")
             .setView(container)
             .setPositiveButton("Сохранить") { _, _ ->
-                val cfg = CustomAiConfig(
+                val latest = store.loadCustomAi()
+                val cfg = latest.copy(
                     baseUrl = etUrl.text?.toString()?.trim().orEmpty(),
                     apiKey = etKey.text?.toString()?.trim().orEmpty(),
                     model = etModel.text?.toString()?.trim().orEmpty(),
                 )
                 store.saveCustomAi(cfg)
-                refreshBalance()
+                refreshControls()
                 if (cfg.isConfigured) {
                     Toast.makeText(this, "Свой API включён — токены не тратятся", Toast.LENGTH_SHORT).show()
                 } else {
@@ -230,8 +648,16 @@ class ChatActivity : AppCompatActivity() {
                 }
             }
             .setNeutralButton("Сбросить") { _, _ ->
-                store.saveCustomAi(CustomAiConfig())
-                refreshBalance()
+                val latest = store.loadCustomAi()
+                store.saveCustomAi(
+                    CustomAiConfig(
+                        thinkingLevel = latest.thinkingLevel,
+                        agentMode = AgentMode.OFF,
+                        maxAgentsPerCall = latest.maxAgentsPerCall,
+                        maxRounds = latest.maxRounds,
+                    ),
+                )
+                refreshControls()
                 Toast.makeText(this, "Возвращён встроенный провайдер", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Отмена", null)
@@ -240,49 +666,193 @@ class ChatActivity : AppCompatActivity() {
 
     private fun submit() {
         val text = input.text.toString().trim()
-        if (text.isEmpty() || !send.isEnabled) return
+        if (text.isEmpty() || activeJob?.isActive == true) return
 
         val custom = store.loadCustomAi()
         val usingCustom = custom.isConfigured
-        val backend: AiBackend = if (usingCustom) CustomOpenAiBackend(custom) else PollinationsBackend
+        val backend: AiBackend = if (usingCustom) {
+            CustomOpenAiBackend(custom)
+        } else {
+            PollinationsBackend(custom.thinkingLevel)
+        }
 
         if (!usingCustom && !store.spend(1)) {
             startActivity(Intent(this, PuzzleActivity::class.java))
             return
         }
-        refreshBalance()
+        refreshControls()
         input.setText("")
         greeting.visibility = View.GONE
         history += ChatMessage(true, text)
         addBubble(text, true)
-        val answer = addBubble("…", false)
+
+        val agentsHost = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        messages.addView(agentsHost, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
+        val agentViews = mutableMapOf<String, AgentCardHolder>()
+
+        val answer = addBubble("…", false, topMarginDp = 6)
         setBusy(true)
-        lifecycleScope.launch {
+
+        activeJob = lifecycleScope.launch {
             try {
-                val reply = backend.reply(history.toList())
-                history += ChatMessage(false, reply)
-                answer.text = reply
+                val result = backend.replyTurn(history.toList()) { run ->
+                    runOnUiThread {
+                        upsertAgentCard(agentsHost, agentViews, run)
+                    }
+                }
+                history += ChatMessage(false, result.text)
+                answer.text = result.text
+                if (result.toolsFallbackUsed) {
+                    messages.addView(
+                        label("Провайдер не поддержал tool calling — ответ без субагентов.", 11f, R.color.text_secondary).apply {
+                            setPadding(0, dp(4), 0, 0)
+                        },
+                        LinearLayout.LayoutParams(-1, -2),
+                    )
+                }
             } catch (e: CancellationException) {
                 if (!usingCustom) store.refund(1)
+                history.removeAt(history.lastIndex)
+                answer.text = "Остановлено."
+                refreshControls()
                 throw e
             } catch (e: Exception) {
                 if (!usingCustom) store.refund(1)
                 history.removeAt(history.lastIndex)
                 val suffix = if (usingCustom) "" else " Токен вернулся."
                 answer.text = "Ошибка: ${e.message ?: "не получилось ответить"}.$suffix"
-                refreshBalance()
+                refreshControls()
+            } finally {
+                activeJob = null
+                setBusy(false)
+                scrollDown()
             }
-            setBusy(false)
-            scrollDown()
         }
     }
 
-    private fun setBusy(busy: Boolean) {
-        send.isEnabled = !busy
-        send.alpha = if (busy) 0.4f else 1f
+    private class AgentCardHolder(
+        val dot: View,
+        val title: TextView,
+        val meta: TextView,
+        val body: LinearLayout,
+        val roleView: TextView,
+        val taskView: TextView,
+        val errorView: TextView,
+        val outputView: TextView,
+    )
+
+    private fun upsertAgentCard(
+        host: LinearLayout,
+        holders: MutableMap<String, AgentCardHolder>,
+        run: AgentRun,
+    ) {
+        host.visibility = View.VISIBLE
+        val holder = holders.getOrPut(run.id) {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable().apply {
+                    setColor(getColor(R.color.bg_card))
+                    cornerRadius = dp(12).toFloat()
+                    setStroke(dp(1), getColor(R.color.divider))
+                }
+                setPadding(dp(12), dp(9), dp(12), dp(9))
+            }
+            val head = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val dot = View(this)
+            val title = label(run.title, 13f).apply {
+                setTypeface(typeface, Typeface.BOLD)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            }
+            val meta = label("", 11f, R.color.text_secondary).apply {
+                maxLines = 1
+                setPadding(dp(8), 0, 0, 0)
+            }
+            head.addView(dot, LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginEnd = dp(8) })
+            head.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+            head.addView(meta)
+            card.addView(head)
+
+            val body = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = View.GONE
+                setPadding(0, dp(8), 0, 0)
+            }
+            val roleView = label("", 11f, R.color.text_secondary).apply {
+                setPadding(0, 0, 0, dp(4))
+            }
+            val taskView = label("", 12f, R.color.text_secondary).apply {
+                setTextIsSelectable(true)
+                setPadding(0, 0, 0, dp(6))
+            }
+            val errorView = label("", 12f, R.color.status_error).apply {
+                setTextIsSelectable(true)
+                setPadding(0, 0, 0, dp(6))
+            }
+            val outputView = label("", 12f).apply {
+                setTextIsSelectable(true)
+                setLineSpacing(0f, 1.2f)
+            }
+            body.addView(roleView)
+            body.addView(taskView)
+            body.addView(errorView)
+            body.addView(outputView)
+            card.addView(body)
+
+            head.setOnClickListener {
+                body.visibility = if (body.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            }
+            host.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+            AgentCardHolder(dot, title, meta, body, roleView, taskView, errorView, outputView)
+        }
+
+        val dotColor = when (run.state) {
+            AgentState.DONE -> R.color.mono_light
+            AgentState.FAILED -> R.color.status_error
+            AgentState.RUNNING -> R.color.mono_light_muted
+            AgentState.STOPPED -> R.color.text_secondary
+        }
+        holder.dot.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(getColor(dotColor))
+        }
+        holder.title.text = run.title
+        val stateMeta = when (run.state) {
+            AgentState.DONE -> String.format(Locale.US, "%.1f с", run.ms / 1000.0)
+            else -> run.state.label
+        }
+        holder.meta.text = if (run.model.isNotBlank()) "${shortenModel(run.model)} · $stateMeta" else stateMeta
+
+        holder.roleView.visibility = if (run.role.isNotBlank()) View.VISIBLE else View.GONE
+        holder.roleView.text = "Роль: ${run.role}"
+        holder.taskView.text = "Задача: ${run.task}"
+        holder.errorView.visibility = if (!run.error.isNullOrBlank()) View.VISIBLE else View.GONE
+        holder.errorView.text = "Ошибка: ${run.error}"
+        holder.outputView.text = run.output.trim().ifEmpty {
+            if (run.state == AgentState.RUNNING) "Готовит отчёт…" else "Пусто"
+        }
+        scrollDown()
     }
 
-    private fun addBubble(text: String, fromUser: Boolean): TextView {
+    private fun setBusy(busy: Boolean) {
+        if (busy) {
+            send.setImageResource(R.drawable.ic_stop)
+            send.contentDescription = "Остановить"
+            send.alpha = 1f
+        } else {
+            send.setImageResource(R.drawable.ic_send_up)
+            send.contentDescription = "Отправить"
+            send.alpha = 1f
+        }
+    }
+
+    private fun addBubble(text: String, fromUser: Boolean, topMarginDp: Int = 14): TextView {
         val view = label(text, 15f).apply {
             setTextIsSelectable(true)
             setLineSpacing(0f, 1.25f)
@@ -294,7 +864,7 @@ class ChatActivity : AppCompatActivity() {
         }
         val params = LinearLayout.LayoutParams(if (fromUser) -2 else -1, -2).apply {
             gravity = if (fromUser) Gravity.END else Gravity.START
-            topMargin = dp(14)
+            topMargin = dp(topMarginDp)
         }
         messages.addView(view, params)
         scrollDown()

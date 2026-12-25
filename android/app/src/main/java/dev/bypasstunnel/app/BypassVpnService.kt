@@ -262,7 +262,6 @@ class BypassVpnService : VpnService() {
                     aiDns = Core.activeAIDNSProvider(),
                 )
             )
-            TelemetryClient.pingAsync(this)
 
             // Runtime watchdog: runs immediately in background (no UI delay) and periodically every 30s.
             if (awgActive && settings.awgAutoSelect) {

@@ -18,7 +18,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 object FeedbackDialog {
-    private const val PREFS = "bypass_tunnel_telemetry"
+    private const val PREFS = "bypass_tunnel_feedback"
     private const val KEY_FIRST_OPEN_MS = "fb_first_open_ms"
     private const val KEY_OPEN_COUNT = "fb_open_count"
     private const val KEY_SENT = "fb_sent"
@@ -144,7 +144,7 @@ object FeedbackDialog {
             val rating = ratingIds[ratingGroup.checkedChipId] ?: 0
             scope.launch {
                 val res = withContext(Dispatchers.IO) {
-                    TelemetryClient.sendFeedback(activity, kind, rating, msg)
+                    FeedbackClient.sendFeedback(activity, kind, rating, msg)
                 }
                 if (activity.isFinishing || activity.isDestroyed) return@launch
                 res.onSuccess {
