@@ -52,34 +52,36 @@ type ListGroup struct {
 
 // FlowCaps reflects live runtime capabilities of local modules when routing a flow.
 type FlowCaps struct {
-	AWGEnabled    bool
-	DPIEnabled    bool
-	DoHEnabled    bool
-	AIDNSFailed   bool // true if AI DNS resolution failed for this domain
+	AWGEnabled         bool
+	DPIEnabled         bool
+	DoHEnabled         bool
+	AIDNSFailed        bool // true if AI DNS resolution failed for this domain
+	SupercellDNSFailed bool // true if Supercell smart DNS resolution failed for this domain
 }
 
 // Decision captures the final route action and a human-readable reason for logging.
 type Decision struct {
-	Action Action `json:"action"`
-	Reason string `json:"reason"`
-	UseAIDNS bool `json:"use_ai_dns,omitempty"`
+	Action   Action `json:"action"`
+	Reason   string `json:"reason"`
+	UseAIDNS bool   `json:"use_ai_dns,omitempty"`
 }
 
 // Policy describes the full routing configuration.
 type Policy struct {
-	Mode          string        `json:"mode"` // "smart", "awg_all", "dpi_only", "custom"
-	DefaultAction Action        `json:"default_action"`
-	FilterMode    FilterMode    `json:"filter_mode,omitempty"`
-	AI            ListGroup     `json:"ai,omitempty"`
-	AIEnabled     *bool         `json:"ai_enabled,omitempty"`
-	AIQuicDrop    *bool         `json:"ai_quic_drop,omitempty"`
-	AIFallbackAWG *bool         `json:"ai_fallback_awg,omitempty"`
-	AIAppsAWG     *bool         `json:"ai_apps_awg,omitempty"`
-	AIRouteAWG    *bool         `json:"ai_route_awg,omitempty"`
-	Blacklist     ListGroup     `json:"blacklist,omitempty"`
-	Whitelist     ListGroup     `json:"whitelist,omitempty"`
-	Services      []ServiceRule `json:"services"`
-	Custom        []CustomRule  `json:"custom"`
+	Mode             string        `json:"mode"` // "smart", "awg_all", "dpi_only", "custom"
+	DefaultAction    Action        `json:"default_action"`
+	FilterMode       FilterMode    `json:"filter_mode,omitempty"`
+	AI               ListGroup     `json:"ai,omitempty"`
+	AIEnabled        *bool         `json:"ai_enabled,omitempty"`
+	AIQuicDrop       *bool         `json:"ai_quic_drop,omitempty"`
+	AIFallbackAWG    *bool         `json:"ai_fallback_awg,omitempty"`
+	AIAppsAWG        *bool         `json:"ai_apps_awg,omitempty"`
+	AIRouteAWG       *bool         `json:"ai_route_awg,omitempty"`
+	SupercellEnabled *bool         `json:"supercell_enabled,omitempty"`
+	Blacklist        ListGroup     `json:"blacklist,omitempty"`
+	Whitelist        ListGroup     `json:"whitelist,omitempty"`
+	Services         []ServiceRule `json:"services"`
+	Custom           []CustomRule  `json:"custom"`
 }
 
 func boolOr(v *bool, def bool) bool {
@@ -219,16 +221,49 @@ func (p Policy) IsAIApp(pkg string) bool {
 	return pkg != "" && containsExact(p.AI.Apps, pkg)
 }
 
+// supercellDomains lists official Supercell service and game domains routed via Null's Proxy DNS.
+var supercellDomains = []string{
+	"supercell.com",
+	"supercell.net",
+	"supercellid.com",
+	"supercellgames.com",
+	"supercellstore.com",
+	"supercellcreators.com",
+	"brawlstars.com",
+	"brawlstarsgame.com",
+	"clashofclans.com",
+	"clash.com",
+	"clashroyale.com",
+	"clashroyaleapp.com",
+	"hayday.com",
+	"haydaygame.com",
+	"squadbusters.com",
+	"boombeach.com",
+	"mo.co",
+	"clashmini.com",
+}
+
+// IsSupercellDomain reports whether domain belongs to Supercell services/games and bypass is enabled.
+func (p Policy) IsSupercellDomain(domain string) bool {
+	if !boolOr(p.SupercellEnabled, false) {
+		return false
+	}
+	d := normalizeDomain(domain)
+	return d != "" && matchDomainList(supercellDomains, d)
+}
+
 // DecideFlow evaluates a live TCP/UDP flow using strict priority rules:
 //  1. AI domain (even if also in blacklist):
 //     - UDP 443 (QUIC) is blocked so the app falls back to TCP with visible SNI.
 //     - If AI smart DNS failed: fallback to AWG (unless blacklisted), logged explicitly.
 //     - Otherwise: direct with AI DNS, AWG forbidden.
-//  2. Non-AI domain from an AI app: routed via AWG (NOT direct).
-//  3. Blacklist (when not an AI domain): direct with normal DNS.
-//  4. Whitelist mode (when active) miss: direct.
-//  5. Custom rules & Services (ciadpi TCP; UDP 443 blocked for ciadpi targets; other UDP -> AWG).
-//  6. Fallback to AWG when ciadpi is disabled/unavailable, or direct if AWG is off.
+//  2. Supercell game domain (when enabled): direct via Null's Proxy DNS (no double tunnel);
+//     falls back to AWG if Null's Proxy DNS failed.
+//  3. Non-AI domain from an AI app: routed via AWG (NOT direct).
+//  4. Blacklist (when not an AI/Supercell domain): direct with normal DNS.
+//  5. Whitelist mode (when active) miss: direct.
+//  6. Custom rules & Services (ciadpi TCP; UDP 443 blocked for ciadpi targets; other UDP -> AWG).
+//  7. Fallback to AWG when ciadpi is disabled/unavailable, or direct if AWG is off.
 func (p Policy) DecideFlow(domain, ipStr string, port uint16, proto string, pkg string, caps FlowCaps) Decision {
 	d := normalizeDomain(domain)
 	pkg = strings.TrimSpace(pkg)
@@ -259,6 +294,15 @@ func (p Policy) DecideFlow(domain, ipStr string, port uint16, proto string, pkg 
 			return Decision{Action: ActionAWG, Reason: "ai->awg", UseAIDNS: true}
 		}
 		return Decision{Action: ActionDirect, Reason: "ai", UseAIDNS: true}
+	}
+
+	// Priority 1.5: Supercell game domains resolved via dns.nullsproxy.com go direct
+	// (avoids double-tunneling through AWG); if nullsproxy failed, fall back to AWG.
+	if boolOr(p.SupercellEnabled, false) && d != "" && matchDomainList(supercellDomains, d) {
+		if caps.SupercellDNSFailed && caps.AWGEnabled && !inBlacklist {
+			return Decision{Action: ActionAWG, Reason: "supercell-dns-fail->awg"}
+		}
+		return Decision{Action: ActionDirect, Reason: "supercell"}
 	}
 
 	// Priority 2: Other traffic from AI apps (non-AI domains/telemetry/assets) goes through AWG.

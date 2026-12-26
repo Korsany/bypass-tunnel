@@ -30,6 +30,7 @@ data class AppSettings(
     val awgAutoSelect: Boolean = true,
     val enableDoh: Boolean = true,
     val dohEndpoints: String = DEFAULT_DOH_ENDPOINTS,
+    val enableSupercellDns: Boolean = true,
     val enableTgws: Boolean = false,
     val tgwsAddr: String = "127.0.0.1:1443",
     val tgwsCfWorkers: String = "",
@@ -74,6 +75,7 @@ data class AppSettings(
         obj.put("ai_fallback_awg", aiFallbackAwg)
         obj.put("ai_route_awg", aiRouteAwg)
         obj.put("ai_apps_awg", aiAppsViaAwg)
+        obj.put("supercell_enabled", enableSupercellDns)
         val aiArr = JSONArray()
         for (d in effectiveAiDomains()) aiArr.put(d)
         obj.put("ai", JSONObject().apply {
@@ -208,6 +210,7 @@ class SettingsStore(context: Context) {
         dohEndpoints = prefs.getString("doh_endpoints", AppSettings.DEFAULT_DOH_ENDPOINTS)
             ?.ifBlank { AppSettings.DEFAULT_DOH_ENDPOINTS }
             ?: AppSettings.DEFAULT_DOH_ENDPOINTS,
+        enableSupercellDns = prefs.getBoolean("enable_supercell_dns", true),
         enableTgws = prefs.getBoolean("enable_tgws", false),
         tgwsAddr = prefs.getString("tgws_addr", "127.0.0.1:1443") ?: "127.0.0.1:1443",
         tgwsCfWorkers = prefs.getString("tgws_cf_workers", "").orEmpty(),
@@ -269,6 +272,7 @@ class SettingsStore(context: Context) {
             .putBoolean("awg_auto_select", settings.awgAutoSelect)
             .putBoolean("enable_doh", settings.enableDoh)
             .putString("doh_endpoints", settings.dohEndpoints)
+            .putBoolean("enable_supercell_dns", settings.enableSupercellDns)
             .putBoolean("enable_tgws", settings.enableTgws)
             .putString("tgws_addr", settings.tgwsAddr)
             .putString("tgws_cf_workers", settings.tgwsCfWorkers)

@@ -61,6 +61,8 @@ type Config struct {
 	DoHAddr func() string
 	// ResolveAIDNS resolves DNS wire queries strictly for AI domains (never used for other domains).
 	ResolveAIDNS func(ctx context.Context, query []byte) ([]byte, error)
+	// ResolveSupercellDNS resolves DNS wire queries strictly for Supercell game domains via dns.nullsproxy.com.
+	ResolveSupercellDNS func(ctx context.Context, query []byte) ([]byte, error)
 	// UpstreamDNS is the fallback DNS server IP:port when DoH is disabled (default "1.1.1.1:53").
 	UpstreamDNS string
 }
@@ -227,6 +229,7 @@ func (e *Engine) RouteDialTCP(ctx context.Context, domain string, addr string) (
 	pol := e.cfg.Policy()
 	caps := e.cfg.Caps()
 	caps.AIDNSFailed = e.dnsCache.IsAIFailed(domain)
+	caps.SupercellDNSFailed = e.dnsCache.IsSupercellFailed(domain)
 	dec := pol.DecideFlow(domain, ip.String(), port, "tcp", "", caps)
 
 	if dec.Action == router.ActionBlock {
@@ -453,6 +456,7 @@ func (e *Engine) serveTCP(clientConn net.Conn, id stack.TransportEndpointID) {
 	pol := e.cfg.Policy()
 	caps := e.cfg.Caps()
 	caps.AIDNSFailed = e.dnsCache.IsAIFailed(domain)
+	caps.SupercellDNSFailed = e.dnsCache.IsSupercellFailed(domain)
 	dec := pol.DecideFlow(domain, dstIP.String(), dstPort, "tcp", app, caps)
 
 	if dec.Action == router.ActionBlock {
@@ -570,6 +574,27 @@ func (e *Engine) serveDNS(clientConn *gonet.UDPConn, id stack.TransportEndpointI
 		_ = clientConn.SetWriteDeadline(time.Now().Add(2 * time.Second))
 		_, _ = clientConn.Write(resp)
 		return
+	}
+
+	// Supercell game domains use dns.nullsproxy.com (HTTP/2 DoH) so traffic can go direct
+	// without double-tunneling through AWG. On failure, mark failed and fall through to
+	// normal DNS so DecideFlow can fall back to AWG.
+	if pol.IsSupercellDomain(domain) && e.cfg.ResolveSupercellDNS != nil {
+		ctx, cancel := context.WithTimeout(e.ctx, 6*time.Second)
+		resp, err := e.cfg.ResolveSupercellDNS(ctx, query)
+		cancel()
+		if err != nil {
+			e.dnsCache.MarkSupercellFailed(domain, 60*time.Second)
+			e.logger.Add("dns", app, domain, "nullsproxy", "supercell-doh", "supercell-dns-fail:"+shortErr(err))
+		} else {
+			e.dnsCache.ClearSupercellFailed(domain)
+			e.dnsCache.RecordDNSResponse(resp)
+			e.dnsCache.PutDNSResponse(query, resp, 60*time.Second)
+			e.logger.Add("dns", app, domain, "nullsproxy", "supercell-doh", "supercell")
+			_ = clientConn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+			_, _ = clientConn.Write(resp)
+			return
+		}
 	}
 
 	// Non-AI DNS: route through AWG first (per user requirement), else local DoH, else direct protected UDP.
@@ -708,6 +733,7 @@ func (e *Engine) serveUDP(clientConn *gonet.UDPConn, id stack.TransportEndpointI
 	pol := e.cfg.Policy()
 	caps := e.cfg.Caps()
 	caps.AIDNSFailed = e.dnsCache.IsAIFailed(domain)
+	caps.SupercellDNSFailed = e.dnsCache.IsSupercellFailed(domain)
 	dec := pol.DecideFlow(domain, dstIP.String(), dstPort, "udp", app, caps)
 
 	if dec.Action == router.ActionBlock {

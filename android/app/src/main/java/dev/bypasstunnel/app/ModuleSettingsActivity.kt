@@ -800,6 +800,17 @@ class ModuleSettingsActivity : AppCompatActivity() {
             })
         })
 
+        c.addView(card().apply {
+            addView(switchRow(
+                "Обход Supercell (Null's Proxy DNS)",
+                "Brawl Stars, Clash Royale, Clash of Clans, Hay Day и др. через dns.nullsproxy.com напрямую — работает независимо от общего DoH.",
+                s0.enableSupercellDns,
+            ) { on ->
+                settingsStore.save(settingsStore.load().copy(enableSupercellDns = on))
+                applyLivePolicy()
+            })
+        })
+
         val (tilEndpoints, etEndpoints) = textInput("DoH URL через запятую", s0.dohEndpoints)
         c.addView(card().apply {
             addView(cardTitle("Провайдеры"))

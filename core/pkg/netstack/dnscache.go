@@ -22,18 +22,20 @@ type respCacheEntry struct {
 // caches DNS wire responses to prevent duplicate upstream bursts,
 // and tracks domains whose smart AI DNS resolution recently failed.
 type ReverseDNSCache struct {
-	mu        sync.RWMutex
-	entries   map[netip.Addr]dnsCacheEntry
-	aiFailed  map[string]time.Time
-	respCache map[string]respCacheEntry
+	mu              sync.RWMutex
+	entries         map[netip.Addr]dnsCacheEntry
+	aiFailed        map[string]time.Time
+	supercellFailed map[string]time.Time
+	respCache       map[string]respCacheEntry
 }
 
 // NewReverseDNSCache creates an empty reverse DNS cache.
 func NewReverseDNSCache() *ReverseDNSCache {
 	return &ReverseDNSCache{
-		entries:   make(map[netip.Addr]dnsCacheEntry, 256),
-		aiFailed:  make(map[string]time.Time, 32),
-		respCache: make(map[string]respCacheEntry, 256),
+		entries:         make(map[netip.Addr]dnsCacheEntry, 256),
+		aiFailed:        make(map[string]time.Time, 32),
+		supercellFailed: make(map[string]time.Time, 16),
+		respCache:       make(map[string]respCacheEntry, 256),
 	}
 }
 
@@ -128,6 +130,43 @@ func (c *ReverseDNSCache) IsAIFailed(domain string) bool {
 	}
 	c.mu.RLock()
 	exp, ok := c.aiFailed[d]
+	c.mu.RUnlock()
+	return ok && time.Now().Before(exp)
+}
+
+// MarkSupercellFailed records that Null's Proxy DNS failed for domain for the given TTL.
+func (c *ReverseDNSCache) MarkSupercellFailed(domain string, ttl time.Duration) {
+	d := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
+	if d == "" {
+		return
+	}
+	if ttl <= 0 {
+		ttl = 60 * time.Second
+	}
+	c.mu.Lock()
+	c.supercellFailed[d] = time.Now().Add(ttl)
+	c.mu.Unlock()
+}
+
+// ClearSupercellFailed clears any prior Null's Proxy DNS failure marker for domain.
+func (c *ReverseDNSCache) ClearSupercellFailed(domain string) {
+	d := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
+	if d == "" {
+		return
+	}
+	c.mu.Lock()
+	delete(c.supercellFailed, d)
+	c.mu.Unlock()
+}
+
+// IsSupercellFailed reports whether domain recently failed Null's Proxy DNS resolution.
+func (c *ReverseDNSCache) IsSupercellFailed(domain string) bool {
+	d := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
+	if d == "" {
+		return false
+	}
+	c.mu.RLock()
+	exp, ok := c.supercellFailed[d]
 	c.mu.RUnlock()
 	return ok && time.Now().Before(exp)
 }

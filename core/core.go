@@ -50,6 +50,7 @@ var (
 	dohSrv     *doh.Resolver
 	dohAddr    = ""
 	aiDoH          *doh.AISwitcher
+	supercellDoH   *doh.Resolver
 	lastAIDNS      = ""
 	aiPlainFirst   = true
 	aiPreferredDNS = ""
@@ -503,14 +504,25 @@ func StartRouter(tunFD, mtu int, upstreamDNS string, protector Protector, appRes
 		}
 	}
 
+	// Dedicated DoH resolver strictly for Supercell game domains (HTTP/2, protected direct).
+	supercellResolver, scErr := doh.NewResolver(doh.Config{
+		Endpoints: []string{"https://dns.nullsproxy.com/dns-query"},
+		Protect:   dohProtectFn,
+	})
+	var resolveSupercellFn func(ctx context.Context, query []byte) ([]byte, error)
+	if scErr == nil && supercellResolver != nil {
+		resolveSupercellFn = supercellResolver.Resolve
+	}
+
 	eng, err := netstack.Start(netstack.Config{
-		TunFD:        tunFD,
-		MTU:          mtu,
-		Protect:      protectFn,
-		AppResolver:  appFn,
-		Logger:       flowLogger,
-		UpstreamDNS:  upstreamDNS,
-		ResolveAIDNS: resolveAIFn,
+		TunFD:               tunFD,
+		MTU:                 mtu,
+		Protect:             protectFn,
+		AppResolver:         appFn,
+		Logger:              flowLogger,
+		UpstreamDNS:         upstreamDNS,
+		ResolveAIDNS:        resolveAIFn,
+		ResolveSupercellDNS: resolveSupercellFn,
 		Policy: func() router.Policy {
 			mu.RLock()
 			defer mu.RUnlock()
@@ -539,14 +551,19 @@ func StartRouter(tunFD, mtu int, upstreamDNS string, protector Protector, appRes
 		if aiResolver != nil {
 			aiResolver.Stop()
 		}
+		if supercellResolver != nil {
+			supercellResolver.Stop()
+		}
 		return err
 	}
 
 	mu.Lock()
 	old := routerEng
 	oldAI := aiDoH
+	oldSC := supercellDoH
 	routerEng = eng
 	aiDoH = aiResolver
+	supercellDoH = supercellResolver
 	lastAIDNS = ""
 	if mode == "idle" {
 		mode = "router"
@@ -558,16 +575,21 @@ func StartRouter(tunFD, mtu int, upstreamDNS string, protector Protector, appRes
 	if oldAI != nil {
 		oldAI.Stop()
 	}
+	if oldSC != nil {
+		oldSC.Stop()
+	}
 	return nil
 }
 
-// StopRouter shuts down the unified gVisor netstack router and AI DNS resolver.
+// StopRouter shuts down the unified gVisor netstack router and smart DNS resolvers.
 func StopRouter() {
 	mu.Lock()
 	old := routerEng
 	oldAI := aiDoH
+	oldSC := supercellDoH
 	routerEng = nil
 	aiDoH = nil
+	supercellDoH = nil
 	lastAIDNS = ""
 	mu.Unlock()
 	if old != nil {
@@ -575,6 +597,9 @@ func StopRouter() {
 	}
 	if oldAI != nil {
 		oldAI.Stop()
+	}
+	if oldSC != nil {
+		oldSC.Stop()
 	}
 }
 
