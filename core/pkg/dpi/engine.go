@@ -26,6 +26,7 @@ type Engine struct {
 	protectSrv   *protectServer
 	done         chan struct{}
 	lastErr      error
+	cgoMu        sync.Mutex
 }
 
 // PresetsJSON returns DefaultPresets encoded as JSON.
@@ -99,7 +100,10 @@ func (e *Engine) Start(listenAddr, presetOrArgs, socketDir string, protect Prote
 	e.lastErr = nil
 	e.mu.Unlock()
 
+	// Guarantee two ciadpi_run_args calls can never touch global C params concurrently.
+	e.cgoMu.Lock()
 	go func() {
+		defer e.cgoMu.Unlock()
 		defer close(done)
 		defer func() {
 			for _, ca := range cArgs {
@@ -143,7 +147,7 @@ func (e *Engine) Start(listenAddr, presetOrArgs, socketDir string, protect Prote
 	return nil
 }
 
-// Stop requests ciadpi shutdown and waits for the event loop to exit (bounded to 2.5s).
+// Stop requests ciadpi shutdown and waits for the event loop to exit (bounded to 5s).
 func (e *Engine) Stop() {
 	e.mu.Lock()
 	if !e.running {
@@ -162,7 +166,7 @@ func (e *Engine) Stop() {
 	if done != nil {
 		select {
 		case <-done:
-		case <-time.After(2500 * time.Millisecond):
+		case <-time.After(5 * time.Second):
 		}
 	}
 	e.mu.Lock()

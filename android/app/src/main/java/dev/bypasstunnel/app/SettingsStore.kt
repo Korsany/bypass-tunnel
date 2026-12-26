@@ -36,7 +36,7 @@ data class AppSettings(
     val tgwsCfWorkers: String = "",
     val enableDpi: Boolean = false,
     val dpiAddr: String = "127.0.0.1:1080",
-    val dpiPresetOrArgs: String = "byedpi_auto_chain1",
+    val dpiPresetOrArgs: String = "fake_ttl4_r6",
     val dpiYtDomains: String = DEFAULT_DPI_YT_DOMAINS,
     val dpiDcDomains: String = DEFAULT_DPI_DC_DOMAINS,
     val dpiExtraDomains: String = "",
@@ -216,7 +216,7 @@ class SettingsStore(context: Context) {
         tgwsCfWorkers = prefs.getString("tgws_cf_workers", "").orEmpty(),
         enableDpi = prefs.getBoolean("enable_dpi", false),
         dpiAddr = prefs.getString("dpi_addr", "127.0.0.1:1080") ?: "127.0.0.1:1080",
-        dpiPresetOrArgs = prefs.getString("dpi_preset_or_args", "byedpi_auto_chain1") ?: "byedpi_auto_chain1",
+        dpiPresetOrArgs = prefs.getString("dpi_preset_or_args", "fake_ttl4_r6") ?: "fake_ttl4_r6",
         dpiYtDomains = prefs.getString("dpi_yt_domains", AppSettings.DEFAULT_DPI_YT_DOMAINS)
             ?: AppSettings.DEFAULT_DPI_YT_DOMAINS,
         dpiDcDomains = prefs.getString("dpi_dc_domains", AppSettings.DEFAULT_DPI_DC_DOMAINS)

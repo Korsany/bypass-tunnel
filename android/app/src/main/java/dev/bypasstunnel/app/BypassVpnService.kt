@@ -196,7 +196,7 @@ class BypassVpnService : VpnService() {
                 settings.dpiPresetOrArgs.isNotBlank() -> settings.dpiPresetOrArgs
                 cachedYtDpi.isNotBlank() -> cachedYtDpi
                 cachedDcDpi.isNotBlank() -> cachedDcDpi
-                else -> "byedpi_auto_chain1"
+                else -> "fake_ttl4_r6"
             }
 
             // Apply routing policy first (including global blacklist/whitelist and AI lists).

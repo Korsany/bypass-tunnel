@@ -580,72 +580,92 @@ class ModuleSettingsActivity : AppCompatActivity() {
                 restartIfActive()
             }
 
+            var autoSelectRunning = false
+
             fun runServiceAuto(serviceId: String) {
+                if (autoSelectRunning) {
+                    toast("Автоподбор уже идёт…")
+                    return
+                }
+                autoSelectRunning = true
                 val addr = etAddr.text?.toString()?.trim().orEmpty().ifBlank { "127.0.0.1:1080" }
                 val nk = DpiNetworkCache.currentNetworkKey(this@ModuleSettingsActivity)
-                tvAutoLog.text = "Подбор для $serviceId ($nk) — скачиваем реальные данные…"
+                tvAutoLog.text = "Подбор для $serviceId ($nk) — проверяю рабочие TTL-стратегии…"
                 lifecycleScope.launch {
-                    val (ok, preset, detail) = withContext(Dispatchers.IO) {
-                        runCatching {
-                            val obj = JSONObject(
-                                Core.autoSelectDPIForServiceJSON(serviceId, addr, cacheDir.absolutePath, null)
-                            )
-                            val foundOk = obj.optBoolean("ok", false)
-                            val p = obj.optString("preset")
-                            val passed = obj.optInt("passed")
-                            val total = obj.optInt("total")
-                            val kb = obj.optLong("bytes") / 1024
-                            val ms = obj.optLong("latency_ms")
-                            val summary = if (foundOk) {
-                                "$p ($passed/$total, ${kb}KB, ${ms}мс) — применено"
-                            } else if (p.isNotBlank() && passed > 0) {
-                                "частично: $p ($passed/$total, ${kb}KB)"
-                            } else {
-                                "не найдено (${obj.optString("error").ifBlank { "нет ответа" }})"
-                            }
-                            Triple(foundOk, p, summary)
-                        }.getOrElse { Triple(false, "", it.message ?: "ошибка") }
+                    try {
+                        val (ok, preset, detail) = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val obj = JSONObject(
+                                    Core.autoSelectDPIForServiceJSON(serviceId, addr, cacheDir.absolutePath, null)
+                                )
+                                val foundOk = obj.optBoolean("ok", false)
+                                val p = obj.optString("preset")
+                                val passed = obj.optInt("passed")
+                                val total = obj.optInt("total")
+                                val kb = obj.optLong("bytes") / 1024
+                                val ms = obj.optLong("latency_ms")
+                                val summary = if (foundOk) {
+                                    "$p ($passed/$total, ${kb}KB, ${ms}мс) — применено"
+                                } else if (p.isNotBlank() && passed > 0) {
+                                    "частично: $p ($passed/$total, ${kb}KB)"
+                                } else {
+                                    "не найдено (${obj.optString("error").ifBlank { "нет ответа" }})"
+                                }
+                                Triple(foundOk, p, summary)
+                            }.getOrElse { Triple(false, "", it.message ?: "ошибка") }
+                        }
+                        if (ok && preset.isNotBlank()) {
+                            applySelectedPreset(preset, nk, saveBoth = false, serviceId = serviceId)
+                        } else {
+                            if (!ok) DpiNetworkCache.saveStrategy(settingsStore, nk, serviceId, "")
+                            tvAutoLog.text = "$serviceId: $detail"
+                        }
+                        toast("$serviceId: $detail")
+                    } finally {
+                        autoSelectRunning = false
                     }
-                    if (ok && preset.isNotBlank()) {
-                        applySelectedPreset(preset, nk, saveBoth = false, serviceId = serviceId)
-                    } else {
-                        if (!ok) DpiNetworkCache.saveStrategy(settingsStore, nk, serviceId, "")
-                        tvAutoLog.text = "$serviceId: $detail"
-                    }
-                    toast("$serviceId: $detail")
                 }
             }
 
             addView(primaryBtn("Автоподбор (YouTube + Discord)") {
+                if (autoSelectRunning) {
+                    toast("Автоподбор уже идёт…")
+                    return@primaryBtn
+                }
+                autoSelectRunning = true
                 val addr = etAddr.text?.toString()?.trim().orEmpty().ifBlank { "127.0.0.1:1080" }
                 val nk = DpiNetworkCache.currentNetworkKey(this@ModuleSettingsActivity)
-                tvAutoLog.text = "Подбор общей стратегии ($nk)… проверяю реальные потоки YT и Discord (10–40с)…"
+                tvAutoLog.text = "Подбор общей стратегии ($nk)… проверяю реальные потоки YT и Discord…"
                 lifecycleScope.launch {
-                    val (winner, logText) = withContext(Dispatchers.IO) {
-                        runCatching {
-                            val obj = JSONObject(Core.autoSelectDPIJSON(addr, cacheDir.absolutePath, 4000, null))
-                            val best = obj.optString("winner")
-                            val reports = obj.optJSONArray("reports") ?: JSONArray()
-                            val text = buildString {
-                                if (best.isNotBlank()) appendLine("Применено: $best")
-                                for (i in 0 until reports.length()) {
-                                    val r = reports.getJSONObject(i)
-                                    val kb = r.optLong("bytes") / 1024
-                                    appendLine(
-                                        "${r.optString("preset_id").padEnd(20)} ${r.optInt("passed")}/${r.optInt("total")}  ${kb}KB  ${r.optLong("avg_latency_ms")}ms"
-                                    )
-                                }
-                            }.trim()
-                            best to text
-                        }.getOrElse { "" to "Ошибка: ${it.message}" }
+                    try {
+                        val (winner, logText) = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val obj = JSONObject(Core.autoSelectDPIJSON(addr, cacheDir.absolutePath, 4000, null))
+                                val best = obj.optString("winner")
+                                val reports = obj.optJSONArray("reports") ?: JSONArray()
+                                val text = buildString {
+                                    if (best.isNotBlank()) appendLine("Применено: $best")
+                                    for (i in 0 until reports.length()) {
+                                        val r = reports.getJSONObject(i)
+                                        val kb = r.optLong("bytes") / 1024
+                                        appendLine(
+                                            "${r.optString("preset_id").padEnd(20)} ${r.optInt("passed")}/${r.optInt("total")}  ${kb}KB  ${r.optLong("avg_latency_ms")}ms"
+                                        )
+                                    }
+                                }.trim()
+                                best to text
+                            }.getOrElse { "" to "Ошибка: ${it.message}" }
+                        }
+                        if (winner.isNotBlank()) {
+                            applySelectedPreset(winner, nk, saveBoth = true)
+                            toast("Найдено: $winner")
+                        } else {
+                            toast("Рабочая стратегия не найдена")
+                        }
+                        tvAutoLog.text = logText
+                    } finally {
+                        autoSelectRunning = false
                     }
-                    if (winner.isNotBlank()) {
-                        applySelectedPreset(winner, nk, saveBoth = true)
-                        toast("Найдено: $winner")
-                    } else {
-                        toast("Рабочая стратегия не найдена")
-                    }
-                    tvAutoLog.text = logText
                 }
             })
             addView(tonalBtn("Проверить только YouTube") { runServiceAuto("youtube") })
@@ -661,7 +681,7 @@ class ModuleSettingsActivity : AppCompatActivity() {
             })
             addView(primaryBtn("Сохранить") {
                 val addr = etAddr.text?.toString()?.trim().orEmpty().ifBlank { "127.0.0.1:1080" }
-                val preset = etCustom.text?.toString()?.trim().orEmpty().ifBlank { "byedpi_auto_chain1" }
+                val preset = etCustom.text?.toString()?.trim().orEmpty().ifBlank { "fake_ttl4_r6" }
                 val nk = DpiNetworkCache.currentNetworkKey(this@ModuleSettingsActivity)
                 settingsStore.save(
                     settingsStore.load().copy(
