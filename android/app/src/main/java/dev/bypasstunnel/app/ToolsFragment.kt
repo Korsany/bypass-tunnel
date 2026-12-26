@@ -93,10 +93,6 @@ class ToolsFragment : Fragment() {
             })
         }
 
-        binding.btnOpenChat.setOnClickListener {
-            startActivity(Intent(requireContext(), ChatActivity::class.java))
-        }
-
         binding.btnExportAll.setOnClickListener {
             exportBackupLauncher.launch("bypass-tunnel-backup.zip")
         }

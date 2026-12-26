@@ -72,6 +72,7 @@ object UpdateChecker {
     fun cleanupStaleCache(context: Context) {
         runCatching {
             File(context.cacheDir, "updates").deleteRecursively()
+            File(context.filesDir, "ai_chats").deleteRecursively()
             File(context.cacheDir, "WebView").deleteRecursively()
             File(context.cacheDir, "org.chromium.android_webview").deleteRecursively()
             val webViewDir = File(context.applicationInfo.dataDir, "app_webview")

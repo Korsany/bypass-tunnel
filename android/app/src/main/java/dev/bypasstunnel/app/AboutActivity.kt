@@ -26,10 +26,15 @@ class AboutActivity : AppCompatActivity() {
         binding.cardGame.setOnClickListener {
             startActivity(Intent(this, GameActivity::class.java))
         }
+        binding.cardPuzzle.setOnClickListener {
+            startActivity(Intent(this, PuzzleActivity::class.java))
+        }
     }
 
     override fun onResume() {
         super.onResume()
+        val puzzleStore = TokenStore(this)
+        binding.tvPuzzleStats.text = "Баллы: ${puzzleStore.tokens} · Уровень ${puzzleStore.level}"
         binding.tvEngineInfo.text = buildString {
             appendLine("engine: Go + gVisor netstack + amneziawg-go/v3 + ciadpi v17.3")
             appendLine("mode:   ${Core.currentMode()}")
