@@ -9,3 +9,5 @@
 Стек: Go Core (`gomobile` / `c-shared`) + C (`ciadpi`) + Kotlin / Material 3 XML.
 
 Подробности архитектуры и контекст сетапа: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
+Поддержать проект: [DonationAlerts](https://www.donationalerts.com/r/korsanys).

@@ -13,8 +13,17 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 object SharedUiHelpers {
     const val BASE_AWG_ASSET = "awg-configs-base.zip"
     const val GOOGLE_AI_MODE_URL = "https://www.google.com/search?udm=50"
+    const val DONATE_URL = "https://www.donationalerts.com/r/korsanys"
     const val FLOWSEAL_GUIDE_URL =
         "https://github.com/Flowseal/tg-ws-proxy/blob/main/docs/RU/CfWorker.md"
+
+    fun openUrl(context: Context, url: String) {
+        runCatching {
+            context.startActivity(
+                android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+            )
+        }
+    }
 
     const val FLOWSEAL_WORKER_JS = """import { connect } from "cloudflare:sockets";
 

@@ -1,7 +1,6 @@
 package dev.bypasstunnel.app
 
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import androidx.appcompat.app.AppCompatActivity
 import core.Core
@@ -18,10 +17,11 @@ class AboutActivity : AppCompatActivity() {
         binding.btnBack.setOnClickListener { finish() }
         binding.tvAboutVersion.text = "Версия v${UpdateChecker.currentVersion(this)}"
 
+        binding.cardDonate.setOnClickListener {
+            SharedUiHelpers.openUrl(this, SharedUiHelpers.DONATE_URL)
+        }
         binding.cardGoogleAi.setOnClickListener {
-            runCatching {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SharedUiHelpers.GOOGLE_AI_MODE_URL)))
-            }
+            SharedUiHelpers.openUrl(this, SharedUiHelpers.GOOGLE_AI_MODE_URL)
         }
         binding.cardGame.setOnClickListener {
             startActivity(Intent(this, GameActivity::class.java))

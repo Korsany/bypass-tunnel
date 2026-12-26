@@ -124,6 +124,12 @@ object QuickMenuSheet {
             FeedbackDialog.show(activity, activity.lifecycleScope)
         }
         addItem(
+            "Поддержать проект",
+            "DonationAlerts · на развитие и фиксы",
+        ) {
+            SharedUiHelpers.openUrl(ctx, SharedUiHelpers.DONATE_URL)
+        }
+        addItem(
             "О приложении",
             "v${UpdateChecker.currentVersion(ctx)} • Fruit Ninja • Google ИИ",
         ) {
