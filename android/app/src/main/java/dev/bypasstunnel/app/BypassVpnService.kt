@@ -4,11 +4,17 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import core.AppResolver
 import core.Core
@@ -19,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,9 +34,11 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.File
 import java.net.InetSocketAddress
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 sealed interface TunnelState {
@@ -52,6 +61,81 @@ class BypassVpnService : VpnService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var startJob: Job? = null
     private var watchdogJob: Job? = null
+    private val watchdogSignal = Channel<Unit>(Channel.CONFLATED)
+    private val screenInteractive = AtomicBoolean(true)
+    private val hasNetwork = AtomicBoolean(true)
+    private val listenersRegistered = AtomicBoolean(false)
+    private val activeNetworks = mutableSetOf<Network>()
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    screenInteractive.set(false)
+                    scope.launch { runCatching { Core.setAWGKeepalivePaused(true) } }
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    screenInteractive.set(true)
+                    scope.launch { runCatching { Core.setAWGKeepalivePaused(false) } }
+                    watchdogSignal.trySend(Unit)
+                }
+            }
+        }
+    }
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            val wasOffline = synchronized(activeNetworks) {
+                val empty = activeNetworks.isEmpty()
+                activeNetworks.add(network)
+                empty
+            }
+            hasNetwork.set(true)
+            if (wasOffline) {
+                watchdogSignal.trySend(Unit)
+            }
+        }
+
+        override fun onLost(network: Network) {
+            val stillOnline = synchronized(activeNetworks) {
+                activeNetworks.remove(network)
+                activeNetworks.isNotEmpty()
+            }
+            hasNetwork.set(stillOnline)
+        }
+    }
+
+    private fun registerPowerAndNetworkListeners() {
+        if (!listenersRegistered.compareAndSet(false, true)) return
+        val pm = getSystemService(PowerManager::class.java)
+        screenInteractive.set(pm?.isInteractive != false)
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+        }
+        runCatching { registerReceiver(screenReceiver, filter) }
+
+        val cm = getSystemService(ConnectivityManager::class.java)
+        if (cm != null) {
+            runCatching {
+                val req = NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                    .build()
+                cm.registerNetworkCallback(req, networkCallback)
+            }
+        }
+    }
+
+    private fun unregisterPowerAndNetworkListeners() {
+        if (!listenersRegistered.compareAndSet(true, false)) return
+        runCatching { unregisterReceiver(screenReceiver) }
+        val cm = getSystemService(ConnectivityManager::class.java)
+        if (cm != null) {
+            runCatching { cm.unregisterNetworkCallback(networkCallback) }
+        }
+        synchronized(activeNetworks) { activeNetworks.clear() }
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -67,6 +151,7 @@ class BypassVpnService : VpnService() {
                 val myGen = sessionGen.incrementAndGet()
                 startJob?.cancel()
                 watchdogJob?.cancel()
+                registerPowerAndNetworkListeners()
                 _state.value = TunnelState.Connecting(profileName.ifBlank { "Подключение…" })
                 BypassWidgets.updateAll(this, _state.value)
                 startForeground(NOTIFICATION_ID, buildNotification(getString(R.string.status_connecting)))
@@ -196,6 +281,9 @@ class BypassVpnService : VpnService() {
                         activeProfileLabel = cand.displayName()
                         activeProfile = cand
                         profileStore.selectProfile(cand)
+                        if (!screenInteractive.get()) {
+                            runCatching { Core.setAWGKeepalivePaused(true) }
+                        }
                         break
                     } catch (e: CancellationException) {
                         throw e
@@ -263,7 +351,7 @@ class BypassVpnService : VpnService() {
                 )
             )
 
-            // Runtime watchdog: runs immediately in background (no UI delay) and periodically every 30s.
+            // Event-driven runtime watchdog: pauses on screen off / offline, checks local handshake age first.
             if (awgActive && settings.awgAutoSelect) {
                 startAwgWatchdog(myGen, protector, activeProfile, dohActive, tgwsLink, dpiActivePreset, dpiActiveAddr)
             }
@@ -322,34 +410,54 @@ class BypassVpnService : VpnService() {
         watchdogJob = scope.launch {
             var currentKey = initialProfile?.let { "${it.sourcePath}::${it.name}" }
             var failures = 0
+            var backoffMs = WATCHDOG_FAIL_BASE_MS
             // Brief initial check without delaying button state transition.
             delay(1500)
             while (isActive && !isStale(myGen) && Core.isRouterRunning()) {
-                val ok = runCatching { Core.checkAWGHealth(6000) }.isSuccess
+                // Pause completely while screen is off or underlying network is down (0% CPU, 0 radio wakes).
+                if (!screenInteractive.get() || !hasNetwork.get()) {
+                    watchdogSignal.receive()
+                    continue
+                }
+
+                // Prefer local UAPI handshake age (0 network traffic) before sending any HTTPS probe.
+                val hsAge = runCatching { Core.awgHandshakeAgeSec() }.getOrDefault(-1L)
+                val ok = if (hsAge in 0L until HANDSHAKE_FRESH_SEC) {
+                    true
+                } else {
+                    runCatching { Core.checkAWGHealth(6000) }.isSuccess
+                }
                 if (isStale(myGen)) break
                 if (ok) {
                     failures = 0
-                    delay(30_000)
+                    backoffMs = WATCHDOG_FAIL_BASE_MS
+                    withTimeoutOrNull(WATCHDOG_HEALTHY_INTERVAL_MS) { watchdogSignal.receive() }
                     continue
                 }
                 failures++
                 if (failures < 2) {
-                    delay(3_000)
+                    withTimeoutOrNull(5_000L) { watchdogSignal.receive() }
                     continue
                 }
                 failures = 0
+
+                if (!screenInteractive.get() || !hasNetwork.get()) continue
 
                 val profileStore = ProfileStore(this@BypassVpnService)
                 val all = profileStore.listAll()
                 ProfilePicker.measurePings(all, force = true)
                 val sorted = ProfilePicker.sortByLowestPing(all)
                 val nextCandidates = sorted.filter { "${it.sourcePath}::${it.name}" != currentKey }
+                var switchedAny = false
                 for (cand in nextCandidates) {
-                    if (!isActive || isStale(myGen) || !Core.isRouterRunning()) break
+                    if (!isActive || isStale(myGen) || !Core.isRouterRunning() || !hasNetwork.get()) break
                     val switched = runCatching {
                         val (ep, _, _) = startSingleAwgProfile(myGen, cand, protector)
                         Core.checkAWGHealth(7000)
                         if (isStale(myGen)) return@runCatching
+                        if (!screenInteractive.get()) {
+                            runCatching { Core.setAWGKeepalivePaused(true) }
+                        }
                         profileStore.selectProfile(cand)
                         currentKey = "${cand.sourcePath}::${cand.name}"
                         updateNotification("${getString(R.string.status_connected)}: ${cand.displayName()}")
@@ -366,9 +474,18 @@ class BypassVpnService : VpnService() {
                             )
                         )
                     }.isSuccess
-                    if (switched) break
+                    if (switched) {
+                        switchedAny = true
+                        break
+                    }
                 }
-                delay(30_000)
+                if (switchedAny) {
+                    backoffMs = WATCHDOG_FAIL_BASE_MS
+                    withTimeoutOrNull(WATCHDOG_HEALTHY_INTERVAL_MS) { watchdogSignal.receive() }
+                } else {
+                    withTimeoutOrNull(backoffMs) { watchdogSignal.receive() }
+                    backoffMs = (backoffMs * 2).coerceAtMost(WATCHDOG_FAIL_MAX_MS)
+                }
             }
         }
     }
@@ -469,10 +586,16 @@ class BypassVpnService : VpnService() {
         val stopGen = sessionGen.incrementAndGet()
         startJob?.cancel()
         watchdogJob?.cancel()
+        unregisterPowerAndNetworkListeners()
         publishState(TunnelState.Idle)
         stopForeground(STOP_FOREGROUND_REMOVE)
         scope.launch {
-            coreLock.withLock { if (!isStale(stopGen)) runCatching { Core.stop() } }
+            coreLock.withLock {
+                if (!isStale(stopGen)) {
+                    runCatching { Core.setAWGKeepalivePaused(false) }
+                    runCatching { Core.stop() }
+                }
+            }
             if (!isStale(stopGen)) stopSelf()
         }
     }
@@ -486,9 +609,15 @@ class BypassVpnService : VpnService() {
         val destroyGen = sessionGen.incrementAndGet()
         startJob?.cancel()
         watchdogJob?.cancel()
+        unregisterPowerAndNetworkListeners()
         publishState(TunnelState.Idle)
         CoroutineScope(Dispatchers.IO).launch {
-            coreLock.withLock { if (sessionGen.get() == destroyGen) runCatching { Core.stop() } }
+            coreLock.withLock {
+                if (sessionGen.get() == destroyGen) {
+                    runCatching { Core.setAWGKeepalivePaused(false) }
+                    runCatching { Core.stop() }
+                }
+            }
         }
         scope.cancel()
         super.onDestroy()
@@ -549,6 +678,10 @@ class BypassVpnService : VpnService() {
         private const val CHANNEL_ID = "bypass_tunnel_status"
         private const val NOTIFICATION_ID = 1001
         private const val DEFAULT_MTU = 1280
+        private const val WATCHDOG_HEALTHY_INTERVAL_MS = 120_000L
+        private const val WATCHDOG_FAIL_BASE_MS = 30_000L
+        private const val WATCHDOG_FAIL_MAX_MS = 300_000L
+        private const val HANDSHAKE_FRESH_SEC = 150L
 
         private val _state = MutableStateFlow<TunnelState>(TunnelState.Idle)
         val state: StateFlow<TunnelState> = _state.asStateFlow()

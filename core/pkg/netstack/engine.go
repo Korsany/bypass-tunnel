@@ -293,15 +293,24 @@ func (e *Engine) Logger() *FlowLogger {
 func (e *Engine) tunToStack() {
 	defer e.wg.Done()
 	buf := make([]byte, e.cfg.MTU+64)
+	errBackoff := 5 * time.Millisecond
+	const maxBackoff = 100 * time.Millisecond
 	for {
 		n, err := e.tunFile.Read(buf)
 		if err != nil {
 			if e.isClosed() {
 				return
 			}
-			time.Sleep(5 * time.Millisecond)
+			time.Sleep(errBackoff)
+			if errBackoff < maxBackoff {
+				errBackoff *= 2
+				if errBackoff > maxBackoff {
+					errBackoff = maxBackoff
+				}
+			}
 			continue
 		}
+		errBackoff = 5 * time.Millisecond
 		if n < 20 {
 			continue
 		}
@@ -315,8 +324,10 @@ func (e *Engine) tunToStack() {
 		default:
 			continue
 		}
+		view := buffer.NewViewSize(n)
+		copy(view.AsSlice(), buf[:n])
 		pkt := stack.NewPacketBuffer(stack.PacketBufferOptions{
-			Payload: buffer.MakeWithData(append([]byte(nil), buf[:n]...)),
+			Payload: buffer.MakeWithView(view),
 		})
 		e.ep.InjectInbound(proto, pkt)
 		pkt.DecRef()

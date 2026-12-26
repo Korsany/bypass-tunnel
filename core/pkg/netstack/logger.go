@@ -3,6 +3,7 @@ package netstack
 import (
 	"encoding/json"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -18,7 +19,9 @@ type FlowLogEntry struct {
 }
 
 // FlowLogger stores the most recent routing decisions in a bounded ring buffer.
+// Disabled by default to avoid per-flow allocations and locks in the background.
 type FlowLogger struct {
+	enabled atomic.Bool
 	mu      sync.RWMutex
 	entries []FlowLogEntry
 	max     int
@@ -35,8 +38,21 @@ func NewFlowLogger(max int) *FlowLogger {
 	}
 }
 
-// Add appends a new flow decision to the ring buffer.
+// SetEnabled turns flow logging on or off at runtime.
+func (l *FlowLogger) SetEnabled(enabled bool) {
+	l.enabled.Store(enabled)
+}
+
+// IsEnabled reports whether flow logging is currently active.
+func (l *FlowLogger) IsEnabled() bool {
+	return l.enabled.Load()
+}
+
+// Add appends a new flow decision to the ring buffer when logging is enabled.
 func (l *FlowLogger) Add(proto, app, domain, dst, route, reason string) {
+	if !l.enabled.Load() {
+		return
+	}
 	entry := FlowLogEntry{
 		Timestamp: time.Now().Format("15:04:05"),
 		Proto:     proto,

@@ -29,8 +29,8 @@ android {
         applicationId = "dev.bypasstunnel.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 18
-        versionName = "1.3.4"
+        versionCode = 19
+        versionName = "1.3.5"
 
         buildConfigField("String", "STATS_BASE", statsProp("url"))
         buildConfigField("String", "STATS_F", statsProp("feedbackPath"))

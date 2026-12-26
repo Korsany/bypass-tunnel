@@ -65,12 +65,23 @@ class FlowLogActivity : AppCompatActivity() {
         render()
     }
 
+    override fun onResume() {
+        super.onResume()
+        runCatching { Core.setFlowLogEnabled(true) }
+        render()
+    }
+
+    override fun onPause() {
+        runCatching { Core.setFlowLogEnabled(false) }
+        super.onPause()
+    }
+
     private fun render() {
         val raw = runCatching { Core.getFlowLogJSON() }.getOrDefault("[]")
         val arr = runCatching { JSONArray(raw) }.getOrNull()
         if (arr == null || arr.length() == 0) {
             currentLogText = ""
-            binding.tvLog.text = "Лог пуст. Включи туннель и открой любое приложение."
+            binding.tvLog.text = "Запись лога идёт, пока открыт этот экран (для экономии батареи). Открой любое приложение или нажми «Обновить»."
             return
         }
         val sb = StringBuilder()

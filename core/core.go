@@ -595,6 +595,11 @@ func ClearFlowLog() {
 	flowLogger.Clear()
 }
 
+// SetFlowLogEnabled enables or disables per-flow logging at runtime.
+func SetFlowLogEnabled(enabled bool) {
+	flowLogger.SetEnabled(enabled)
+}
+
 // AutoSelectDPIForServiceJSON tests built-in ciadpi presets against serviceID ("youtube" or "discord")
 // and returns the ProbeResult JSON. Stops ciadpi if no preset actually loaded data.
 func AutoSelectDPIForServiceJSON(serviceID, listenAddr, cacheDir string, protector Protector) string {
@@ -682,6 +687,17 @@ func CheckAWGHealth(timeoutMs int) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutMs)*time.Millisecond)
 	defer cancel()
 	return tunnel.ProbeHealth(ctx)
+}
+
+// AWGHandshakeAgeSec returns seconds since the last completed AWG handshake (0 network traffic),
+// or -1 if unavailable.
+func AWGHandshakeAgeSec() int64 {
+	return tunnel.LastHandshakeAgeSec()
+}
+
+// SetAWGKeepalivePaused pauses or restores the active AWG peer's persistent_keepalive_interval.
+func SetAWGKeepalivePaused(paused bool) {
+	tunnel.SetKeepalivePaused(paused)
 }
 
 // Stop shuts down active router, tunnels, DPI proxy, DoH, and tg-ws-proxy services and resets engine state.
