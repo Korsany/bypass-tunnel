@@ -127,7 +127,8 @@ func DefaultPolicy(mode string) Policy {
 				Action:  ActionAWG,
 				Domains: []string{
 					"youtube.com", "youtu.be", "ytimg.com",
-					"googlevideo.com", "youtubei.googleapis.com", "ggpht.com",
+					"googlevideo.com", "youtubei.googleapis.com", "youtube.googleapis.com",
+					"youtube-nocookie.com", "ggpht.com",
 				},
 				Apps: []string{"com.google.android.youtube", "app.revanced.android.youtube"},
 			},
@@ -138,7 +139,8 @@ func DefaultPolicy(mode string) Policy {
 				Action:  ActionAWG,
 				Domains: []string{
 					"discord.com", "discordapp.com", "discordapp.net",
-					"discord.gg", "discord.media",
+					"discord.gg", "discord.media", "discordcdn.com",
+					"discord.co", "discordstatus.com", "dis.gd",
 				},
 				Apps: []string{"com.discord"},
 			},

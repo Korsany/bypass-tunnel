@@ -19,8 +19,9 @@ type ProtectFunc func(fd int) bool
 
 // Target defines a single HTTP/HTTPS endpoint to test.
 type Target struct {
-	ID  string `json:"id"`
-	URL string `json:"url"`
+	ID       string `json:"id"`
+	URL      string `json:"url"`
+	MinBytes int64  `json:"min_bytes,omitempty"`
 }
 
 // Result captures the outcome of probing a single target.
@@ -29,6 +30,7 @@ type Result struct {
 	URL        string `json:"url"`
 	OK         bool   `json:"ok"`
 	StatusCode int    `json:"status_code"`
+	Bytes      int64  `json:"bytes,omitempty"`
 	LatencyMs  int64  `json:"latency_ms"`
 	Error      string `json:"error,omitempty"`
 }
@@ -38,6 +40,7 @@ type PresetReport struct {
 	PresetID   string   `json:"preset_id"`
 	Passed     int      `json:"passed"`
 	Total      int      `json:"total"`
+	Bytes      int64    `json:"bytes,omitempty"`
 	AvgLatency int64    `json:"avg_latency_ms"`
 	Results    []Result `json:"results"`
 }
@@ -45,19 +48,24 @@ type PresetReport struct {
 // DefaultTargets mirrors zapret_watchdog.sh and mihomo url-test endpoints.
 var DefaultTargets = []Target{
 	{ID: "connectivity", URL: "http://www.gstatic.com/generate_204"},
-	{ID: "youtube", URL: "https://i.ytimg.com/generate_204"},
-	{ID: "youtube_video", URL: "https://redirector.googlevideo.com/generate_204"},
-	{ID: "discord", URL: "https://discord.com/api/v9/experiments"},
+	{ID: "youtube", URL: "https://www.youtube.com/", MinBytes: 16 * 1024},
+	{ID: "youtube_img", URL: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", MinBytes: 8 * 1024},
+	{ID: "youtube_video", URL: "https://redirector.googlevideo.com/report_mapping", MinBytes: 16 * 1024},
+	{ID: "discord", URL: "https://discord.com/api/v9/experiments", MinBytes: 100},
+	{ID: "discord_cdn", URL: "https://cdn.discordapp.com/embed/avatars/0.png", MinBytes: 500},
 	{ID: "telegram", URL: "https://web.telegram.org/"},
 	{ID: "claude", URL: "https://claude.ai/"},
 	{ID: "gemini", URL: "https://gemini.google.com/"},
 }
 
-// DefaultDPITargets are the primary targets affected by ISP DPI throttling/blocking.
+// DefaultDPITargets verify substantial real payloads for YouTube and Discord (0-byte generate_204
+// passes even when Russian ISP DPI throttles actual video/media streams).
 var DefaultDPITargets = []Target{
-	{ID: "youtube", URL: "https://i.ytimg.com/generate_204"},
-	{ID: "youtube_video", URL: "https://redirector.googlevideo.com/generate_204"},
-	{ID: "discord", URL: "https://discord.com/api/v9/experiments"},
+	{ID: "youtube", URL: "https://www.youtube.com/", MinBytes: 16 * 1024},
+	{ID: "youtube_img", URL: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", MinBytes: 8 * 1024},
+	{ID: "youtube_video", URL: "https://redirector.googlevideo.com/report_mapping", MinBytes: 16 * 1024},
+	{ID: "discord", URL: "https://discord.com/api/v9/experiments", MinBytes: 100},
+	{ID: "discord_cdn", URL: "https://cdn.discordapp.com/embed/avatars/0.png", MinBytes: 500},
 }
 
 // ProbeAll tests all targets concurrently, optionally routing through socks5Addr.
@@ -131,7 +139,7 @@ func probeOne(ctx context.Context, client *http.Client, target Target, timeout t
 		res.Error = err.Error()
 		return res
 	}
-	req.Header.Set("User-Agent", "bypass-tunnel-probe/1.0")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Linux; Android 14) BypassTunnel/1.3.5")
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -139,12 +147,19 @@ func probeOne(ctx context.Context, client *http.Client, target Target, timeout t
 		return res
 	}
 	defer resp.Body.Close()
-	_, _ = io.CopyN(io.Discard, resp.Body, 4096)
+	readLimit := int64(64 * 1024)
+	if target.MinBytes > readLimit {
+		readLimit = target.MinBytes
+	}
+	n, _ := io.CopyN(io.Discard, resp.Body, readLimit)
 
 	res.StatusCode = resp.StatusCode
+	res.Bytes = n
 	res.LatencyMs = time.Since(started).Milliseconds()
-	// Consider 2xx/3xx/403 (TLS + HTTP reached service, e.g. Cloudflare challenge) as reachable.
-	res.OK = resp.StatusCode >= 200 && resp.StatusCode < 400
+	res.OK = resp.StatusCode >= 200 && resp.StatusCode < 400 && n >= target.MinBytes
+	if !res.OK && resp.StatusCode >= 200 && resp.StatusCode < 400 && n < target.MinBytes {
+		res.Error = fmt.Sprintf("short body: %d < %d bytes", n, target.MinBytes)
+	}
 	return res
 }
 
@@ -206,13 +221,14 @@ func AutoSelectDPIPreset(
 	if len(targets) == 0 {
 		targets = DefaultDPITargets
 	}
-	if timeout <= 0 {
-		timeout = 2500 * time.Millisecond
+	if timeout < 4000*time.Millisecond {
+		timeout = 4000 * time.Millisecond
 	}
 
 	reports := make([]PresetReport, 0, len(dpi.DefaultPresets))
 	bestID := ""
 	bestPassed := -1
+	bestBytes := int64(-1)
 	bestLatency := int64(1 << 60)
 
 	for _, preset := range dpi.DefaultPresets {
@@ -234,7 +250,9 @@ func AutoSelectDPIPreset(
 		results := ProbeAll(ctx, targets, listenAddr, timeout, nil)
 		passed := 0
 		var latSum int64
+		var byteSum int64
 		for _, r := range results {
+			byteSum += r.Bytes
 			if r.OK {
 				passed++
 				latSum += r.LatencyMs
@@ -248,18 +266,22 @@ func AutoSelectDPIPreset(
 			PresetID:   preset.ID,
 			Passed:     passed,
 			Total:      len(targets),
+			Bytes:      byteSum,
 			AvgLatency: avgLat,
 			Results:    results,
 		})
 
-		better := passed > bestPassed || (passed == bestPassed && passed > 0 && avgLat < bestLatency)
+		better := passed > bestPassed ||
+			(passed == bestPassed && byteSum > bestBytes) ||
+			(passed == bestPassed && byteSum == bestBytes && passed > 0 && avgLat < bestLatency)
 		if better {
 			bestID = preset.ID
 			bestPassed = passed
+			bestBytes = byteSum
 			bestLatency = avgLat
 		}
-		// Fast exit when every target passes with healthy latency.
-		if passed == len(targets) && avgLat < 2000 {
+		// Fast exit when every real-payload target passes with healthy latency.
+		if passed == len(targets) && avgLat < 3000 {
 			return bestID, reports, nil
 		}
 	}

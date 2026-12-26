@@ -36,7 +36,7 @@ data class AppSettings(
     val tgwsCfWorkers: String = "",
     val enableDpi: Boolean = false,
     val dpiAddr: String = "127.0.0.1:1080",
-    val dpiPresetOrArgs: String = "general_alt12",
+    val dpiPresetOrArgs: String = "byedpi_auto_chain1",
     val dpiYtDomains: String = DEFAULT_DPI_YT_DOMAINS,
     val dpiDcDomains: String = DEFAULT_DPI_DC_DOMAINS,
     val dpiExtraDomains: String = "",
@@ -120,9 +120,9 @@ data class AppSettings(
 
         const val DEFAULT_BLACKLIST_DOMAINS = "*.ru, *.su, *.рф"
         const val DEFAULT_DPI_YT_DOMAINS =
-            "youtube.com, youtu.be, ytimg.com, googlevideo.com, youtubei.googleapis.com, ggpht.com"
+            "youtube.com, youtu.be, ytimg.com, googlevideo.com, youtubei.googleapis.com, youtube.googleapis.com, youtube-nocookie.com, ggpht.com"
         const val DEFAULT_DPI_DC_DOMAINS =
-            "discord.com, discordapp.com, discordapp.net, discord.gg, discord.media"
+            "discord.com, discordapp.com, discordapp.net, discord.gg, discord.media, discordcdn.com, discord.co, discordstatus.com, dis.gd"
 
         const val AI_CHATGPT_DOMAINS =
             "openai.com, chatgpt.com, oaistatic.com, oaiusercontent.com"
@@ -216,7 +216,7 @@ class SettingsStore(context: Context) {
         tgwsCfWorkers = prefs.getString("tgws_cf_workers", "").orEmpty(),
         enableDpi = prefs.getBoolean("enable_dpi", false),
         dpiAddr = prefs.getString("dpi_addr", "127.0.0.1:1080") ?: "127.0.0.1:1080",
-        dpiPresetOrArgs = prefs.getString("dpi_preset_or_args", "general_alt12") ?: "general_alt12",
+        dpiPresetOrArgs = prefs.getString("dpi_preset_or_args", "byedpi_auto_chain1") ?: "byedpi_auto_chain1",
         dpiYtDomains = prefs.getString("dpi_yt_domains", AppSettings.DEFAULT_DPI_YT_DOMAINS)
             ?: AppSettings.DEFAULT_DPI_YT_DOMAINS,
         dpiDcDomains = prefs.getString("dpi_dc_domains", AppSettings.DEFAULT_DPI_DC_DOMAINS)

@@ -185,16 +185,18 @@ class BypassVpnService : VpnService() {
             val settings = settingsStore.load()
             val protector = Protector { fd -> protect(fd.toInt()) }
 
-            // Check per-network cached verified ciadpi strategies (Stage 4).
+            // Check per-network cached verified ciadpi strategies (physical network key, VPN ignored).
             val netKey = DpiNetworkCache.currentNetworkKey(this)
             val cachedYtDpi = DpiNetworkCache.getStrategy(settingsStore, netKey, "youtube")
             val cachedDcDpi = DpiNetworkCache.getStrategy(settingsStore, netKey, "discord")
-            val hasCachedDpi = cachedYtDpi.isNotBlank() || cachedDcDpi.isNotBlank()
+            val shouldStartDpi = settings.enableDpi || !settings.enableAwg
             val dpiPresetToStart = when {
+                !shouldStartDpi -> ""
+                cachedYtDpi.isNotBlank() && cachedYtDpi == cachedDcDpi -> cachedYtDpi
+                settings.dpiPresetOrArgs.isNotBlank() -> settings.dpiPresetOrArgs
                 cachedYtDpi.isNotBlank() -> cachedYtDpi
                 cachedDcDpi.isNotBlank() -> cachedDcDpi
-                settings.enableDpi -> settings.dpiPresetOrArgs
-                else -> ""
+                else -> "byedpi_auto_chain1"
             }
 
             // Apply routing policy first (including global blacklist/whitelist and AI lists).
@@ -203,7 +205,7 @@ class BypassVpnService : VpnService() {
             } else {
                 Core.getPolicyJSON(settings.routingMode)
             }
-            // Only assign action "dpi" to a service if its cached strategy matches the single running ciadpi instance.
+            // Only assign action "dpi" to a service if ciadpi is active for it (or AWG is disabled).
             val policyJson = applyCachedDpiToPolicy(
                 settings.buildPolicyJson(basePolicyJson),
                 cachedYtDpi,
@@ -235,7 +237,7 @@ class BypassVpnService : VpnService() {
 
             var dpiActivePreset = ""
             var dpiActiveAddr = ""
-            if (dpiPresetToStart.isNotBlank() && (settings.enableDpi || hasCachedDpi)) {
+            if (shouldStartDpi && dpiPresetToStart.isNotBlank()) {
                 withCore(myGen) {
                     Core.startDPI(settings.dpiAddr, dpiPresetToStart, cacheDir.absolutePath, protector)
                 }

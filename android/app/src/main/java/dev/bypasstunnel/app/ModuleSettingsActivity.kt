@@ -483,25 +483,37 @@ class ModuleSettingsActivity : AppCompatActivity() {
         c.addView(card().apply {
             addView(switchRow(
                 "Включить ciadpi (DPI-desync)",
-                "Быстрее VPN. Если стратегия не сработает — трафик автоматически идёт через AWG.",
+                "Без AWG: YouTube и Discord (чат/медиа) идут через ciadpi, QUIC (UDP 443) отключается для отката на TCP. Голос Discord без VPN может резаться провайдером.",
                 s0.enableDpi,
             ) { on ->
                 settingsStore.save(settingsStore.load().copy(enableDpi = on))
-                applyLivePolicy()
+                if (BypassVpnService.state.value is TunnelState.Connected) {
+                    restartIfActive()
+                } else {
+                    applyLivePolicy()
+                }
             })
         })
 
         val (tilAddr, etAddr) = textInput("Локальный адрес SOCKS5", s0.dpiAddr)
-        val (tilCustom, etCustom) = textInput("Пресет или аргументы ciadpi", s0.dpiPresetOrArgs)
+        val (tilCustom, etCustom) = textInput("Пресет или аргументы ByeByeDPI / ciadpi", s0.dpiPresetOrArgs)
 
         val arr = JSONArray(Core.dpiPresetsJSON())
         val presetIds = mutableListOf<String>()
         val presetLabels = mutableListOf<String>()
+        val presetDescs = mutableMapOf<String, String>()
         for (i in 0 until arr.length()) {
             val obj = arr.getJSONObject(i)
-            presetIds += obj.getString("id")
+            val id = obj.getString("id")
+            presetIds += id
             presetLabels += obj.getString("title")
+            presetDescs[id] = obj.optString("description")
         }
+
+        val tvPresetDesc = hintText(
+            presetDescs[s0.dpiPresetOrArgs]
+                ?: "Можно вставить любые аргументы командной строки из ByeByeDPI (напр. -o1 -At,r,s,c -r1+s)."
+        )
 
         val tilPreset = TextInputLayout(
             this,
@@ -521,94 +533,147 @@ class ModuleSettingsActivity : AppCompatActivity() {
             setOnItemClickListener { _, _, position, _ ->
                 presetIds.getOrNull(position)?.let { id ->
                     etCustom.setText(id)
+                    tvPresetDesc.text = presetDescs[id].orEmpty()
                     settingsStore.save(settingsStore.load().copy(dpiPresetOrArgs = id))
                     val netKey = DpiNetworkCache.currentNetworkKey(this@ModuleSettingsActivity)
-                    DpiNetworkCache.saveStrategy(settingsStore, netKey, "youtube", id)
-                    DpiNetworkCache.saveStrategy(settingsStore, netKey, "discord", id)
+                    DpiNetworkCache.saveBoth(settingsStore, netKey, id)
                 }
             }
         }
         tilPreset.addView(actvPreset)
 
-        val tvAutoLog = hintText("Автоподбор запоминает рабочую стратегию для текущей сети.")
+        fun syncPresetDropdown(presetOrArgs: String) {
+            val idx = presetIds.indexOf(presetOrArgs)
+            actvPreset.setText(if (idx >= 0) presetLabels[idx] else presetOrArgs, false)
+            tvPresetDesc.text = presetDescs[presetOrArgs]
+                ?: "Пользовательские аргументы ciadpi"
+        }
+
+        val tvAutoLog = hintText("Автоподбор проверяет реальную загрузку байт и сразу применяет лучшую стратегию.")
         fun refreshCacheHint() {
             val nk = DpiNetworkCache.currentNetworkKey(this)
             val yt = DpiNetworkCache.getStrategy(settingsStore, nk, "youtube").ifBlank { "—" }
             val dc = DpiNetworkCache.getStrategy(settingsStore, nk, "discord").ifBlank { "—" }
-            tvAutoLog.text = "Сеть: $nk • YT: $yt • DC: $dc"
+            val running = if (Core.isDPIRunning()) "активен: ${Core.dpiActivePreset()}" else "остановлен"
+            tvAutoLog.text = "Сеть: $nk • ciadpi: $running\nКэш YT: $yt • DC: $dc"
         }
         refreshCacheHint()
 
         c.addView(card().apply {
             addView(cardTitle("Стратегия ciadpi"))
             addView(tilPreset)
+            addView(tvPresetDesc)
             addView(tilCustom)
             addView(tilAddr)
             addView(tvAutoLog)
 
+            fun applySelectedPreset(preset: String, nk: String, saveBoth: Boolean, serviceId: String? = null) {
+                settingsStore.save(settingsStore.load().copy(dpiPresetOrArgs = preset, enableDpi = true))
+                if (saveBoth) {
+                    DpiNetworkCache.saveBoth(settingsStore, nk, preset)
+                } else if (serviceId != null) {
+                    DpiNetworkCache.saveStrategy(settingsStore, nk, serviceId, preset)
+                }
+                etCustom.setText(preset)
+                syncPresetDropdown(preset)
+                refreshCacheHint()
+                restartIfActive()
+            }
+
             fun runServiceAuto(serviceId: String) {
                 val addr = etAddr.text?.toString()?.trim().orEmpty().ifBlank { "127.0.0.1:1080" }
                 val nk = DpiNetworkCache.currentNetworkKey(this@ModuleSettingsActivity)
-                tvAutoLog.text = "Подбор для $serviceId ($nk)…"
+                tvAutoLog.text = "Подбор для $serviceId ($nk) — скачиваем реальные данные…"
                 lifecycleScope.launch {
                     val (ok, preset, detail) = withContext(Dispatchers.IO) {
                         runCatching {
                             val obj = JSONObject(
                                 Core.autoSelectDPIForServiceJSON(serviceId, addr, cacheDir.absolutePath, null)
                             )
-                            val ok = obj.optBoolean("ok", false)
+                            val foundOk = obj.optBoolean("ok", false)
                             val p = obj.optString("preset")
-                            Triple(ok, p, if (ok) "$p (${obj.optLong("latency_ms")}мс)" else "не найдено → AWG")
+                            val passed = obj.optInt("passed")
+                            val total = obj.optInt("total")
+                            val kb = obj.optLong("bytes") / 1024
+                            val ms = obj.optLong("latency_ms")
+                            val summary = if (foundOk) {
+                                "$p ($passed/$total, ${kb}KB, ${ms}мс) — применено"
+                            } else if (p.isNotBlank() && passed > 0) {
+                                "частично: $p ($passed/$total, ${kb}KB)"
+                            } else {
+                                "не найдено (${obj.optString("error").ifBlank { "нет ответа" }})"
+                            }
+                            Triple(foundOk, p, summary)
                         }.getOrElse { Triple(false, "", it.message ?: "ошибка") }
                     }
-                    DpiNetworkCache.saveStrategy(settingsStore, nk, serviceId, if (ok) preset else "")
+                    if (ok && preset.isNotBlank()) {
+                        applySelectedPreset(preset, nk, saveBoth = false, serviceId = serviceId)
+                    } else {
+                        if (!ok) DpiNetworkCache.saveStrategy(settingsStore, nk, serviceId, "")
+                        tvAutoLog.text = "$serviceId: $detail"
+                    }
                     toast("$serviceId: $detail")
-                    refreshCacheHint()
                 }
             }
 
-            addView(tonalBtn("Автоподбор для YouTube") { runServiceAuto("youtube") })
-            addView(tonalBtn("Автоподбор для Discord") { runServiceAuto("discord") })
-            addView(outlinedBtn("Общий автоподбор") {
+            addView(primaryBtn("Автоподбор (YouTube + Discord)") {
                 val addr = etAddr.text?.toString()?.trim().orEmpty().ifBlank { "127.0.0.1:1080" }
                 val nk = DpiNetworkCache.currentNetworkKey(this@ModuleSettingsActivity)
-                tvAutoLog.text = "Общий подбор стратегии…"
+                tvAutoLog.text = "Подбор общей стратегии ($nk)… проверяю реальные потоки YT и Discord (10–40с)…"
                 lifecycleScope.launch {
                     val (winner, logText) = withContext(Dispatchers.IO) {
                         runCatching {
-                            val obj = JSONObject(Core.autoSelectDPIJSON(addr, cacheDir.absolutePath, 2500, null))
+                            val obj = JSONObject(Core.autoSelectDPIJSON(addr, cacheDir.absolutePath, 4000, null))
                             val best = obj.optString("winner")
                             val reports = obj.optJSONArray("reports") ?: JSONArray()
                             val text = buildString {
-                                if (best.isNotBlank()) appendLine("Лучший: $best")
+                                if (best.isNotBlank()) appendLine("Применено: $best")
                                 for (i in 0 until reports.length()) {
                                     val r = reports.getJSONObject(i)
-                                    appendLine("${r.optString("preset_id").padEnd(15)} ${r.optInt("passed")}/${r.optInt("total")}  ${r.optLong("avg_latency_ms")}ms")
+                                    val kb = r.optLong("bytes") / 1024
+                                    appendLine(
+                                        "${r.optString("preset_id").padEnd(20)} ${r.optInt("passed")}/${r.optInt("total")}  ${kb}KB  ${r.optLong("avg_latency_ms")}ms"
+                                    )
                                 }
                             }.trim()
                             best to text
                         }.getOrElse { "" to "Ошибка: ${it.message}" }
                     }
-                    tvAutoLog.text = logText
                     if (winner.isNotBlank()) {
-                        settingsStore.save(settingsStore.load().copy(dpiPresetOrArgs = winner))
-                        DpiNetworkCache.saveStrategy(settingsStore, nk, "youtube", winner)
-                        DpiNetworkCache.saveStrategy(settingsStore, nk, "discord", winner)
-                        etCustom.setText(winner)
+                        applySelectedPreset(winner, nk, saveBoth = true)
+                        toast("Найдено: $winner")
+                    } else {
+                        toast("Рабочая стратегия не найдена")
                     }
+                    tvAutoLog.text = logText
                 }
+            })
+            addView(tonalBtn("Проверить только YouTube") { runServiceAuto("youtube") })
+            addView(tonalBtn("Проверить только Discord") { runServiceAuto("discord") })
+            addView(outlinedBtn("Сбросить кэш для текущей сети") {
+                val nk = DpiNetworkCache.currentNetworkKey(this@ModuleSettingsActivity)
+                DpiNetworkCache.clearNetwork(settingsStore, nk)
+                refreshCacheHint()
+                toast("Кэш сброшен для $nk")
             })
             addView(outlinedBtn("Редактор доменов стратегии") {
                 startActivity(SiteListsActivity.createIntent(this@ModuleSettingsActivity, SiteListsActivity.MODE_DPI))
             })
             addView(primaryBtn("Сохранить") {
+                val addr = etAddr.text?.toString()?.trim().orEmpty().ifBlank { "127.0.0.1:1080" }
+                val preset = etCustom.text?.toString()?.trim().orEmpty().ifBlank { "byedpi_auto_chain1" }
+                val nk = DpiNetworkCache.currentNetworkKey(this@ModuleSettingsActivity)
                 settingsStore.save(
                     settingsStore.load().copy(
-                        dpiAddr = etAddr.text?.toString()?.trim().orEmpty().ifBlank { "127.0.0.1:1080" },
-                        dpiPresetOrArgs = etCustom.text?.toString()?.trim().orEmpty().ifBlank { "general_alt12" },
+                        dpiAddr = addr,
+                        dpiPresetOrArgs = preset,
                     )
                 )
+                DpiNetworkCache.saveBoth(settingsStore, nk, preset)
+                syncPresetDropdown(preset)
+                refreshCacheHint()
                 restartIfActive()
+                toast("Сохранено: $preset")
             })
         })
     }

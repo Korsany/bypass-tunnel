@@ -7,15 +7,25 @@ import android.net.wifi.WifiManager
 import org.json.JSONObject
 
 /**
- * Persists verified working ciadpi strategies separately for YouTube and Discord per network
- * (including Wi-Fi SSID when accessible, falling back to transport type).
+ * Persists verified working ciadpi strategies separately for YouTube and Discord per physical
+ * network (ignoring TRANSPORT_VPN so keys stay identical whether the tunnel is up or down).
  */
 object DpiNetworkCache {
     @Suppress("DEPRECATION")
     fun currentNetworkKey(context: Context): String {
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return "unknown"
-        val net = cm.activeNetwork ?: return "offline"
-        val caps = cm.getNetworkCapabilities(net) ?: return "unknown"
+        // Prefer the underlying non-VPN network; activeNetwork is the TUN itself when connected.
+        val caps = cm.allNetworks
+            .asSequence()
+            .mapNotNull { cm.getNetworkCapabilities(it) }
+            .firstOrNull {
+                it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    !it.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            }
+            ?: cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+                ?.takeUnless { it.hasTransport(NetworkCapabilities.TRANSPORT_VPN) }
+            ?: return "offline"
+
         return when {
             caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> {
                 val ssid = runCatching {
@@ -53,6 +63,18 @@ object DpiNetworkCache {
             netObj.put(serviceId, preset)
         }
         root.put(netKey, netObj)
+        settingsStore.save(settings.copy(dpiNetworkCacheJson = root.toString()))
+    }
+
+    fun saveBoth(settingsStore: SettingsStore, netKey: String, preset: String) {
+        saveStrategy(settingsStore, netKey, "youtube", preset)
+        saveStrategy(settingsStore, netKey, "discord", preset)
+    }
+
+    fun clearNetwork(settingsStore: SettingsStore, netKey: String) {
+        val settings = settingsStore.load()
+        val root = runCatching { JSONObject(settings.dpiNetworkCacheJson) }.getOrDefault(JSONObject())
+        root.remove(netKey)
         settingsStore.save(settings.copy(dpiNetworkCacheJson = root.toString()))
     }
 }
