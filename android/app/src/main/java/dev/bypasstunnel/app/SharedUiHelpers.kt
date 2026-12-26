@@ -3,17 +3,12 @@ package dev.bypasstunnel.app
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.DialogInterface
-import android.content.Intent
 import android.graphics.Typeface
-import android.net.Uri
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import core.Core
-import org.json.JSONArray
 
 object SharedUiHelpers {
     const val BASE_AWG_ASSET = "awg-configs-base.zip"
@@ -88,108 +83,6 @@ export default {
         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText(label, text))
         Toast.makeText(ctx, toastMsg, Toast.LENGTH_SHORT).show()
-    }
-
-    fun showFlowLogDialog(ctx: Context) {
-        val scroll = ScrollView(ctx)
-        val tv = TextView(ctx).apply {
-            typeface = Typeface.MONOSPACE
-            textSize = 11f
-            setTextColor(ctx.getColor(R.color.text_primary))
-            val pad = (16 * resources.displayMetrics.density).toInt()
-            setPadding(pad, pad / 2, pad, pad / 2)
-            setTextIsSelectable(true)
-        }
-        scroll.addView(tv)
-
-        fun render() {
-            val raw = runCatching { Core.getFlowLogJSON() }.getOrDefault("[]")
-            val arr = runCatching { JSONArray(raw) }.getOrNull()
-            if (arr == null || arr.length() == 0) {
-                tv.text = "Лог пуст. Включи туннель и открой любое приложение."
-                return
-            }
-            val sb = StringBuilder()
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val ts = obj.optString("ts")
-                val proto = obj.optString("proto")
-                val domain = obj.optString("domain")
-                val dst = obj.optString("dst")
-                val app = obj.optString("app")
-                val route = obj.optString("route")
-                val reason = obj.optString("reason")
-                val target = domain.ifBlank { dst }
-                sb.append(ts).append(" [").append(proto).append("] ").append(target)
-                if (app.isNotBlank()) sb.append(" (").append(app).append(")")
-                sb.append(" → ").append(route).append(" (").append(reason).append(")\n")
-            }
-            tv.text = sb.toString().trimEnd()
-        }
-
-        render()
-        val dialog = MaterialAlertDialogBuilder(ctx)
-            .setTitle("Лог маршрутизации")
-            .setView(scroll)
-            .setPositiveButton("Закрыть", null)
-            .setNeutralButton("Обновить", null)
-            .setNegativeButton("Очистить", null)
-            .create()
-        dialog.show()
-        dialog.getButton(DialogInterface.BUTTON_NEUTRAL)?.setOnClickListener { render() }
-        dialog.getButton(DialogInterface.BUTTON_NEGATIVE)?.setOnClickListener {
-            runCatching { Core.clearFlowLog() }
-            render()
-        }
-    }
-
-    fun showFaqDialog(ctx: Context) {
-        val text = buildString {
-            appendLine("• YouTube: что выбрать — DPI или AWG?")
-            appendLine("DPI (ciadpi) быстрее и не нагружает VPN. Если на текущей сети видео тормозит или не грузится, трафик автоматически уйдёт в AWG.")
-            appendLine()
-            appendLine("• Как работает ИИ-фикс?")
-            appendLine("Только домены ChatGPT, Claude, Gemini и выбранных ИИ получают умный DNS (GeoHide plain → DoH-переборщик). Остальные сайты этот DNS не используют.")
-            appendLine()
-            appendLine("• Зачем Cloudflare Worker для Telegram?")
-            appendLine("Встроенный tg-ws-proxy подключается напрямую к WS-серверам TG. Worker нужен как резерв, если на твоей сети не грузятся иконки или медиа.")
-            appendLine()
-            appendLine("• Белый и чёрный список")
-            appendLine("В чёрном списке указанные приложения и домены (например *.ru) идут напрямую мимо VPN. В белом — через обход идут только они.")
-            appendLine()
-            appendLine("• Быстрое переключение")
-            appendLine("Если какой-то профиль AWG перестал отвечать, автовыбор по минимальному пингу сам переключится на следующий рабочий.")
-        }.trim()
-        MaterialAlertDialogBuilder(ctx)
-            .setTitle("Справка (FAQ)")
-            .setMessage(text)
-            .setPositiveButton("Понятно", null)
-            .show()
-    }
-
-    fun showAboutDialog(ctx: Context) {
-        val info = buildString {
-            appendLine("Bypass Tunnel v${UpdateChecker.currentVersion(ctx)}")
-            appendLine()
-            appendLine("engine: Go + gVisor netstack + amneziawg-go/v3 + ciadpi v17.3")
-            appendLine("mode:   ${Core.currentMode()}")
-            appendLine("router: ${if (Core.isRouterRunning()) "up" else "down"}")
-            appendLine("awg:    ${if (Core.isRunning()) "up (${Core.currentProfile()})" else "down"}")
-            appendLine("doh:    ${if (Core.isDoHRunning()) "up" else "down"}")
-            appendLine("tgws:   ${if (Core.isTGWSRunning()) "up" else "down"}")
-            appendLine("dpi:    ${if (Core.isDPIRunning()) "up (${Core.dpiActivePreset()})" else "down"}")
-        }.trim()
-        MaterialAlertDialogBuilder(ctx)
-            .setTitle("О приложении")
-            .setMessage(info)
-            .setPositiveButton("Закрыть", null)
-            .setNeutralButton("Google ИИ") { _, _ ->
-                runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(GOOGLE_AI_MODE_URL))) }
-            }
-            .setNegativeButton("Fruit Ninja") { _, _ ->
-                ctx.startActivity(Intent(ctx, GameActivity::class.java))
-            }
-            .show()
     }
 
     fun showWidgetsDialog(ctx: Context) {

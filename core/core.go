@@ -96,69 +96,10 @@ func ReadProfileFromZip(zipPath, profileName string) (string, error) {
 	return marshalProfileInfo(cfg)
 }
 
-// StartAWG starts an AmneziaWG tunnel on tunFD using raw .conf text.
-// Ownership of tunFD transfers to the Go core (pass ParcelFileDescriptor.detachFd()).
-func StartAWG(tunFD int, name, configText string, protector Protector) error {
-	cfg, err := config.ParseAwgConf(name, []byte(configText))
-	if err != nil {
-		return err
-	}
-	return startAWGConfig(tunFD, cfg, "", protector)
-}
-
-// StartAWGFromZip starts an AmneziaWG tunnel on tunFD using a named profile from a .zip archive.
-// If profileName is empty, the first profile in the archive is used.
-func StartAWGFromZip(tunFD int, zipPath, profileName string, protector Protector) error {
-	cfg, err := findProfileInZip(zipPath, profileName)
-	if err != nil {
-		return err
-	}
-	return startAWGConfig(tunFD, cfg, "", protector)
-}
-
 // ResolveEndpoint resolves a host:port WireGuard endpoint to numeric ip:port.
 // Call this before establishing the Android TUN interface when routing all traffic.
 func ResolveEndpoint(endpoint string) (string, error) {
 	return config.ResolveEndpoint(endpoint)
-}
-
-// StartAWGWithEndpoint starts an AmneziaWG tunnel using a pre-resolved numeric ip:port endpoint.
-func StartAWGWithEndpoint(tunFD int, name, configText, resolvedEndpoint string, protector Protector) error {
-	cfg, err := config.ParseAwgConf(name, []byte(configText))
-	if err != nil {
-		return err
-	}
-	return startAWGConfig(tunFD, cfg, resolvedEndpoint, protector)
-}
-
-// StartAWGFromZipWithEndpoint starts an AmneziaWG tunnel from a zip profile using a pre-resolved numeric ip:port endpoint.
-func StartAWGFromZipWithEndpoint(tunFD int, zipPath, profileName, resolvedEndpoint string, protector Protector) error {
-	cfg, err := findProfileInZip(zipPath, profileName)
-	if err != nil {
-		return err
-	}
-	return startAWGConfig(tunFD, cfg, resolvedEndpoint, protector)
-}
-
-func startAWGConfig(tunFD int, cfg *config.AwgConfig, resolvedEndpoint string, protector Protector) error {
-	if tunFD < 0 {
-		return errors.New("invalid tun fd")
-	}
-
-	var protectFn awg.ProtectFunc
-	if protector != nil {
-		protectFn = protector.Protect
-	}
-
-	if err := tunnel.Start(tunFD, cfg, resolvedEndpoint, protectFn); err != nil {
-		return err
-	}
-
-	mu.Lock()
-	mode = "awg"
-	profile = cfg.Name
-	mu.Unlock()
-	return nil
 }
 
 // StartDoH starts the local UDP+TCP DoH stub resolver on listenAddr (default "127.0.0.1:5335").
@@ -363,34 +304,6 @@ func SetPolicyJSON(policyJSON string) error {
 	policy = p
 	mu.Unlock()
 	return nil
-}
-
-// CurrentPolicyJSON returns the active routing policy as JSON.
-func CurrentPolicyJSON() (string, error) {
-	mu.RLock()
-	p := policy
-	mu.RUnlock()
-	return p.ToJSON()
-}
-
-// RouteDecision evaluates the active routing policy for a domain, IP, or Android package name.
-func RouteDecision(domain, ip, pkg string) string {
-	mu.RLock()
-	p := policy
-	mu.RUnlock()
-	return string(p.Decide(domain, ip, pkg))
-}
-
-// AppsForActionJSON returns a JSON array of Android package names assigned to action.
-func AppsForActionJSON(action string) (string, error) {
-	mu.RLock()
-	p := policy
-	mu.RUnlock()
-	data, err := json.Marshal(p.AppsForAction(router.Action(action)))
-	if err != nil {
-		return "", err
-	}
-	return string(data), nil
 }
 
 // ProbeServicesJSON probes default services (YouTube, TG, Claude, Gemini, Roblox)

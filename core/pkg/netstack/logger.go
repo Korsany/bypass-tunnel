@@ -2,7 +2,6 @@ package netstack
 
 import (
 	"encoding/json"
-	"fmt"
 	"sync"
 	"time"
 )
@@ -84,16 +83,4 @@ func (l *FlowLogger) JSON() string {
 		return "[]"
 	}
 	return string(data)
-}
-
-// FormatLine formats a single entry concisely for display.
-func (e FlowLogEntry) FormatLine() string {
-	target := e.Domain
-	if target == "" {
-		target = e.Dst
-	}
-	if e.App != "" {
-		return fmt.Sprintf("%s [%s] %s (%s) → %s (%s)", e.Timestamp, e.Proto, target, e.App, e.Route, e.Reason)
-	}
-	return fmt.Sprintf("%s [%s] %s → %s (%s)", e.Timestamp, e.Proto, target, e.Route, e.Reason)
 }

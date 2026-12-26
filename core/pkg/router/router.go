@@ -196,35 +196,6 @@ func (p Policy) ToJSON() (string, error) {
 	return string(data), nil
 }
 
-// Decide evaluates custom rules, then enabled service rules, then DefaultAction.
-func (p Policy) Decide(domain, ipStr, pkg string) Action {
-	d := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
-	pkg = strings.TrimSpace(pkg)
-	ip, hasIP := parseAddr(ipStr)
-
-	for _, rule := range p.Custom {
-		if matchCustom(rule, d, ip, hasIP, pkg) {
-			return rule.Action
-		}
-	}
-
-	for _, svc := range p.Services {
-		if !svc.Enabled {
-			continue
-		}
-		if pkg != "" && containsExact(svc.Apps, pkg) {
-			return svc.Action
-		}
-		if d != "" && matchDomainList(svc.Domains, d) {
-			return svc.Action
-		}
-		if hasIP && matchCIDRList(svc.CIDRs, ip) {
-			return svc.Action
-		}
-	}
-	return p.DefaultAction
-}
-
 // IsAI reports whether the given domain/ip/pkg belongs to the AI whitelist.
 func (p Policy) IsAI(domain, ipStr, pkg string) bool {
 	return p.IsAIDomain(domain) || p.IsAIApp(pkg)
@@ -246,14 +217,6 @@ func (p Policy) IsAIApp(pkg string) bool {
 	}
 	pkg = strings.TrimSpace(pkg)
 	return pkg != "" && containsExact(p.AI.Apps, pkg)
-}
-
-// IsBlacklisted reports whether the given domain/ip/pkg is in the global blacklist.
-func (p Policy) IsBlacklisted(domain, ipStr, pkg string) bool {
-	d := normalizeDomain(domain)
-	pkg = strings.TrimSpace(pkg)
-	ip, hasIP := parseAddr(ipStr)
-	return matchListGroup(p.Blacklist, d, ip, hasIP, pkg)
 }
 
 // DecideFlow evaluates a live TCP/UDP flow using strict priority rules:
@@ -398,64 +361,6 @@ func matchListGroup(g ListGroup, domain string, ip netip.Addr, hasIP bool, pkg s
 
 func normalizeDomain(domain string) string {
 	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
-}
-
-// AppsForAction returns unique Android package names assigned to action.
-func (p Policy) AppsForAction(action Action) []string {
-	seen := make(map[string]struct{})
-	var out []string
-	add := func(pkg string) {
-		if pkg == "" {
-			return
-		}
-		if _, ok := seen[pkg]; ok {
-			return
-		}
-		seen[pkg] = struct{}{}
-		out = append(out, pkg)
-	}
-	for _, svc := range p.Services {
-		if svc.Enabled && svc.Action == action {
-			for _, app := range svc.Apps {
-				add(app)
-			}
-		}
-	}
-	for _, rule := range p.Custom {
-		if rule.Kind == "app" && rule.Action == action {
-			add(rule.Pattern)
-		}
-	}
-	return out
-}
-
-// CIDRsForAction returns unique CIDR prefixes assigned to action.
-func (p Policy) CIDRsForAction(action Action) []string {
-	seen := make(map[string]struct{})
-	var out []string
-	add := func(cidr string) {
-		if cidr == "" {
-			return
-		}
-		if _, ok := seen[cidr]; ok {
-			return
-		}
-		seen[cidr] = struct{}{}
-		out = append(out, cidr)
-	}
-	for _, svc := range p.Services {
-		if svc.Enabled && svc.Action == action {
-			for _, c := range svc.CIDRs {
-				add(c)
-			}
-		}
-	}
-	for _, rule := range p.Custom {
-		if rule.Kind == "cidr" && rule.Action == action {
-			add(rule.Pattern)
-		}
-	}
-	return out
 }
 
 func matchCustom(rule CustomRule, domain string, ip netip.Addr, hasIP bool, pkg string) bool {

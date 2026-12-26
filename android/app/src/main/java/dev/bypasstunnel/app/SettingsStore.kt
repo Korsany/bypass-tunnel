@@ -107,9 +107,7 @@ data class AppSettings(
 
     fun parsedBlacklistApps(): List<String> = splitEntries(blacklistApps)
     fun parsedWhitelistApps(): List<String> = splitEntries(whitelistApps)
-    fun parsedWhitelistDomains(): List<String> = splitEntries(whitelistDomains)
     fun parsedAiApps(): Set<String> = splitEntries(aiApps).toSet()
-    fun parsedAiDomains(): List<String> = effectiveAiDomains()
 
     companion object {
         const val DEFAULT_DOH_ENDPOINTS =

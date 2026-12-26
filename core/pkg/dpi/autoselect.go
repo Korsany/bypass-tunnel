@@ -47,15 +47,6 @@ func targetsForService(serviceID string) []probeTarget {
 	}
 }
 
-// TargetURLForService returns the primary HTTPS endpoint for a service.
-func TargetURLForService(serviceID string) string {
-	targets := targetsForService(serviceID)
-	if len(targets) == 0 {
-		return ""
-	}
-	return targets[0].url
-}
-
 // VerifyPreset stops any running ciadpi instance, starts presetName, and performs concurrent real HTTPS
 // downloads through it to confirm substantial data actually transfers.
 func VerifyPreset(eng *Engine, listenAddr, presetName, cacheDir, serviceID string, protect ProtectFunc) ProbeResult {

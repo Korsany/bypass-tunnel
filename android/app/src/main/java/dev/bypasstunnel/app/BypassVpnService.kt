@@ -494,16 +494,6 @@ class BypassVpnService : VpnService() {
         super.onDestroy()
     }
 
-    private fun parseCidr(raw: String): Pair<String, Int> {
-        val trimmed = raw.trim()
-        val slash = trimmed.indexOf('/')
-        if (slash < 0) {
-            val prefix = if (trimmed.contains(':')) 128 else 32
-            return trimmed to prefix
-        }
-        return trimmed.substring(0, slash) to trimmed.substring(slash + 1).toInt()
-    }
-
     private fun ensureChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = getSystemService(NotificationManager::class.java)

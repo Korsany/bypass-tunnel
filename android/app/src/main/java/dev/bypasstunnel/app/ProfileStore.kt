@@ -24,8 +24,6 @@ data class AwgProfile(
     val awgVersion: String = "AWG",
 ) {
     fun displayName(): String = name.removeSuffix(".conf")
-
-    fun summaryLine(): String = ""
 }
 
 class ProfileStore(context: Context) {
@@ -212,39 +210,6 @@ class ProfileStore(context: Context) {
             selectProfile(updated)
         }
         return updated
-    }
-
-    fun deleteProfile(profile: AwgProfile): Boolean {
-        val file = File(profile.sourcePath)
-        if (!file.exists()) return false
-        val wasSelected = selectedProfileId() == profileId(profile)
-
-        if (!profile.isZip) {
-            file.delete()
-        } else {
-            val remainingConfs = rewriteZip(
-                zipFile = file,
-                targetName = profile.name,
-                newBaseName = null,
-                newContent = null,
-                deleteEntry = true,
-            )
-            if (remainingConfs == null) return false
-            val hasConfs = runCatching { parseZip(file).isNotEmpty() }.getOrDefault(false)
-            if (!hasConfs) {
-                file.delete()
-            }
-        }
-
-        if (wasSelected) {
-            val next = listAll().firstOrNull()
-            if (next != null) {
-                selectProfile(next)
-            } else {
-                prefs.edit().remove(KEY_SELECTED).apply()
-            }
-        }
-        return true
     }
 
     /**

@@ -10,7 +10,6 @@
     <color name="mono_light">#E2E2E2</color>
     <color name="mono_light_muted">#5C5C5C</color>
     <color name="mono_ink">#121212</color>
-    <color name="mono_circle">#262626</color>
 
     <color name="accent_primary">#E2E2E2</color>
     <color name="accent_primary_container">#2A2A2A</color>
@@ -19,7 +18,5 @@
     <color name="text_primary">#F2F2F2</color>
     <color name="text_secondary">#8F8F8F</color>
 
-    <color name="status_active">#E2E2E2</color>
-    <color name="status_ok">#E2E2E2</color>
     <color name="status_error">#E57373</color>
 </resources>
