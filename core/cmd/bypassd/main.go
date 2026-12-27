@@ -415,6 +415,9 @@ func (d *daemon) up(r Request) (err error) {
 	}
 	if useDPI && (!useTun || desktop.DPIInTunnel) {
 		dpiBind := pickFreeTCP(s.DpiAddr, "127.0.0.1:1080")
+		if err = checkDPIArgs(s.DpiPresetOrArgs, isElevated()); err != nil {
+			return err
+		}
 		if err = core.StartDPI(dpiBind, s.DpiPresetOrArgs, os.TempDir(), protector); err != nil {
 			return err
 		}
@@ -875,7 +878,6 @@ func tgwsSecret() (string, error) {
 	if err := os.WriteFile(path, []byte(s), 0o600); err != nil {
 		return "", err
 	}
-	chownToInvoker(path)
 	return s, nil
 }
 
@@ -898,8 +900,21 @@ func userToken() (string, error) {
 }
 
 func tokenPath(server bool) (string, error) {
-	if p := os.Getenv("BYPASS_TOKEN_FILE"); p != "" {
+	// An elevated daemon must not be told where to write.
+	if p := os.Getenv("BYPASS_TOKEN_FILE"); p != "" && !(server && isElevated()) {
 		return p, nil
+	}
+	if runtime.GOOS == "windows" {
+		if server && isElevated() {
+			dir, err := configDir()
+			return filepath.Join(dir, "token"), err
+		}
+		if base := os.Getenv("ProgramFiles"); !server && base != "" {
+			p := filepath.Join(base, "BypassTunnel", "data", "token")
+			if _, err := os.ReadFile(p); err == nil {
+				return p, nil
+			}
+		}
 	}
 	if runtime.GOOS == "linux" {
 		if server && os.Geteuid() == 0 {

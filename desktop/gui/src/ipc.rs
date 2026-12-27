@@ -150,6 +150,11 @@ fn token_path() -> Option<PathBuf> {
         return Some(p);
     }
     if cfg!(windows) {
+        // An elevated daemon keeps its token in Program Files.
+        let admin = env("ProgramFiles")?.join(r"BypassTunnel\data\token");
+        if std::fs::File::open(&admin).is_ok() {
+            return Some(admin);
+        }
         return Some(env("APPDATA")?.join("bypass-tunnel").join("token"));
     }
     let root = PathBuf::from("/run/bypass-tunnel.token");

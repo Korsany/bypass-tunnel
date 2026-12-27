@@ -12,11 +12,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"runtime"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -28,7 +26,7 @@ import (
 var baseAwgZip []byte
 
 const (
-	appVersion = "1.3.6"
+	appVersion = "1.3.7"
 
 	defaultDoHEndpoints = "https://1.1.1.1/dns-query,https://1.0.0.1/dns-query,https://cloudflare-dns.com/dns-query,https://dns.google/dns-query"
 	defaultBlacklist    = "*.ru, *.su, *.рф"
@@ -153,22 +151,27 @@ type ProfileMeta struct {
 	PingMs     int    `json:"ping_ms"`
 }
 
-// configDir resolves the invoking user's config dir even when running elevated via sudo/pkexec.
+var (
+	privateOnce sync.Once
+	privatePath string
+	privateUsed bool
+	privateErr  error
+)
+
+// configDir is the user's folder, or a protected one when the daemon is elevated.
+// An elevated daemon never writes into user-writable folders and ignores BYPASS_CONFIG_DIR.
 func configDir() (string, error) {
+	privateOnce.Do(func() {
+		privatePath, privateUsed, privateErr = privateDir()
+		if privateUsed && privateErr == nil {
+			importLegacy(legacyDir(), privatePath)
+		}
+	})
+	if privateUsed {
+		return privatePath, privateErr
+	}
 	if p := strings.TrimSpace(os.Getenv("BYPASS_CONFIG_DIR")); p != "" {
 		return p, os.MkdirAll(p, 0o700)
-	}
-	if uidStr := strings.TrimSpace(os.Getenv("PKEXEC_UID")); uidStr != "" {
-		if u, err := user.LookupId(uidStr); err == nil && u.HomeDir != "" {
-			dir := filepath.Join(u.HomeDir, ".config", "bypass-tunnel")
-			return dir, os.MkdirAll(dir, 0o700)
-		}
-	}
-	if uidStr := strings.TrimSpace(os.Getenv("SUDO_UID")); uidStr != "" {
-		if u, err := user.LookupId(uidStr); err == nil && u.HomeDir != "" {
-			dir := filepath.Join(u.HomeDir, ".config", "bypass-tunnel")
-			return dir, os.MkdirAll(dir, 0o700)
-		}
 	}
 	base, err := os.UserConfigDir()
 	if err != nil {
@@ -178,19 +181,27 @@ func configDir() (string, error) {
 	return dir, os.MkdirAll(dir, 0o700)
 }
 
-func chownToInvoker(path string) {
-	for _, key := range []string{"PKEXEC_UID", "SUDO_UID"} {
-		if uid, err := strconv.Atoi(strings.TrimSpace(os.Getenv(key))); err == nil && uid > 0 {
-			gid, _ := strconv.Atoi(strings.TrimSpace(os.Getenv("SUDO_GID")))
-			if gid <= 0 {
-				if u, err := user.LookupId(strconv.Itoa(uid)); err == nil {
-					gid, _ = strconv.Atoi(u.Gid)
-				}
+// importLegacy copies the settings of the unprivileged daemon on the first elevated start.
+func importLegacy(from, to string) {
+	marker := filepath.Join(to, ".imported")
+	if _, err := os.Stat(marker); err == nil || from == "" {
+		return
+	}
+	names := []string{"settings.json", "tgws_secret", "paused_services.json"}
+	if entries, err := os.ReadDir(filepath.Join(from, "profiles")); err == nil {
+		_ = os.MkdirAll(filepath.Join(to, "profiles"), 0o700)
+		for _, e := range entries {
+			if strings.HasSuffix(e.Name(), ".conf") {
+				names = append(names, filepath.Join("profiles", e.Name()))
 			}
-			_ = os.Chown(path, uid, gid)
-			return
 		}
 	}
+	for _, n := range names {
+		if data, err := readUserFile(filepath.Join(from, n)); err == nil {
+			_ = os.WriteFile(filepath.Join(to, n), data, 0o600)
+		}
+	}
+	_ = os.WriteFile(marker, nil, 0o600)
 }
 
 func settingsPath() (string, error) {
@@ -210,7 +221,6 @@ func profilesDir() (string, error) {
 	if err := os.MkdirAll(p, 0o700); err != nil {
 		return "", err
 	}
-	chownToInvoker(p)
 	return p, nil
 }
 
@@ -240,7 +250,6 @@ func saveSettings(s Settings) error {
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		return err
 	}
-	chownToInvoker(path)
 	return nil
 }
 
@@ -314,7 +323,6 @@ func saveProfile(name, confText string) (string, error) {
 	if err := os.WriteFile(path, []byte(confText), 0o600); err != nil {
 		return "", err
 	}
-	chownToInvoker(path)
 	return clean, nil
 }
 
@@ -340,10 +348,9 @@ func exportProfile(name, destPath string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(destPath, []byte(txt), 0o600); err != nil {
+	if err := writeUserFile(destPath, []byte(txt)); err != nil {
 		return err
 	}
-	chownToInvoker(destPath)
 	return nil
 }
 
@@ -414,7 +421,6 @@ func savePausedServices(list []string) error {
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		return err
 	}
-	chownToInvoker(path)
 	return nil
 }
 
@@ -489,6 +495,11 @@ func importProfilesFromPath(src string) ([]string, error) {
 	if src == "" {
 		return nil, errors.New("путь к файлу не указан")
 	}
+	src, cleanup, err := privateCopy(src)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
 	if strings.HasSuffix(strings.ToLower(src), ".zip") {
 		listJSON, err := core.ListProfilesFromZip(src)
 		if err != nil {
@@ -586,12 +597,8 @@ func exportBackup(destPath string) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.Create(destPath)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	zw := zip.NewWriter(f)
+	var out bytes.Buffer
+	zw := zip.NewWriter(&out)
 	w, err := zw.Create("settings.json")
 	if err != nil {
 		return err
@@ -621,12 +628,16 @@ func exportBackup(destPath string) error {
 	if err := zw.Close(); err != nil {
 		return err
 	}
-	chownToInvoker(destPath)
-	return nil
+	return writeUserFile(destPath, out.Bytes())
 }
 
 func importBackup(srcPath string) (Settings, error) {
-	zr, err := zip.OpenReader(strings.TrimSpace(srcPath))
+	src, cleanup, err := privateCopy(strings.TrimSpace(srcPath))
+	if err != nil {
+		return Settings{}, err
+	}
+	defer cleanup()
+	zr, err := zip.OpenReader(src)
 	if err != nil {
 		return Settings{}, err
 	}
@@ -785,4 +796,23 @@ func (s Settings) preferredAiDNS() string {
 		return s.AiDnsProvider
 	}
 	return ""
+}
+
+// privateCopy fetches a client's file with the client's rights and keeps its base name.
+func privateCopy(src string) (string, func(), error) {
+	data, err := readUserFile(src)
+	if err != nil {
+		return "", nil, err
+	}
+	dir, err := os.MkdirTemp("", "bypass-import-*")
+	if err != nil {
+		return "", nil, err
+	}
+	cleanup := func() { _ = os.RemoveAll(dir) }
+	path := filepath.Join(dir, filepath.Base(src))
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	return path, cleanup, nil
 }

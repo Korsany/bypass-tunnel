@@ -1,12 +1,41 @@
 //! Self-updater for desktop builds (uses system curl/tar, zero extra crates).
+use sha2::{Digest, Sha256};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
 use crate::ipc;
+
+const RELEASES: &str = "https://github.com/Korsany/bypass-tunnel/releases/download/";
+static EXPECTED: Mutex<String> = Mutex::new(String::new());
+
+/// SHA-256 of the release asset, as reported by the last update check.
+pub fn set_expected(sha256: &str) {
+    if let Ok(mut e) = EXPECTED.lock() {
+        *e = sha256.trim().to_ascii_lowercase();
+    }
+}
+
+/// Downloads and returns exactly the bytes that passed the check.
+fn fetch_verified(url: &str, dest: &Path) -> Result<Vec<u8>, String> {
+    let expected = EXPECTED.lock().map(|e| e.clone()).unwrap_or_default();
+    if !url.starts_with(RELEASES) || expected.len() != 64 {
+        return Err("Обновление не прошло проверку: нет SHA-256 или чужой адрес".into());
+    }
+    let _ = fs::remove_file(dest);
+    run_curl(url, dest)?;
+    let bytes = fs::read(dest).map_err(|e| e.to_string())?;
+    let actual: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+    if actual != expected {
+        let _ = fs::remove_file(dest);
+        return Err("SHA-256 не совпал, обновление отменено".into());
+    }
+    Ok(bytes)
+}
 
 /// Removes leftover `<exe>.old` created by a previous Windows self-update.
 pub fn cleanup_old_binary() {
@@ -57,8 +86,7 @@ pub fn download_and_apply(asset_url: &str) -> Result<(), String> {
     }
     let exe = env::current_exe().map_err(|e| e.to_string())?;
     let tmp = env::temp_dir().join("bypass-tunnel-update.exe");
-    let _ = fs::remove_file(&tmp);
-    run_curl(asset_url, &tmp)?;
+    let bytes = fetch_verified(asset_url, &tmp)?;
 
     // Stop daemon cleanly so embedded bypassd.exe can be updated on next launch.
     let _ = ipc::call(ipc::Request { cmd: "quit".into(), ..Default::default() });
@@ -67,7 +95,7 @@ pub fn download_and_apply(asset_url: &str) -> Result<(), String> {
     let backup = old_path(&exe);
     let _ = fs::remove_file(&backup);
     fs::rename(&exe, &backup).map_err(|e| format!("Не удалось переименовать текущий exe: {e}"))?;
-    if let Err(e) = fs::copy(&tmp, &exe) {
+    if let Err(e) = fs::write(&exe, &bytes) {
         let _ = fs::rename(&backup, &exe);
         return Err(format!("Не удалось записать новый exe: {e}"));
     }
@@ -87,9 +115,9 @@ pub fn download_and_apply(asset_url: &str) -> Result<(), String> {
     let exe = env::current_exe().map_err(|e| e.to_string())?;
     let exe_dir = exe.parent().ok_or("Не найден каталог программы")?.to_path_buf();
     let stage = exe_dir.join(".bypass-gui.new");
-    let _ = fs::remove_file(&stage);
 
-    run_curl(asset_url, &stage)?;
+    let bytes = fetch_verified(asset_url, &stage)?;
+    fs::write(&stage, &bytes).map_err(|e| e.to_string())?;
     {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&stage, fs::Permissions::from_mode(0o755))

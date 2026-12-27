@@ -330,6 +330,7 @@ fn apply_update_data(app: &App, d: &serde_json::Value) {
     let current = d.get("current").and_then(|x| x.as_str()).unwrap_or("");
     let url = d.get("url").and_then(|x| x.as_str()).unwrap_or("");
     let asset_url = d.get("asset_url").and_then(|x| x.as_str()).unwrap_or("");
+    updater::set_expected(d.get("asset_sha256").and_then(|x| x.as_str()).unwrap_or(""));
     app.set_update_available(avail);
     app.set_update_url(url.into());
     app.set_update_asset_url(asset_url.into());

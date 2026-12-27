@@ -22,7 +22,9 @@ type UpdateInfo struct {
 	AssetName string `json:"asset_name,omitempty"`
 	AssetURL  string `json:"asset_url,omitempty"`
 	AssetSize int64  `json:"asset_size,omitempty"`
-	Notes     string `json:"notes,omitempty"`
+	// AssetSHA256 is the digest GitHub publishes for the asset.
+	AssetSHA256 string `json:"asset_sha256,omitempty"`
+	Notes       string `json:"notes,omitempty"`
 }
 
 func parseVersionParts(v string) []int {
@@ -71,6 +73,7 @@ type ghAsset struct {
 	Name               string `json:"name"`
 	BrowserDownloadURL string `json:"browser_download_url"`
 	Size               int64  `json:"size"`
+	Digest             string `json:"digest"`
 }
 
 func pickDesktopAsset(assets []ghAsset) (name, url string, size int64) {
@@ -126,13 +129,23 @@ func checkLatestRelease(currentVersion string) (UpdateInfo, error) {
 	}
 	assetName, assetURL, assetSize := pickDesktopAsset(gh.Assets)
 	return UpdateInfo{
-		Available: latest != "" && compareVersions(latest, current) > 0,
-		Current:   current,
-		Latest:    latest,
-		URL:       gh.HTMLURL,
-		AssetName: assetName,
-		AssetURL:  assetURL,
-		AssetSize: assetSize,
-		Notes:     notes,
+		Available:   latest != "" && compareVersions(latest, current) > 0,
+		Current:     current,
+		Latest:      latest,
+		URL:         gh.HTMLURL,
+		AssetName:   assetName,
+		AssetURL:    assetURL,
+		AssetSize:   assetSize,
+		AssetSHA256: assetDigest(gh.Assets, assetName),
+		Notes:       notes,
 	}, nil
+}
+
+func assetDigest(assets []ghAsset, name string) string {
+	for _, a := range assets {
+		if sum, ok := strings.CutPrefix(a.Digest, "sha256:"); ok && a.Name == name {
+			return sum
+		}
+	}
+	return ""
 }

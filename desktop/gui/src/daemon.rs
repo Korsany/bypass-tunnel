@@ -10,47 +10,29 @@ use crate::ipc;
 
 static OWNED_CHILD: Mutex<Option<Child>> = Mutex::new(None);
 
+// The GUI runs elevated on Windows, so the daemon it starts lives in Program Files, where
+// unprivileged programs cannot replace it. There is deliberately no user-folder fallback.
 #[cfg(all(windows, feature = "embed-windows"))]
 fn extract_embedded_windows_daemon() -> Option<PathBuf> {
     const BYPASSD_BYTES: &[u8] = include_bytes!("../../../dist/windows/bypassd.exe");
     const WINTUN_BYTES: &[u8] = include_bytes!("../../../dist/windows/wintun.dll");
 
-    fn fnv1a_pair(a: &[u8], b: &[u8]) -> u64 {
-        let mut h: u64 = 0xcbf29ce484222325;
-        for byte in a.iter().chain(b.iter()) {
-            h ^= *byte as u64;
-            h = h.wrapping_mul(0x100000001b3);
-        }
-        h
-    }
-
-    let base = env::var_os("LOCALAPPDATA")
-        .or_else(|| env::var_os("APPDATA"))
-        .map(PathBuf::from)?;
-    let dir = base.join("bypass-tunnel").join("bin");
-    let _ = std::fs::create_dir_all(&dir);
-
+    let dir = PathBuf::from(env::var_os("ProgramFiles")?).join("BypassTunnel").join("bin");
+    std::fs::create_dir_all(&dir).ok()?;
     let daemon_path = dir.join("bypassd.exe");
-    let wintun_path = dir.join("wintun.dll");
-    let stamp_path = dir.join("bundle.id");
-    let expected = format!("{:016x}", fnv1a_pair(BYPASSD_BYTES, WINTUN_BYTES));
-
-    let up_to_date = std::fs::read_to_string(&stamp_path)
-        .map(|s| s.trim() == expected)
-        .unwrap_or(false)
-        && daemon_path.is_file()
-        && wintun_path.is_file();
-
-    if !up_to_date {
-        // Best-effort quit of a running old daemon before overwriting bypassd.exe.
+    let files = [(dir.join("wintun.dll"), WINTUN_BYTES), (daemon_path.clone(), BYPASSD_BYTES)];
+    let current = |p: &PathBuf, b: &[u8]| std::fs::read(p).map(|have| have == b).unwrap_or(false);
+    if !files.iter().all(|(p, b)| current(p, b)) {
+        // A running old daemon holds the file open.
         let _ = ipc::call(ipc::Request { cmd: "quit".into(), ..Default::default() });
         thread::sleep(Duration::from_millis(200));
-        let _ = std::fs::write(&wintun_path, WINTUN_BYTES);
-        let _ = std::fs::write(&daemon_path, BYPASSD_BYTES);
-        let _ = std::fs::write(&stamp_path, &expected);
+        for (p, b) in &files {
+            if !current(p, b) {
+                std::fs::write(p, b).ok()?;
+            }
+        }
     }
-
-    daemon_path.is_file().then_some(daemon_path)
+    Some(daemon_path)
 }
 
 #[cfg(all(target_os = "linux", feature = "embed-linux"))]
@@ -94,9 +76,7 @@ fn extract_embedded_linux_daemon() -> Option<PathBuf> {
 
 fn find_bypassd() -> Option<PathBuf> {
     #[cfg(all(windows, feature = "embed-windows"))]
-    if let Some(p) = extract_embedded_windows_daemon() {
-        return Some(p);
-    }
+    return extract_embedded_windows_daemon();
 
     #[cfg(all(target_os = "linux", feature = "embed-linux"))]
     if let Some(p) = extract_embedded_linux_daemon() {
@@ -116,22 +96,6 @@ fn find_bypassd() -> Option<PathBuf> {
                 if c.is_file() {
                     return Some(c.canonicalize().unwrap_or(c));
                 }
-            }
-        }
-    }
-    if let Ok(cwd) = env::current_dir() {
-        for c in [cwd.join(bin), cwd.join("core").join(bin), cwd.join("../../core").join(bin)] {
-            if c.is_file() {
-                return Some(c.canonicalize().unwrap_or(c));
-            }
-        }
-    }
-    // Check PATH
-    if let Some(paths) = env::var_os("PATH") {
-        for dir in env::split_paths(&paths) {
-            let p = dir.join(bin);
-            if p.is_file() {
-                return Some(p);
             }
         }
     }
@@ -197,13 +161,47 @@ pub fn ensure_running() -> Result<(), String> {
     }
 }
 
+/// The only binary that is ever run as root. Only root can change it.
+const ROOT_DIR: &str = "/usr/local/lib/bypass-tunnel";
+
+/// Installs (if outdated) and starts the daemon in one pkexec call. The new binary goes from
+/// this process's memory through a pipe, so no user-writable file is ever executed as root.
+#[cfg_attr(not(feature = "embed-linux"), allow(dead_code))]
+const INSTALL: &str = r#"set -eu
+umask 022
+d=/usr/local/lib/bypass-tunnel
+mkdir -p "$d"
+t=$(mktemp "$d/.new.XXXXXX")
+cat > "$t"
+chmod 755 "$t"
+mv -f "$t" "$d/bypassd"
+exec "$d/bypassd" serve"#;
+
+fn root_command() -> Result<(Command, Option<&'static [u8]>), String> {
+    let installed = PathBuf::from(ROOT_DIR).join("bypassd");
+    #[cfg(all(target_os = "linux", feature = "embed-linux"))]
+    {
+        const BYPASSD_BYTES: &[u8] = include_bytes!("../../../core/bypassd");
+        if std::fs::read(&installed).map(|have| have != BYPASSD_BYTES).unwrap_or(true) {
+            let mut cmd = Command::new("pkexec");
+            cmd.args(["/bin/sh", "-c", INSTALL]).stdin(Stdio::piped());
+            return Ok((cmd, Some(BYPASSD_BYTES)));
+        }
+    }
+    if !installed.is_file() {
+        return Err(format!("Установи демон: sudo install -Dm755 core/bypassd {ROOT_DIR}/bypassd"));
+    }
+    let mut cmd = Command::new("pkexec");
+    cmd.arg(installed).arg("serve").stdin(Stdio::null());
+    Ok((cmd, None))
+}
+
 /// Restarts the daemon with root privileges via pkexec on Linux so TUN and root service stop work.
 pub fn restart_elevated() -> Result<(), String> {
     if cfg!(windows) {
-        return Err("На Windows запусти bypassd.exe serve от администратора".into());
+        return Err("На Windows запусти программу от администратора".into());
     }
-    let bin = find_bypassd().ok_or("Не найден бинарник bypassd")?;
-    let cfg_dir = config_dir_string().unwrap_or_default();
+    let (mut cmd, payload) = root_command()?;
 
     // Ask existing unprivileged daemon to quit cleanly so the port frees up.
     let _ = ipc::call(ipc::Request { cmd: "quit".into(), ..Default::default() });
@@ -212,26 +210,23 @@ pub fn restart_elevated() -> Result<(), String> {
             let _ = c.wait();
         }
     }
-    // Give the socket a brief moment to close.
     thread::sleep(Duration::from_millis(180));
 
-    let mut cmd = Command::new("pkexec");
-    if !cfg_dir.is_empty() {
-        cmd.arg("env").arg(format!("BYPASS_CONFIG_DIR={cfg_dir}"));
-    }
-    cmd.arg(&bin)
-        .arg("serve")
-        .stdin(Stdio::null())
+    let mut child = cmd
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
-
-    let _child = cmd.spawn().map_err(|e| format!("Не удалось запустить pkexec: {e}"))?;
-    // Do not store elevated child in OWNED_CHILD so closing GUI doesn't kill the user's tunnel abruptly.
-    // Wait longer because the user needs time to enter the password.
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Не удалось запустить pkexec: {e}"))?;
+    if let (Some(bytes), Some(mut pipe)) = (payload, child.stdin.take()) {
+        // A thread, because the pipe fills up while the password prompt is open.
+        thread::spawn(move || {
+            let _ = std::io::Write::write_all(&mut pipe, bytes);
+        });
+    }
+    // Not stored in OWNED_CHILD: closing the GUI must not kill the tunnel.
     if wait_ready(Duration::from_secs(45)) {
         Ok(())
     } else {
-        // Fallback: bring back unprivileged daemon so the app stays usable.
         let _ = ensure_running();
         Err("Права root не получены (pkexec отменён или таймаут)".into())
     }

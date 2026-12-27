@@ -36,3 +36,13 @@ TCP `127.0.0.1:47811`, одна строка JSON на запрос и на от
   с `IP_UNICAST_IF`.
 - Linux без systemd-resolved: если DNS в локальной сети, он идёт мимо туннеля.
 - Смены сети на лету: после перехода на другой адаптер переподключитесь.
+
+## Права и обновления
+
+- От root на Linux запускается только `/usr/local/lib/bypass-tunnel/bypassd`. Сборка с
+  `--features embed-linux` ставит его сама; иначе:
+  `sudo install -Dm755 core/bypassd /usr/local/lib/bypass-tunnel/bypassd`.
+- Root-демон хранит настройки в `/var/lib/bypass-tunnel/<uid>` и при первом запуске
+  копирует туда пользовательские. На Windows это `Program Files\BypassTunnel\data`.
+- Файлы по путям от клиента root-демон читает и пишет с правами пользователя.
+- Обновление ставится только из релизов проекта и только при совпадении SHA-256.

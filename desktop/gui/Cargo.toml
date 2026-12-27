@@ -10,6 +10,7 @@ embed-windows = []
 embed-linux = []
 
 [dependencies]
+sha2 = "0.10"
 # CPU renderer only: no GPU, OpenGL or browser needed.
 slint = { version = "1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software"] }
 serde = { version = "1", features = ["derive"] }
