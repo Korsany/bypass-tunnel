@@ -112,6 +112,7 @@ func probeHostPing(host string, protector core.Protector) int {
 		args = append(args, host)
 		cmd = exec.Command("ping", args...)
 	}
+	hideWindow(cmd)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out

@@ -43,6 +43,7 @@ export component App inherits Window {
     // Updates
     in property <bool> update-available;
     in property <string> update-url;
+    in property <string> update-asset-url;
     in property <string> update-text: "Проверка обновлений с GitHub Releases.";
 
     // Settings (synced with bypassd settings.json)
@@ -140,6 +141,7 @@ export component App inherits Window {
     callback stop-all-conflicts;
     callback restore-conflicts;
     callback check-update;
+    callback apply-update;
     callback toggle-flow-log(bool);
     callback refresh-flow-log;
     callback clear-flow-log;
@@ -1008,9 +1010,14 @@ export component App inherits Window {
                                 enabled: !root.busy;
                                 clicked => { root.check-update(); }
                             }
-                            if root.update-available && root.update-url != "": Pill {
-                                title: "Открыть релиз";
+                            if root.update-available && root.update-asset-url != "": Pill {
+                                title: "Обновить сейчас";
                                 primary: true;
+                                enabled: !root.busy;
+                                clicked => { root.apply-update(); }
+                            }
+                            if root.update-available && root.update-url != "": OutlinedPill {
+                                title: "Открыть релиз";
                                 clicked => { root.open-url(root.update-url); }
                             }
                         }

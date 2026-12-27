@@ -97,13 +97,6 @@ type daemon struct {
 	lastNetKey string
 }
 
-func isElevated() bool {
-	if runtime.GOOS == "windows" {
-		return false
-	}
-	return os.Geteuid() == 0
-}
-
 func (d *daemon) syncStatus() {
 	d.status.Elevated = isElevated()
 	d.status.Version = appVersion

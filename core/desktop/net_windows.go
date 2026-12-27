@@ -5,6 +5,7 @@ import (
 	"math/bits"
 	"os/exec"
 	"strings"
+	"syscall"
 
 	"bypass-tunnel/core"
 	"golang.org/x/sys/windows"
@@ -41,7 +42,12 @@ func newProtector() (core.Protector, error) {
 func BypassMark() int { return 0 }
 
 func netsh(args ...string) error {
-	out, err := exec.Command("netsh", append([]string{"interface"}, args...)...).CombinedOutput()
+	cmd := exec.Command("netsh", append([]string{"interface"}, args...)...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		HideWindow:    true,
+		CreationFlags: 0x08000000, // CREATE_NO_WINDOW
+	}
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("netsh %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}

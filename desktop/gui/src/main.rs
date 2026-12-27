@@ -7,6 +7,7 @@ mod ipc;
 mod puzzle;
 mod system;
 mod tray;
+mod updater;
 
 use slint::{ModelRc, VecModel};
 use std::cell::RefCell;
@@ -323,20 +324,61 @@ fn format_ai_probe(v: &serde_json::Value) -> String {
     lines.join("\n")
 }
 
+fn apply_update_data(app: &App, d: &serde_json::Value) {
+    let avail = d.get("available").and_then(|x| x.as_bool()).unwrap_or(false);
+    let latest = d.get("latest").and_then(|x| x.as_str()).unwrap_or("");
+    let current = d.get("current").and_then(|x| x.as_str()).unwrap_or("");
+    let url = d.get("url").and_then(|x| x.as_str()).unwrap_or("");
+    let asset_url = d.get("asset_url").and_then(|x| x.as_str()).unwrap_or("");
+    app.set_update_available(avail);
+    app.set_update_url(url.into());
+    app.set_update_asset_url(asset_url.into());
+    if avail {
+        app.set_update_text(format!("Доступна v{latest} (установлена v{current})").into());
+    } else if !current.is_empty() {
+        app.set_update_text(format!("Актуальная версия: v{current}").into());
+    }
+}
+
 fn main() -> Result<(), slint::PlatformError> {
+    updater::cleanup_old_binary();
     let app = App::new()?;
 
-    // Auto-start bypassd and fetch initial status + presets off the UI thread.
+    // Auto-start bypassd (and immediately elevate on Linux via pkexec if not root yet).
     app.set_busy(true);
     app.set_status_detail("Запускаю фоновый движок bypassd…".into());
     {
         let weak = app.as_weak();
         std::thread::spawn(move || {
             let boot = daemon::ensure_running();
-            let status_res = boot.and_then(|_| ipc::call(ipc::Request { cmd: "status".into(), ..Default::default() }));
+            #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+            let mut status_res = boot.and_then(|_| ipc::call(ipc::Request { cmd: "status".into(), ..Default::default() }));
+            #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+            let mut elev_note: Option<String> = None;
+            #[cfg(target_os = "linux")]
+            if let Ok(ref r) = status_res {
+                if !r.status.elevated {
+                    let _ = weak.upgrade_in_event_loop(|app| {
+                        app.set_status_detail("Запрашиваю права root через pkexec…".into());
+                    });
+                    match daemon::restart_elevated() {
+                        Ok(()) => {
+                            status_res = ipc::call(ipc::Request { cmd: "status".into(), ..Default::default() });
+                        }
+                        Err(e) => {
+                            elev_note = Some(e);
+                            status_res = ipc::call(ipc::Request { cmd: "status".into(), ..Default::default() });
+                        }
+                    }
+                }
+            }
             let presets_res = ipc::call(ipc::Request { cmd: "dpi_presets".into(), ..Default::default() });
+            let weak_upd = weak.clone();
             let _ = weak.upgrade_in_event_loop(move |app| {
                 apply_response(&app, status_res, true);
+                if let Some(msg) = elev_note {
+                    app.set_toast_text(msg.into());
+                }
                 if let Ok(pr) = presets_res {
                     if let Some(val) = pr.data {
                         if let Ok(list) = serde_json::from_value::<Vec<ipc::DpiPreset>>(val) {
@@ -354,6 +396,16 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 }
             });
+            // Non-blocking background update check (never stalls startup).
+            if let Ok(upd) = ipc::call(ipc::Request { cmd: "check_update".into(), ..Default::default() }) {
+                if upd.ok {
+                    if let Some(d) = upd.data {
+                        let _ = weak_upd.upgrade_in_event_loop(move |app| {
+                            apply_update_data(&app, &d);
+                        });
+                    }
+                }
+            }
         });
     }
 
@@ -772,7 +824,7 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Updates check (GitHub Releases)
+    // Updates check & self-update (GitHub Releases)
     {
         let weak = app.as_weak();
         app.on_check_update(move || {
@@ -783,17 +835,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 match r {
                     Ok(resp) if resp.ok => {
                         if let Some(d) = resp.data {
-                            let avail = d.get("available").and_then(|x| x.as_bool()).unwrap_or(false);
-                            let latest = d.get("latest").and_then(|x| x.as_str()).unwrap_or("");
-                            let current = d.get("current").and_then(|x| x.as_str()).unwrap_or("");
-                            let url = d.get("url").and_then(|x| x.as_str()).unwrap_or("");
-                            app.set_update_available(avail);
-                            app.set_update_url(url.into());
-                            if avail {
-                                app.set_update_text(format!("Доступна v{latest} (установлена v{current})").into());
-                            } else {
-                                app.set_update_text(format!("Актуальная версия: v{current}").into());
-                            }
+                            apply_update_data(app, &d);
                         }
                         if !resp.message.is_empty() {
                             app.set_toast_text(resp.message.into());
@@ -801,6 +843,36 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                     Ok(resp) => app.set_update_text(format!("Ошибка: {}", resp.error).into()),
                     Err(e) => app.set_update_text(e.into()),
+                }
+            });
+        });
+    }
+    {
+        let weak = app.as_weak();
+        app.on_apply_update(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let url = app.get_update_asset_url().to_string();
+            if url.trim().is_empty() {
+                app.set_update_text("Нет файла обновления для этой платформы".into());
+                return;
+            }
+            app.set_busy(true);
+            app.set_update_text("Скачиваю и устанавливаю обновление…".into());
+            let weak_cb = app.as_weak();
+            std::thread::spawn(move || {
+                match updater::download_and_apply(&url) {
+                    Ok(()) => {
+                        let _ = slint::invoke_from_event_loop(|| {
+                            let _ = slint::quit_event_loop();
+                        });
+                    }
+                    Err(e) => {
+                        let _ = weak_cb.upgrade_in_event_loop(move |app| {
+                            app.set_busy(false);
+                            app.set_update_text(format!("Ошибка: {e}").into());
+                            app.set_toast_text(e.into());
+                        });
+                    }
                 }
             });
         });

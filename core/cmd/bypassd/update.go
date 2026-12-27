@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -18,6 +19,9 @@ type UpdateInfo struct {
 	Current   string `json:"current"`
 	Latest    string `json:"latest"`
 	URL       string `json:"url"`
+	AssetName string `json:"asset_name,omitempty"`
+	AssetURL  string `json:"asset_url,omitempty"`
+	AssetSize int64  `json:"asset_size,omitempty"`
 	Notes     string `json:"notes,omitempty"`
 }
 
@@ -63,6 +67,29 @@ func compareVersions(a, b string) int {
 	return 0
 }
 
+type ghAsset struct {
+	Name               string `json:"name"`
+	BrowserDownloadURL string `json:"browser_download_url"`
+	Size               int64  `json:"size"`
+}
+
+func pickDesktopAsset(assets []ghAsset) (name, url string, size int64) {
+	for _, a := range assets {
+		low := strings.ToLower(a.Name)
+		switch runtime.GOOS {
+		case "windows":
+			if strings.Contains(low, "windows") && strings.HasSuffix(low, ".exe") {
+				return a.Name, a.BrowserDownloadURL, a.Size
+			}
+		case "linux":
+			if strings.Contains(low, "linux") && strings.HasSuffix(low, ".tar.gz") {
+				return a.Name, a.BrowserDownloadURL, a.Size
+			}
+		}
+	}
+	return "", "", 0
+}
+
 func checkLatestRelease(currentVersion string) (UpdateInfo, error) {
 	client := &http.Client{Timeout: 10 * time.Second}
 	req, err := http.NewRequest(http.MethodGet, latestReleaseURL, nil)
@@ -83,9 +110,10 @@ func checkLatestRelease(currentVersion string) (UpdateInfo, error) {
 	}
 
 	var gh struct {
-		TagName string `json:"tag_name"`
-		HTMLURL string `json:"html_url"`
-		Body    string `json:"body"`
+		TagName string    `json:"tag_name"`
+		HTMLURL string    `json:"html_url"`
+		Body    string    `json:"body"`
+		Assets  []ghAsset `json:"assets"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&gh); err != nil {
 		return UpdateInfo{}, err
@@ -96,11 +124,15 @@ func checkLatestRelease(currentVersion string) (UpdateInfo, error) {
 	if len(notes) > 600 {
 		notes = notes[:600] + "…"
 	}
+	assetName, assetURL, assetSize := pickDesktopAsset(gh.Assets)
 	return UpdateInfo{
 		Available: latest != "" && compareVersions(latest, current) > 0,
 		Current:   current,
 		Latest:    latest,
 		URL:       gh.HTMLURL,
+		AssetName: assetName,
+		AssetURL:  assetURL,
+		AssetSize: assetSize,
 		Notes:     notes,
 	}, nil
 }
