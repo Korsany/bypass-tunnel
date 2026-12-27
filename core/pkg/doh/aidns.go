@@ -190,6 +190,9 @@ func (s *AISwitcher) SelectBestProviderJSON(ctx context.Context, testDomain stri
 
 	var results []result
 	selected := ""
+	selectedIdx := -1
+	fallbackID := ""
+	fallbackIdx := -1
 	for i, p := range s.providers {
 		r := s.resolvers[i]
 		res := result{ID: p.ID, Endpoint: p.Endpoint}
@@ -216,17 +219,29 @@ func (s *AISwitcher) SelectBestProviderJSON(ctx context.Context, testDomain stri
 			continue
 		}
 		if probeErr != nil {
-			// DNS worked and no explicit region block detected -> still acceptable candidate if needed.
 			res.Error = probeErr.Error()
+			results = append(results, res)
+			if fallbackID == "" {
+				fallbackID = p.ID
+				fallbackIdx = i
+			}
+			continue
 		}
 		res.OK = true
 		results = append(results, res)
 		if selected == "" {
 			selected = p.ID
-			s.mu.Lock()
-			s.activeIdx = i
-			s.mu.Unlock()
+			selectedIdx = i
 		}
+	}
+	if selected == "" && fallbackID != "" {
+		selected = fallbackID
+		selectedIdx = fallbackIdx
+	}
+	if selectedIdx >= 0 {
+		s.mu.Lock()
+		s.activeIdx = selectedIdx
+		s.mu.Unlock()
 	}
 
 	payload := struct {

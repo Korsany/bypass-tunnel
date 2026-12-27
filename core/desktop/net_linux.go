@@ -29,6 +29,9 @@ func (marker) Protect(fd int) bool {
 
 func newProtector() (core.Protector, error) { return marker{}, nil }
 
+// BypassMark returns the SO_MARK value used to bypass the desktop TUN table.
+func BypassMark() int { return mark }
+
 func run(args string) error {
 	f := strings.Fields(args)
 	out, err := exec.Command(f[0], f[1:]...).CombinedOutput()
@@ -86,10 +89,46 @@ func setupRoutes(dev string) (func(), error) {
 	} {
 		_ = run(c)
 	}
+	var savedDefaultDNSLinks []string
 	// systemd-resolved, if present. Per-link settings vanish with the device.
 	if _, err := exec.LookPath("resolvectl"); err == nil {
+		// Find other links currently marked DefaultRoute: yes (e.g. enp42s0 pointing to 127.0.0.1:5335)
+		// so systemd-resolved routes ALL DNS queries exclusively through bypass0 (10.0.0.1).
+		if out, err := exec.Command("resolvectl", "status", "--no-pager").Output(); err == nil {
+			var curLink string
+			for _, line := range strings.Split(string(out), "\n") {
+				t := strings.TrimSpace(line)
+				if strings.HasPrefix(t, "Link ") {
+					curLink = ""
+					if l := strings.IndexByte(t, '('); l >= 0 {
+						if r := strings.IndexByte(t[l:], ')'); r > 1 {
+							name := t[l+1 : l+r]
+							if name != dev {
+								curLink = name
+							}
+						}
+					}
+				} else if curLink != "" && strings.HasPrefix(t, "Default Route:") && strings.Contains(t, "yes") {
+					savedDefaultDNSLinks = append(savedDefaultDNSLinks, curLink)
+					curLink = ""
+				}
+			}
+		}
+		for _, link := range savedDefaultDNSLinks {
+			_ = run("resolvectl default-route " + link + " no")
+		}
 		_ = run("resolvectl dns " + dev + " 10.0.0.1")
 		_ = run("resolvectl domain " + dev + " ~.")
+		_ = run("resolvectl default-route " + dev + " yes")
+		_ = run("resolvectl flush-caches")
 	}
-	return undo, nil
+	return func() {
+		for _, link := range savedDefaultDNSLinks {
+			_ = run("resolvectl default-route " + link + " yes")
+		}
+		if _, err := exec.LookPath("resolvectl"); err == nil {
+			_ = run("resolvectl flush-caches")
+		}
+		undo()
+	}, nil
 }

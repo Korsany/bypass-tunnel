@@ -37,6 +37,9 @@ func newProtector() (core.Protector, error) {
 	return pinned{index}, nil
 }
 
+// BypassMark returns 0 on Windows where routing bypass uses IP_UNICAST_IF.
+func BypassMark() int { return 0 }
+
 func netsh(args ...string) error {
 	out, err := exec.Command("netsh", append([]string{"interface"}, args...)...).CombinedOutput()
 	if err != nil {

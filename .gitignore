@@ -6,6 +6,9 @@
 *.a
 *.o
 build/
+dist/
+core/bypassd
+desktop/gui/target/
 .gradle/
 local.properties
 .idea/
@@ -14,6 +17,7 @@ local.properties
 # Secrets and user configs
 *.conf
 *.zip
+!core/cmd/bypassd/awg-configs-base.zip
 !examples/*.conf
 secrets.json
 telemetry.properties

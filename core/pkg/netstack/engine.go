@@ -570,7 +570,7 @@ func (e *Engine) serveDNS(clientConn *gonet.UDPConn, id stack.TransportEndpointI
 		}
 		e.dnsCache.ClearAIFailed(domain)
 		e.dnsCache.RecordDNSResponse(resp)
-		e.dnsCache.PutDNSResponse(query, resp, 60*time.Second)
+		e.dnsCache.PutDNSResponse(query, resp, 5*time.Minute)
 		e.logger.Add("dns", app, domain, "ai-dns", "ai-doh", "ai")
 		_ = clientConn.SetWriteDeadline(time.Now().Add(2 * time.Second))
 		_, _ = clientConn.Write(resp)
@@ -590,7 +590,7 @@ func (e *Engine) serveDNS(clientConn *gonet.UDPConn, id stack.TransportEndpointI
 		} else {
 			e.dnsCache.ClearSupercellFailed(domain)
 			e.dnsCache.RecordDNSResponse(resp)
-			e.dnsCache.PutDNSResponse(query, resp, 60*time.Second)
+			e.dnsCache.PutDNSResponse(query, resp, 5*time.Minute)
 			e.logger.Add("dns", app, domain, "nullsproxy", "supercell-doh", "supercell")
 			_ = clientConn.SetWriteDeadline(time.Now().Add(2 * time.Second))
 			_, _ = clientConn.Write(resp)
@@ -623,7 +623,7 @@ func (e *Engine) serveDNS(clientConn *gonet.UDPConn, id stack.TransportEndpointI
 	}
 
 	e.dnsCache.RecordDNSResponse(resp)
-	e.dnsCache.PutDNSResponse(query, resp, 60*time.Second)
+	e.dnsCache.PutDNSResponse(query, resp, 5*time.Minute)
 	e.logger.Add("dns", app, domain, upstreamAddr, route, reason)
 
 	_ = clientConn.SetWriteDeadline(time.Now().Add(2 * time.Second))

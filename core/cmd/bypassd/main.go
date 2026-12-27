@@ -4,9 +4,7 @@
 //
 //	bypassd serve
 //	bypassd ctl up [-tun] [-conf file.conf] [-dpi=false] [-tgws=false]
-//	bypassd ctl down | status | log | quit
-//	bypassd ctl scan
-//	bypassd ctl stop <id>
+//	bypassd ctl down | status | log | scan | stop <id> | quit
 //
 // Protocol (for GUI/TUI): one JSON Request line over 127.0.0.1:47811, one JSON Response line back.
 package main
@@ -26,7 +24,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -39,56 +36,267 @@ import (
 const addr = "127.0.0.1:47811"
 
 type Request struct {
-	Token string `json:"token"`
-	Cmd   string `json:"cmd"`
-	Tun   bool   `json:"tun,omitempty"`
-	DPI   bool   `json:"dpi,omitempty"`
-	TGWS  bool   `json:"tgws,omitempty"`
-	Conf  string `json:"conf,omitempty"` // AmneziaWG config text
-	ID    string `json:"id,omitempty"`   // conflict to stop
+	Token    string    `json:"token"`
+	Cmd      string    `json:"cmd"`
+	Tun      bool      `json:"tun,omitempty"`
+	DPI      bool      `json:"dpi,omitempty"`
+	TGWS     bool      `json:"tgws,omitempty"`
+	Force    bool      `json:"force,omitempty"`
+	Conf     string    `json:"conf,omitempty"`
+	ID       string    `json:"id,omitempty"`
+	Path     string    `json:"path,omitempty"`
+	Name     string    `json:"name,omitempty"`
+	Service  string    `json:"service,omitempty"`
+	Text     string    `json:"text,omitempty"`
+	Enabled  bool      `json:"enabled,omitempty"`
+	WarpType string    `json:"warp_type,omitempty"`
+	WarpDNS  string    `json:"warp_dns,omitempty"`
+	WarpIPv6 bool      `json:"warp_ipv6,omitempty"`
+	Settings *Settings `json:"settings,omitempty"`
 }
 
 type Status struct {
-	Running  bool   `json:"running"`
-	Tun      bool   `json:"tun"`
-	DPI      bool   `json:"dpi"`
-	TGWS     bool   `json:"tgws"`
-	AWG      bool   `json:"awg"`
-	DPIAddr  string `json:"dpi_addr,omitempty"`
-	TGWSLink string `json:"tgws_link,omitempty"`
+	Running        bool     `json:"running"`
+	Elevated       bool     `json:"elevated"`
+	Version        string   `json:"version"`
+	Tun            bool     `json:"tun"`
+	DPI            bool     `json:"dpi"`
+	TGWS           bool     `json:"tgws"`
+	AWG            bool     `json:"awg"`
+	DoH            bool     `json:"doh"`
+	DPIAddr        string   `json:"dpi_addr,omitempty"`
+	DPIPreset      string   `json:"dpi_preset,omitempty"`
+	TGWSLink       string   `json:"tgws_link,omitempty"`
+	AIDNS          string   `json:"ai_dns,omitempty"`
+	ProfileName    string   `json:"profile_name,omitempty"`
+	Endpoint       string   `json:"endpoint,omitempty"`
+	NetKey         string   `json:"net_key,omitempty"`
+	PausedServices []string `json:"paused_services,omitempty"`
+	EngineInfo     string   `json:"engine_info,omitempty"`
 }
 
 type Response struct {
-	OK     bool            `json:"ok"`
-	Error  string          `json:"error,omitempty"`
-	Status Status          `json:"status"`
-	Log    json.RawMessage `json:"log,omitempty"`
-	// Conflicts is set by "scan" and "stop".
-	Conflicts []desktop.Conflict `json:"conflicts,omitempty"`
+	OK             bool               `json:"ok"`
+	Error          string             `json:"error,omitempty"`
+	Message        string             `json:"message,omitempty"`
+	Status         Status             `json:"status"`
+	Settings       *Settings          `json:"settings,omitempty"`
+	Profiles       []ProfileMeta      `json:"profiles,omitempty"`
+	Text           string             `json:"text,omitempty"`
+	Log            json.RawMessage    `json:"log,omitempty"`
+	Data           json.RawMessage    `json:"data,omitempty"`
+	Conflicts      []desktop.Conflict `json:"conflicts,omitempty"`
+	PausedServices []string           `json:"paused_services,omitempty"`
 }
 
 type daemon struct {
-	mu     sync.Mutex
-	tun    *desktop.Tunnel
-	status Status
+	mu         sync.Mutex
+	tun        *desktop.Tunnel
+	settings   Settings
+	status     Status
+	lastNetKey string
 }
 
-func (d *daemon) down() {
+func isElevated() bool {
+	if runtime.GOOS == "windows" {
+		return false
+	}
+	return os.Geteuid() == 0
+}
+
+func (d *daemon) syncStatus() {
+	d.status.Elevated = isElevated()
+	d.status.Version = appVersion
+	d.status.DoH = core.IsDoHRunning()
+	d.status.DPI = core.IsDPIRunning()
+	if d.status.DPI {
+		d.status.DPIAddr = core.DPIListenAddr()
+		d.status.DPIPreset = core.DPIActivePreset()
+	} else {
+		d.status.DPIAddr = ""
+		d.status.DPIPreset = ""
+	}
+	d.status.TGWS = core.IsTGWSRunning()
+	if d.status.TGWS {
+		d.status.TGWSLink = core.TGWSProxyLink()
+	} else {
+		d.status.TGWSLink = ""
+	}
+	d.status.AWG = core.IsAWGRunning()
+	if d.status.AWG {
+		d.status.ProfileName = core.CurrentProfile()
+	}
+	d.status.AIDNS = core.ActiveAIDNSProvider()
+	d.status.NetKey = detectNetworkKey()
+	d.status.PausedServices = loadPausedServices()
+	d.status.EngineInfo = fmt.Sprintf(
+		"engine: Go + gVisor netstack + amneziawg-go/v3 + ciadpi v17.3\n"+
+			"mode:   %s\n"+
+			"router: %s\n"+
+			"awg:    %s\n"+
+			"doh:    %s\n"+
+			"tgws:   %s\n"+
+			"dpi:    %s\n"+
+			"ai_dns: %s\n"+
+			"net:    %s\n"+
+			"elevated: %v",
+		core.CurrentMode(),
+		onOff(core.IsRouterRunning()),
+		awgLabel(),
+		onOff(core.IsDoHRunning()),
+		onOff(core.IsTGWSRunning()),
+		dpiLabel(),
+		nonEmpty(core.ActiveAIDNSProvider(), "auto"),
+		d.status.NetKey,
+		d.status.Elevated,
+	)
+}
+
+func onOff(v bool) string {
+	if v {
+		return "up"
+	}
+	return "down"
+}
+
+func nonEmpty(v, fallback string) string {
+	if strings.TrimSpace(v) == "" {
+		return fallback
+	}
+	return v
+}
+
+func awgLabel() string {
+	if core.IsAWGRunning() {
+		return "up (" + core.CurrentProfile() + ")"
+	}
+	return "down"
+}
+
+func dpiLabel() string {
+	if core.IsDPIRunning() {
+		return "up (" + core.DPIActivePreset() + ")"
+	}
+	return "down"
+}
+
+func (d *daemon) applyPolicyLive() error {
+	polJSON, err := d.settings.buildPolicyJSON()
+	if err != nil {
+		return err
+	}
+	if err := core.SetPolicyJSON(polJSON); err != nil {
+		return err
+	}
+	core.SetAIConfig(d.settings.AiPlainFirst, d.settings.preferredAiDNS())
+	core.SetFlowLogEnabled(d.settings.FlowLogEnabled)
+	return nil
+}
+
+func (d *daemon) stopEngine() {
 	if d.tun != nil {
 		d.tun.Close()
 		d.tun = nil
 	}
-	core.Stop()
-	d.status = Status{}
+	_ = core.Stop()
+	d.status = Status{Elevated: isElevated(), Version: appVersion}
+}
+
+func restorePausedServices() (restored []string, failed []string, err error) {
+	paused := loadPausedServices()
+	if len(paused) == 0 {
+		return nil, nil, nil
+	}
+	var errs []error
+	for _, svc := range paused {
+		if rErr := desktop.Restore([]string{svc}); rErr != nil {
+			failed = append(failed, svc)
+			errs = append(errs, rErr)
+		} else {
+			restored = append(restored, svc)
+		}
+	}
+	_ = savePausedServices(failed)
+	return restored, failed, errors.Join(errs...)
+}
+
+func (d *daemon) down() {
+	d.stopEngine()
+	_, _, _ = restorePausedServices()
+}
+
+func pickFreeUDPAndTCP(preferred string) string {
+	if pc, err := net.ListenPacket("udp", preferred); err == nil {
+		_ = pc.Close()
+		if ln, err := net.Listen("tcp", preferred); err == nil {
+			_ = ln.Close()
+			return preferred
+		}
+	}
+	return "127.0.0.1:0"
+}
+
+func pickFreeTCP(preferred, fallback string) string {
+	cand := strings.TrimSpace(preferred)
+	if cand == "" {
+		cand = fallback
+	}
+	if ln, err := net.Listen("tcp", cand); err == nil {
+		_ = ln.Close()
+		return cand
+	}
+	host, _, err := net.SplitHostPort(cand)
+	if err != nil || host == "" {
+		host = "127.0.0.1"
+	}
+	if ln, err := net.Listen("tcp", net.JoinHostPort(host, "0")); err == nil {
+		addr := ln.Addr().String()
+		_ = ln.Close()
+		return addr
+	}
+	return cand
 }
 
 func (d *daemon) up(r Request) (err error) {
-	d.down()
-	if r.Conf != "" && !r.Tun {
-		return errors.New("AmneziaWG needs TUN mode")
+	d.stopEngine()
+	s := d.settings
+	if r.Settings != nil {
+		s = *r.Settings
+		normalizeSettings(&s)
+		d.settings = s
+		_ = saveSettings(s)
 	}
-	if !r.Tun && !r.DPI && !r.TGWS {
-		return errors.New("nothing to start")
+
+	netKey := detectNetworkKey()
+	if netKey != d.lastNetKey {
+		d.lastNetKey = netKey
+		if cached := strings.TrimSpace(s.DpiNetworkCache[netKey]); cached != "" && cached != s.DpiPresetOrArgs && r.Settings == nil {
+			s.DpiPresetOrArgs = cached
+			d.settings.DpiPresetOrArgs = cached
+			_ = saveSettings(d.settings)
+		}
+	}
+
+	useTun := r.Tun || s.EnableTun
+	useDPI := r.DPI || s.EnableDpi
+	useTGWS := r.TGWS || s.EnableTgws
+	confText := strings.TrimSpace(r.Conf)
+	profileName := ""
+	useAwgFromProfiles := confText == "" && s.EnableAwg && useTun
+	if useAwgFromProfiles && s.SelectedProfile != "" {
+		if raw, rErr := readProfile(s.SelectedProfile); rErr == nil {
+			confText = raw
+			profileName = s.SelectedProfile
+		}
+	}
+	if confText != "" {
+		useTun = true
+		if profileName == "" {
+			profileName = "desktop"
+		}
+	}
+	if !useTun && !useDPI && !useTGWS {
+		return errors.New("включите хотя бы один модуль (TUN, ciadpi или Telegram)")
 	}
 	defer func() {
 		if err != nil {
@@ -96,54 +304,169 @@ func (d *daemon) up(r Request) (err error) {
 		}
 	}()
 
-	// Resolve the endpoint before any route changes.
-	endpoint := ""
-	if r.Conf != "" {
+	if err = d.applyPolicyLive(); err != nil {
+		return err
+	}
+
+	// Auto-pause conflicting bypass/VPN services before opening TUN (restored automatically on down/quit).
+	if useTun && s.AutoPauseConflicts && isElevated() {
+		if stopped, _ := desktop.StopAll(); len(stopped) > 0 {
+			appendPausedServices(stopped)
+		}
+	}
+
+	type awgCandidate struct {
+		name     string
+		confText string
+		endpoint string
+	}
+	var candidates []awgCandidate
+	if confText != "" && !useAwgFromProfiles {
 		var info struct{ Endpoint string }
-		raw, err := core.ParseAwgConfigJSON("desktop", r.Conf)
-		if err != nil {
+		raw, pErr := core.ParseAwgConfigJSON(profileName, confText)
+		if pErr != nil {
+			return pErr
+		}
+		if err = json.Unmarshal([]byte(raw), &info); err != nil {
 			return err
 		}
-		if err := json.Unmarshal([]byte(raw), &info); err != nil {
-			return err
+		ep, rErr := core.ResolveEndpoint(info.Endpoint)
+		if rErr != nil {
+			return rErr
 		}
-		if endpoint, err = core.ResolveEndpoint(info.Endpoint); err != nil {
-			return err
+		candidates = append(candidates, awgCandidate{name: profileName, confText: confText, endpoint: ep})
+	} else if useAwgFromProfiles {
+		profiles := listProfiles()
+		if s.AwgAutoSelect && len(profiles) > 1 {
+			hasCached := false
+			for _, p := range profiles {
+				if p.PingMs > 0 {
+					hasCached = true
+					break
+				}
+			}
+			if !hasCached {
+				var prot core.Protector
+				if d.tun != nil {
+					prot = d.tun.Protector
+				}
+				profiles = measureProfilePings(profiles, false, prot)
+			}
+			profiles = sortProfilesByPing(profiles)
+		}
+		orderedNames := make([]string, 0, len(profiles)+1)
+		seen := map[string]struct{}{}
+		if s.SelectedProfile != "" {
+			orderedNames = append(orderedNames, s.SelectedProfile)
+			seen[s.SelectedProfile] = struct{}{}
+		}
+		if s.AwgAutoSelect {
+			for _, p := range profiles {
+				if p.PingMs < 0 {
+					continue
+				}
+				if _, ok := seen[p.Name]; ok {
+					continue
+				}
+				orderedNames = append(orderedNames, p.Name)
+				seen[p.Name] = struct{}{}
+				if len(orderedNames) >= 5 {
+					break
+				}
+			}
+		}
+		var lastErr error
+		for _, name := range orderedNames {
+			rawConf, rErr := readProfile(name)
+			if rErr != nil {
+				lastErr = rErr
+				continue
+			}
+			infoRaw, pErr := core.ParseAwgConfigJSON(name, rawConf)
+			if pErr != nil {
+				lastErr = pErr
+				continue
+			}
+			var info struct{ Endpoint string }
+			if err = json.Unmarshal([]byte(infoRaw), &info); err != nil {
+				lastErr = err
+				continue
+			}
+			ep, rErr := core.ResolveEndpoint(info.Endpoint)
+			if rErr != nil {
+				lastErr = rErr
+				continue
+			}
+			candidates = append(candidates, awgCandidate{name: name, confText: rawConf, endpoint: ep})
+		}
+		if len(candidates) == 0 && lastErr != nil {
+			return lastErr
 		}
 	}
 
 	var protector core.Protector
-	if r.Tun {
+	if useTun {
 		if d.tun, err = desktop.Open(); err != nil {
-			return fmt.Errorf("open TUN (run the daemon as root/administrator): %w", err)
+			return fmt.Errorf("не удалось открыть TUN (запусти с правами root/администратора): %w", err)
 		}
 		protector = d.tun.Protector
 		d.status.Tun = true
-		if _, err = core.StartDoH("127.0.0.1:5335", "", protector); err != nil {
+		if s.EnableDoh {
+			// Always bind to an ephemeral loopback port in TUN mode so systemd-resolved
+			// (which may point at 127.0.0.1:5335 from zapret/doh-resolver) cannot bypass
+			// 10.0.0.1 and the AI Smart DNS router.
+			if _, err = core.StartDoH("127.0.0.1:0", s.DohEndpoints, protector); err != nil {
+				return err
+			}
+		}
+	}
+	if useDPI && (!useTun || desktop.DPIInTunnel) {
+		dpiBind := pickFreeTCP(s.DpiAddr, "127.0.0.1:1080")
+		if err = core.StartDPI(dpiBind, s.DpiPresetOrArgs, os.TempDir(), protector); err != nil {
 			return err
 		}
 	}
-	if r.DPI && (!r.Tun || desktop.DPIInTunnel) {
-		if err = core.StartDPI("127.0.0.1:1080", "", os.TempDir(), protector); err != nil {
+	if useTGWS {
+		secret, sErr := tgwsSecret()
+		if sErr != nil {
+			return sErr
+		}
+		tgBind := pickFreeTCP(s.TgwsAddr, "127.0.0.1:1443")
+		if _, err = core.StartTGWS(tgBind, secret, s.TgwsCfWorkers, protector); err != nil {
 			return err
 		}
-		d.status.DPI, d.status.DPIAddr = true, "127.0.0.1:1080"
 	}
-	if r.TGWS {
-		secret, err := tgwsSecret()
-		if err != nil {
-			return err
+	if len(candidates) > 0 {
+		var awgErr error
+		connected := false
+		for idx, c := range candidates {
+			if startErr := core.StartAWGNetstack(c.name, c.confText, c.endpoint, protector); startErr != nil {
+				awgErr = startErr
+				continue
+			}
+			if s.AwgAutoSelect && len(candidates) > 1 {
+				if hErr := core.CheckAWGHealth(4500); hErr != nil {
+					awgErr = fmt.Errorf("%s: %w", c.name, hErr)
+					if idx < len(candidates)-1 {
+						continue
+					}
+				}
+			}
+			d.status.ProfileName = c.name
+			d.status.Endpoint = c.endpoint
+			if s.SelectedProfile != c.name {
+				d.settings.SelectedProfile = c.name
+				_ = saveSettings(d.settings)
+			}
+			connected = true
+			break
 		}
-		if d.status.TGWSLink, err = core.StartTGWS("127.0.0.1:1443", secret, "", protector); err != nil {
-			return err
+		if !connected {
+			if awgErr != nil {
+				return fmt.Errorf("не удалось подключить AmneziaWG: %w", awgErr)
+			}
+			return errors.New("не удалось подключить AmneziaWG")
 		}
-		d.status.TGWS = true
-	}
-	if r.Conf != "" {
-		if err = core.StartAWGNetstack("desktop", r.Conf, endpoint, protector); err != nil {
-			return err
-		}
-		d.status.AWG = true
 	}
 	if d.tun != nil {
 		if err = d.tun.Activate("1.1.1.1:53"); err != nil {
@@ -159,38 +482,391 @@ func (d *daemon) handle(r Request) Response {
 	defer d.mu.Unlock()
 	res := Response{OK: true}
 	switch r.Cmd {
+	case "status":
+		res.Settings = copySettings(d.settings)
+		res.Profiles = listProfiles()
+
 	case "up":
 		if err := d.up(r); err != nil {
 			res.OK, res.Error = false, err.Error()
 		}
+		res.Settings = copySettings(d.settings)
+
 	case "down", "quit":
 		d.down()
-	case "status":
+
+	case "save_settings":
+		if r.Settings == nil {
+			res.OK, res.Error = false, "missing settings"
+			break
+		}
+		s := *r.Settings
+		if len(s.DpiNetworkCache) == 0 && len(d.settings.DpiNetworkCache) > 0 {
+			s.DpiNetworkCache = copyStringMap(d.settings.DpiNetworkCache)
+		}
+		normalizeSettings(&s)
+		if s.DpiPresetOrArgs != d.settings.DpiPresetOrArgs {
+			s.DpiNetworkCache[detectNetworkKey()] = s.DpiPresetOrArgs
+		}
+		if err := saveSettings(s); err != nil {
+			res.OK, res.Error = false, err.Error()
+			break
+		}
+		d.settings = s
+		if err := d.applyPolicyLive(); err != nil {
+			res.OK, res.Error = false, err.Error()
+		}
+		res.Settings = copySettings(d.settings)
+		res.Message = "Настройки сохранены"
+
+	case "profiles_list":
+		res.Profiles = listProfiles()
+		res.Settings = copySettings(d.settings)
+
+	case "profiles_ping":
+		var prot core.Protector
+		if d.tun != nil {
+			prot = d.tun.Protector
+		}
+		profiles := measureProfilePings(listProfiles(), r.Force, prot)
+		profiles = sortProfilesByPing(profiles)
+		res.Profiles = profiles
+		reachable := 0
+		for _, p := range profiles {
+			if p.PingMs > 0 {
+				reachable++
+			}
+		}
+		res.Message = fmt.Sprintf("Пинг готов: %d/%d доступны", reachable, len(profiles))
+
+	case "profile_select":
+		d.settings.SelectedProfile = r.Name
+		_ = saveSettings(d.settings)
+		res.Settings = copySettings(d.settings)
+		res.Profiles = listProfiles()
+
+	case "profile_import":
+		names, err := importProfilesFromPath(r.Path)
+		if err != nil {
+			res.OK, res.Error = false, err.Error()
+			break
+		}
+		if len(names) > 0 && d.settings.SelectedProfile == "" {
+			d.settings.SelectedProfile = names[0]
+			_ = saveSettings(d.settings)
+		}
+		res.Message = fmt.Sprintf("Импортировано: %s", strings.Join(names, ", "))
+		res.Profiles = listProfiles()
+		res.Settings = copySettings(d.settings)
+
+	case "import_base_awg":
+		names, err := importBaseAwgProfiles()
+		if err != nil {
+			res.OK, res.Error = false, err.Error()
+			break
+		}
+		if d.settings.SelectedProfile == "" && len(names) > 0 {
+			d.settings.SelectedProfile = names[0]
+			_ = saveSettings(d.settings)
+		}
+		res.Message = fmt.Sprintf("Импортировано %d базовых профилей AWG", len(names))
+		res.Profiles = listProfiles()
+		res.Settings = copySettings(d.settings)
+
+	case "profile_read":
+		txt, err := readProfile(r.Name)
+		if err != nil {
+			res.OK, res.Error = false, err.Error()
+			break
+		}
+		res.Text = txt
+
+	case "profile_export":
+		if err := exportProfile(r.Name, r.Path); err != nil {
+			res.OK, res.Error = false, err.Error()
+			break
+		}
+		res.Message = "Экспортировано: " + r.Path
+
+	case "profile_save":
+		saved, err := saveProfile(r.Name, r.Text)
+		if err != nil {
+			res.OK, res.Error = false, err.Error()
+			break
+		}
+		d.settings.SelectedProfile = saved
+		_ = saveSettings(d.settings)
+		res.Message = "Профиль сохранён: " + saved
+		res.Profiles = listProfiles()
+		res.Settings = copySettings(d.settings)
+
+	case "profile_delete":
+		if err := deleteProfile(r.Name); err != nil {
+			res.OK, res.Error = false, err.Error()
+			break
+		}
+		if d.settings.SelectedProfile == r.Name {
+			d.settings.SelectedProfile = ""
+			if list := listProfiles(); len(list) > 0 {
+				d.settings.SelectedProfile = list[0].Name
+			}
+			_ = saveSettings(d.settings)
+		}
+		res.Profiles = listProfiles()
+		res.Settings = copySettings(d.settings)
+		res.Message = "Профиль удалён"
+
+	case "warp_generate":
+		pType := nonEmpty(r.WarpType, "awg2")
+		dns := nonEmpty(r.WarpDNS, "1111")
+		var prot core.Protector
+		if d.tun != nil {
+			prot = d.tun.Protector
+		}
+		raw, err := core.GenerateWarpConfigJSON(pType, dns, r.WarpIPv6, prot)
+		if err != nil {
+			res.OK, res.Error = false, err.Error()
+			break
+		}
+		var obj struct {
+			Name   string `json:"name"`
+			Config string `json:"config"`
+		}
+		if err := json.Unmarshal([]byte(raw), &obj); err != nil {
+			res.OK, res.Error = false, err.Error()
+			break
+		}
+		saved, err := saveProfile(obj.Name, obj.Config)
+		if err != nil {
+			res.OK, res.Error = false, err.Error()
+			break
+		}
+		d.settings.SelectedProfile = saved
+		d.settings.EnableAwg = true
+		_ = saveSettings(d.settings)
+		res.Message = "Создан профиль: " + saved
+		res.Profiles = listProfiles()
+		res.Settings = copySettings(d.settings)
+
+	case "probe":
+		socks := ""
+		if core.IsDPIRunning() {
+			socks = core.DPIListenAddr()
+		}
+		var prot core.Protector
+		if d.tun != nil {
+			prot = d.tun.Protector
+		}
+		raw, err := core.ProbeServicesJSON(socks, 4000, prot)
+		if err != nil {
+			res.OK, res.Error = false, err.Error()
+			break
+		}
+		res.Data = json.RawMessage(raw)
+
+	case "dpi_presets":
+		raw, err := core.DPIPresetsJSON()
+		if err != nil {
+			res.OK, res.Error = false, err.Error()
+			break
+		}
+		res.Data = json.RawMessage(raw)
+
+	case "dpi_autoselect":
+		svc := nonEmpty(r.Service, "all")
+		var prot core.Protector
+		if d.tun != nil {
+			prot = d.tun.Protector
+		}
+		netKey := detectNetworkKey()
+		if svc == "all" {
+			raw, err := core.AutoSelectDPIJSON(d.settings.DpiAddr, os.TempDir(), 4000, prot)
+			res.Data = json.RawMessage(raw)
+			var parsed struct {
+				Winner string `json:"winner"`
+			}
+			if json.Unmarshal([]byte(raw), &parsed) == nil && parsed.Winner != "" {
+				d.settings.DpiPresetOrArgs = parsed.Winner
+				d.settings.EnableDpi = true
+				if d.settings.DpiNetworkCache == nil {
+					d.settings.DpiNetworkCache = map[string]string{}
+				}
+				d.settings.DpiNetworkCache[netKey] = parsed.Winner
+				_ = saveSettings(d.settings)
+				res.Message = "Найдено и применено: " + parsed.Winner
+			} else if err != nil {
+				res.OK, res.Error = false, err.Error()
+			} else {
+				res.OK, res.Error = false, "рабочая стратегия не найдена"
+			}
+		} else {
+			raw := core.AutoSelectDPIForServiceJSON(svc, d.settings.DpiAddr, os.TempDir(), prot)
+			res.Data = json.RawMessage(raw)
+			var parsed struct {
+				OK     bool   `json:"ok"`
+				Preset string `json:"preset"`
+				Error  string `json:"error"`
+			}
+			if json.Unmarshal([]byte(raw), &parsed) == nil && parsed.OK && parsed.Preset != "" {
+				d.settings.DpiPresetOrArgs = parsed.Preset
+				d.settings.EnableDpi = true
+				if d.settings.DpiNetworkCache == nil {
+					d.settings.DpiNetworkCache = map[string]string{}
+				}
+				d.settings.DpiNetworkCache[netKey] = parsed.Preset
+				_ = saveSettings(d.settings)
+				res.Message = fmt.Sprintf("%s: применено %s", svc, parsed.Preset)
+			} else {
+				res.OK = false
+				res.Error = nonEmpty(parsed.Error, "не найдено")
+			}
+		}
+		res.Settings = copySettings(d.settings)
+
+	case "ai_best_dns":
+		var prot core.Protector
+		if d.tun != nil {
+			prot = d.tun.Protector
+		}
+		raw := core.SelectBestAIDNSJSON("chatgpt.com", prot)
+		res.Data = json.RawMessage(raw)
+		var parsed struct {
+			Active string `json:"active"`
+		}
+		if json.Unmarshal([]byte(raw), &parsed) == nil && parsed.Active != "" {
+			d.settings.AiDnsProvider = parsed.Active
+			if parsed.Active != "geohide" {
+				d.settings.AiPlainFirst = false
+			}
+			_ = saveSettings(d.settings)
+			core.ClearAIDNSCache()
+			core.SetAIConfig(d.settings.AiPlainFirst, d.settings.preferredAiDNS())
+			res.Message = "Активный Smart DNS: " + parsed.Active
+		}
+		res.Settings = copySettings(d.settings)
+
+	case "ai_clear_cache":
+		core.ClearAIDNSCache()
+		res.Message = "Кэш Smart DNS очищен"
+
+	case "log", "flow_log":
+		res.Log = json.RawMessage(core.GetFlowLogJSON())
+
+	case "flow_log_clear":
+		core.ClearFlowLog()
+		res.Log = json.RawMessage("[]")
+		res.Message = "Лог очищен"
+
+	case "flow_log_enable":
+		d.settings.FlowLogEnabled = r.Enabled
+		core.SetFlowLogEnabled(r.Enabled)
+		_ = saveSettings(d.settings)
+		res.Settings = copySettings(d.settings)
+
+	case "export_backup":
+		if err := exportBackup(r.Path); err != nil {
+			res.OK, res.Error = false, err.Error()
+		} else {
+			res.Message = "Бэкап сохранён: " + r.Path
+		}
+
+	case "import_backup":
+		s, err := importBackup(r.Path)
+		if err != nil {
+			res.OK, res.Error = false, err.Error()
+			break
+		}
+		d.settings = s
+		_ = d.applyPolicyLive()
+		res.Settings = copySettings(d.settings)
+		res.Profiles = listProfiles()
+		res.Message = "Бэкап импортирован"
+
+	case "check_update":
+		info, err := checkLatestRelease(appVersion)
+		if err != nil {
+			res.OK, res.Error = false, err.Error()
+			break
+		}
+		raw, err := json.Marshal(info)
+		if err != nil {
+			res.OK, res.Error = false, err.Error()
+			break
+		}
+		res.Data = json.RawMessage(raw)
+		if info.Available {
+			res.Message = "Доступно обновление: v" + info.Latest
+		} else {
+			res.Message = "Установлена актуальная версия: v" + info.Current
+		}
+
 	case "scan", "stop":
 		var stopErr, err error
 		if r.Cmd == "stop" {
-			stopErr = desktop.Stop(r.ID)
+			var stopped []string
+			stopped, stopErr = desktop.Stop(r.ID)
+			res.PausedServices = appendPausedServices(stopped)
+			if len(stopped) > 0 {
+				res.Message = fmt.Sprintf("Остановлено и запомнено: %d", len(stopped))
+			}
+		} else {
+			res.PausedServices = loadPausedServices()
 		}
 		res.Conflicts, err = desktop.Scan()
 		if err = errors.Join(stopErr, err); err != nil {
 			res.OK, res.Error = false, err.Error()
 		}
-	case "log":
-		res.Log = json.RawMessage(core.GetFlowLogJSON())
+
+	case "stop_all":
+		stopped, stopErr := desktop.StopAll()
+		res.PausedServices = appendPausedServices(stopped)
+		var scanErr error
+		res.Conflicts, scanErr = desktop.Scan()
+		if len(stopped) > 0 {
+			res.Message = fmt.Sprintf("Остановлено служб: %d (можно вернуть позже)", len(stopped))
+		} else {
+			res.Message = "Автопауза: активных конфликтов не найдено"
+		}
+		if err := errors.Join(stopErr, scanErr); err != nil {
+			res.OK, res.Error = false, err.Error()
+		}
+
+	case "restore_conflicts":
+		restored, failed, rErr := restorePausedServices()
+		res.PausedServices = failed
+		var scanErr error
+		res.Conflicts, scanErr = desktop.Scan()
+		if len(restored) > 0 {
+			res.Message = fmt.Sprintf("Возвращено служб: %d", len(restored))
+		} else if rErr == nil {
+			res.Message = "Нет приостановленных служб"
+		}
+		if err := errors.Join(rErr, scanErr); err != nil {
+			res.OK, res.Error = false, err.Error()
+		}
+
 	default:
 		res.OK, res.Error = false, "unknown command"
 	}
+	d.syncStatus()
 	res.Status = d.status
 	return res
 }
 
-func configDir() (string, error) {
-	base, err := os.UserConfigDir()
-	if err != nil {
-		return "", err
+func copyStringMap(in map[string]string) map[string]string {
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		out[k] = v
 	}
-	dir := filepath.Join(base, "bypass-tunnel")
-	return dir, os.MkdirAll(dir, 0o700)
+	return out
+}
+
+func copySettings(s Settings) *Settings {
+	cp := s
+	if s.DpiNetworkCache != nil {
+		cp.DpiNetworkCache = copyStringMap(s.DpiNetworkCache)
+	}
+	return &cp
 }
 
 func tgwsSecret() (string, error) {
@@ -203,7 +879,11 @@ func tgwsSecret() (string, error) {
 		return strings.TrimSpace(string(b)), nil
 	}
 	s := randomHex()
-	return s, os.WriteFile(path, []byte(s), 0o600)
+	if err := os.WriteFile(path, []byte(s), 0o600); err != nil {
+		return "", err
+	}
+	chownToInvoker(path)
+	return s, nil
 }
 
 func randomHex() string {
@@ -214,8 +894,6 @@ func randomHex() string {
 	return hex.EncodeToString(b)
 }
 
-// Token locations, shared with the GUI: BYPASS_TOKEN_FILE, else the root daemon's file in /run,
-// else the per-user file.
 const rootToken = "/run/bypass-tunnel.token"
 
 func userToken() (string, error) {
@@ -257,14 +935,19 @@ func serve() error {
 	if err := os.WriteFile(path, []byte(token), 0o600); err != nil {
 		return err
 	}
-	// Under sudo, let the invoking user's GUI read the token.
-	if uid, err := strconv.Atoi(os.Getenv("SUDO_UID")); err == nil {
-		gid, _ := strconv.Atoi(os.Getenv("SUDO_GID"))
-		_ = os.Chown(path, uid, gid)
-	}
+	chownToInvoker(path)
 
-	core.SetFlowLogEnabled(true)
-	d := &daemon{}
+	s := loadSettings()
+	if len(listProfiles()) == 0 {
+		if names, err := importBaseAwgProfiles(); err == nil && len(names) > 0 && s.SelectedProfile == "" {
+			s.SelectedProfile = names[0]
+			_ = saveSettings(s)
+		}
+	}
+	core.SetFlowLogEnabled(s.FlowLogEnabled)
+	d := &daemon{settings: s}
+	d.syncStatus()
+
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, os.Interrupt, syscall.SIGTERM)
 	go func() {
@@ -282,13 +965,13 @@ func serve() error {
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
-			return nil // closed by signal or quit
+			return nil
 		}
 		go func() {
 			defer conn.Close()
-			_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
+			_ = conn.SetDeadline(time.Now().Add(90 * time.Second))
 			var r Request
-			if json.NewDecoder(io.LimitReader(conn, 64<<10)).Decode(&r) != nil {
+			if json.NewDecoder(io.LimitReader(conn, 2<<20)).Decode(&r) != nil {
 				return
 			}
 			if subtle.ConstantTimeCompare([]byte(r.Token), []byte(token)) != 1 {
@@ -310,8 +993,8 @@ func ctl(args []string) error {
 	}
 	fs := flag.NewFlagSet("ctl", flag.ExitOnError)
 	tunMode := fs.Bool("tun", false, "route the whole system through TUN")
-	dpi := fs.Bool("dpi", true, "start ciadpi (SOCKS5 127.0.0.1:1080)")
-	tgws := fs.Bool("tgws", true, "start the Telegram proxy")
+	dpi := fs.Bool("dpi", false, "start ciadpi (SOCKS5 127.0.0.1:1080)")
+	tgws := fs.Bool("tgws", false, "start the Telegram proxy")
 	conf := fs.String("conf", "", "AmneziaWG .conf (implies -tun)")
 	_ = fs.Parse(args[1:])
 

@@ -1,154 +1,1326 @@
-import { AboutSlint, ScrollView } from "std-widgets.slint";
+import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Label, Card, ModuleRow, NavItem, Pill } from "widgets.slint";
+import {
+    Label, SectionTitle, Card, Badge, Pill, OutlinedPill, Chip,
+    SwitchRow, CheckRow, NavItem, TextField, TextArea,
+    HomeModuleCard, ModListItem
+} from "widgets.slint";
 
-export struct Conflict { id: string, name: string, details: string }
+export struct ConflictItem { id: string, name: string, details: string }
+export struct ProfileItem { name: string, endpoint: string, awg_version: string, mtu: int, ping_ms: int }
+export struct PresetItem { id: string, title: string, description: string, args: string }
+export struct PuzzleTile { n: bool, e: bool, s: bool, w: bool, lit: bool, blocked: bool, row: int, col: int, idx: int }
 
 export component App inherits Window {
     title: "Bypass Tunnel";
-    preferred-width: 820px;
-    preferred-height: 600px;
-    min-width: 560px;
-    min-height: 420px;
+    preferred-width: 1080px;
+    preferred-height: 740px;
+    min-width: 820px;
+    min-height: 560px;
     background: Theme.surface;
 
+    // Navigation: 0=Главная, 1=Модули, 2=Инструменты, 3=Лог, 4=FAQ, 5=О приложении, 6=Tunnel Puzzle
+    in-out property <int> page: 0;
+    // Active module in page 1: 0=AWG, 1=DoH+Supercell, 2=AI, 3=DPI, 4=Telegram, 5=Lists
+    in-out property <int> mod-tab: 0;
+
+    // Global runtime state
     in property <bool> running;
     in property <bool> busy;
+    in property <bool> elevated;
+    in property <string> app-version: "1.3.6";
     in property <string> status-text: "Отключено";
+    in property <string> status-detail: "Подключение не запущено";
+    in property <string> error-text;
+    in property <string> toast-text;
+    in property <string> engine-info: "Загрузка…";
     in property <string> tgws-link;
-    in-out property <bool> tun;
-    in-out property <bool> dpi: true;
-    in-out property <bool> tgws: true;
-    in-out property <string> conf-path;
-    in-out property <int> page: 0;
-    callback toggle;
-    in property <[Conflict]> conflicts;
-    in property <string> scan-text: "Ищет другие программы обхода и VPN.";
-    // Two taps to stop: the first one arms the button.
+    in property <string> active-ai-dns: "авто";
+    in property <string> active-dpi-preset: "";
+    in property <string> net-key: "default";
+    in property <string> probe-text;
+
+    // Updates
+    in property <bool> update-available;
+    in property <string> update-url;
+    in property <string> update-text: "Проверка обновлений с GitHub Releases.";
+
+    // Settings (synced with bypassd settings.json)
+    in-out property <string> routing-mode: "smart"; // "smart", "awg_all", "dpi_only"
+    in-out property <string> filter-mode: "blacklist"; // "blacklist", "whitelist"
+    in-out property <string> blacklist-domains: "*.ru, *.su, *.рф";
+    in-out property <string> whitelist-domains;
+    in-out property <bool> enable-tun: true;
+    in-out property <bool> enable-awg: true;
+    in-out property <bool> awg-auto-select: true;
+    in-out property <bool> auto-pause-conflicts: true;
+    in-out property <bool> enable-doh: true;
+    in-out property <string> doh-endpoints;
+    in-out property <bool> enable-supercell-dns: true;
+    in-out property <bool> enable-ai: true;
+    in-out property <bool> ai-svc-chatgpt: true;
+    in-out property <bool> ai-svc-claude: true;
+    in-out property <bool> ai-svc-gemini: true;
+    in-out property <bool> ai-svc-others: true;
+    in-out property <string> ai-custom-domains;
+    in-out property <string> ai-dns-mode: "auto";
+    in-out property <string> ai-dns-provider: "bezmezhau";
+    in-out property <bool> ai-plain-first: false;
+    in-out property <bool> ai-quic-drop: true;
+    in-out property <bool> ai-fallback-awg: true;
+    in-out property <bool> ai-route-awg: true;
+    in-out property <bool> enable-dpi: false;
+    in-out property <string> dpi-addr: "127.0.0.1:1080";
+    in-out property <string> dpi-preset: "fake_ttl4_s1";
+    in-out property <string> dpi-yt-domains;
+    in-out property <string> dpi-dc-domains;
+    in-out property <string> dpi-extra-domains;
+    in-out property <bool> enable-tgws: true;
+    in-out property <string> tgws-addr: "127.0.0.1:1443";
+    in-out property <string> tgws-cf-workers;
+    in-out property <string> selected-profile;
+    in-out property <bool> flow-log-enabled: true;
+
+    // Profile editor
+    in property <[ProfileItem]> profiles;
+    in-out property <string> edit-profile-name;
+    in-out property <string> edit-profile-conf;
+
+    // DPI presets + logs
+    in property <[PresetItem]> dpi-presets;
+    in property <string> dpi-auto-log: "Нажми «Автоподбор», чтобы проверить реальные потоки YT и Discord.";
+    in property <string> ai-probe-log;
+
+    // WARP generator options
+    in-out property <string> warp-type: "awg2";
+    in-out property <string> warp-dns: "1111";
+    in-out property <bool> warp-ipv6;
+    in property <string> warp-log;
+
+    // Conflicts
+    in property <[ConflictItem]> conflicts;
+    in property <int> paused-count;
+    in property <string> paused-text;
+    in property <string> scan-text: "Ищет другие программы обхода и VPN (включая user systemd службы).";
     in-out property <string> armed;
-    callback scan;
-    callback stop(string);
+
+    // Flow log
+    in property <string> flow-log-text: "Лог пуст. Нажми «Обновить» после открытия сайта/приложения.";
+
+    // Games (Tunnel Puzzle + Fruit Ninja)
+    in property <int> puzzle-size: 4;
+    in property <int> puzzle-level: 1;
+    in property <int> puzzle-tokens: 0;
+    in property <bool> puzzle-solved: false;
+    in property <[PuzzleTile]> puzzle-tiles;
+
+    // Callbacks
+    callback toggle-tunnel;
+    callback cycle-mode;
+    callback save-settings;
+    callback refresh-status;
+    callback elevate-daemon;
+    callback run-probe;
+    callback import-profile;
+    callback import-base-awg;
+    callback ping-profiles;
+    callback select-profile(string);
+    callback edit-profile(string);
+    callback export-profile(string);
+    callback save-profile;
+    callback delete-profile(string);
+    callback generate-warp;
+    callback dpi-autoselect(string);
+    callback ai-best-dns;
+    callback ai-clear-cache;
+    callback export-backup;
+    callback import-backup;
+    callback scan-conflicts;
+    callback stop-conflict(string);
+    callback stop-all-conflicts;
+    callback restore-conflicts;
+    callback check-update;
+    callback toggle-flow-log(bool);
+    callback refresh-flow-log;
+    callback clear-flow-log;
+    callback copy-text(string);
+    callback open-url(string);
+    callback copy-cf-worker;
+    callback open-fruit-ninja;
+    callback puzzle-tap(int);
+    callback puzzle-next;
+    callback puzzle-reset;
+
+    function mode-label(m: string) -> string {
+        if m == "awg_all" { return "AWG All"; }
+        if m == "dpi_only" { return "DPI Only"; }
+        return "Smart";
+    }
 
     HorizontalLayout {
-        padding: 12px;
-        spacing: 12px;
+        // Left Sidebar (matches mobile bottom nav + quick menu)
+        Rectangle {
+            width: 196px;
+            background: Theme.card;
+            border-width: 1px;
+            border-color: Theme.divider;
 
-        VerticalLayout {
-            width: 150px;
-            spacing: 6px;
-            alignment: start;
-            NavItem { title: "Главная"; active: root.page == 0; clicked => { root.page = 0; } }
-            NavItem { title: "Модули"; active: root.page == 1; clicked => { root.page = 1; } }
-            NavItem { title: "Инструменты"; active: root.page == 2; clicked => { root.page = 2; } }
+            VerticalLayout {
+                padding: 14px;
+                spacing: 6px;
+
+                Text {
+                    text: "Bypass Tunnel";
+                    color: Theme.text;
+                    font-size: 16px;
+                    font-weight: 700;
+                }
+                Text {
+                    text: "v" + root.app-version + (root.elevated ? " · root" : " · user") + (root.update-available ? " · ↑" : "");
+                    color: root.update-available ? #6ee7b7 : Theme.text2;
+                    font-size: 11px;
+                }
+
+                Rectangle { height: 12px; }
+
+                NavItem { title: "Главная"; active: root.page == 0; clicked => { root.page = 0; } }
+                NavItem { title: "Модули"; active: root.page == 1; clicked => { root.page = 1; } }
+                NavItem { title: "Инструменты"; active: root.page == 2; clicked => { root.page = 2; } }
+
+                Rectangle { vertical-stretch: 1; }
+
+                Rectangle { height: 1px; background: Theme.divider; }
+                Rectangle { height: 4px; }
+
+                NavItem {
+                    title: "Лог маршрутов";
+                    subtle: true;
+                    active: root.page == 3;
+                    clicked => { root.page = 3; root.refresh-flow-log(); }
+                }
+                NavItem {
+                    title: "Справка (FAQ)";
+                    subtle: true;
+                    active: root.page == 4;
+                    clicked => { root.page = 4; }
+                }
+                NavItem {
+                    title: "О приложении";
+                    subtle: true;
+                    active: root.page == 5;
+                    clicked => { root.page = 5; }
+                }
+            }
         }
 
-        if root.page == 0: VerticalLayout {
-            alignment: center;
-            spacing: 20px;
-            HorizontalLayout {
-                alignment: center;
-                Rectangle {
-                    width: 180px;
-                    height: 180px;
-                    border-radius: 90px;
-                    background: root.running ? Theme.light : Theme.card;
-                    opacity: root.busy ? 0.5 : 1;
-                    Label {
-                        text: root.running ? "ВЫКЛ" : "ВКЛ";
-                        color: root.running ? Theme.ink : Theme.text;
-                        font-size: 28px;
-                        horizontal-alignment: center;
+        // Main Content Area
+        VerticalLayout {
+            horizontal-stretch: 1;
+            padding: 20px;
+            spacing: 14px;
+
+            // Toast / status bar (compact, non-blocking)
+            if root.toast-text != "": Rectangle {
+                background: Theme.elevated;
+                border-radius: 12px;
+                border-width: 1px;
+                border-color: Theme.border;
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    Text {
+                        text: root.toast-text;
+                        color: Theme.text;
+                        font-size: 12px;
+                        horizontal-stretch: 1;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            // ================================================================
+            // PAGE 0: ГЛАВНАЯ (matches fragment_home.xml, widened for desktop)
+            // ================================================================
+            if root.page == 0: ScrollView {
+                VerticalLayout {
+                    alignment: start;
+                    spacing: 12px;
+
+                    // Header row
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Text {
+                            text: "Главная";
+                            color: Theme.text;
+                            font-size: 24px;
+                            font-weight: 700;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
+                        if !root.elevated: OutlinedPill {
+                            title: "Запустить root (TUN)";
+                            enabled: !root.busy;
+                            clicked => { root.elevate-daemon(); }
+                        }
+                        Pill {
+                            title: "Поддержать";
+                            clicked => { root.open-url("https://www.donationalerts.com/r/korsanys"); }
+                        }
+                        OutlinedPill {
+                            title: "Обновить";
+                            enabled: !root.busy;
+                            clicked => { root.refresh-status(); }
+                        }
+                    }
+
+                    // Light Matte Hero Card (#E2E2E2)
+                    Rectangle {
+                        background: Theme.light;
+                        border-radius: 20px;
+                        VerticalLayout {
+                            padding: 22px;
+                            spacing: 10px;
+
+                            HorizontalLayout {
+                                spacing: 10px;
+                                Rectangle {
+                                    width: 10px;
+                                    height: 10px;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: 5px;
+                                    background: root.running ? #2e7d32 : #8a8a8a;
+                                }
+                                Text {
+                                    text: root.status-text;
+                                    color: Theme.ink;
+                                    font-size: 22px;
+                                    font-weight: 700;
+                                    horizontal-stretch: 1;
+                                    vertical-alignment: center;
+                                }
+                                Rectangle {
+                                    height: 28px;
+                                    border-radius: 14px;
+                                    background: Theme.ink;
+                                    HorizontalLayout {
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        Text {
+                                            text: root.mode-label(root.routing-mode);
+                                            color: Theme.text;
+                                            font-size: 11px;
+                                            font-weight: 700;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.cycle-mode(); }
+                                    }
+                                }
+                            }
+
+                            Text {
+                                text: root.status-detail;
+                                color: Theme.light-muted;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                            }
+
+                            HorizontalLayout {
+                                spacing: 12px;
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    height: 50px;
+                                    border-radius: 14px;
+                                    background: Theme.ink;
+                                    opacity: root.busy ? 0.55 : 1;
+                                    Text {
+                                        text: root.busy ? "Выполняю…" : (root.running ? "Отключить" : "Подключить");
+                                        color: Theme.text;
+                                        font-size: 15px;
+                                        font-weight: 700;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                    TouchArea {
+                                        enabled: !root.busy;
+                                        mouse-cursor: pointer;
+                                        clicked => { root.toggle-tunnel(); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Profile picker + Quick actions row
+                    HorizontalLayout {
+                        spacing: 12px;
+                        Card {
+                            horizontal-stretch: 2;
+                            HorizontalLayout {
+                                spacing: 12px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 2px;
+                                    Text { text: "Профиль AmneziaWG (VPN)"; color: Theme.text2; font-size: 11px; }
+                                    Text {
+                                        text: root.selected-profile != "" ? root.selected-profile : "Не выбран";
+                                        color: Theme.text;
+                                        font-size: 15px;
+                                        font-weight: 700;
+                                    }
+                                    Text {
+                                        text: "Профилей: " + root.profiles.length + (root.enable-tun ? " · TUN вкл" : " · режим прокси");
+                                        color: Theme.text2;
+                                        font-size: 12px;
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Pill {
+                                        title: "Сменить";
+                                        primary: true;
+                                        clicked => { root.page = 1; root.mod-tab = 0; }
+                                    }
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            width: 176px;
+                            spacing: 8px;
+                            alignment: center;
+                            OutlinedPill {
+                                title: "Импорт .conf/.zip";
+                                enabled: !root.busy;
+                                clicked => { root.import-profile(); }
+                            }
+                            Pill {
+                                title: "Проверить связь";
+                                enabled: !root.busy;
+                                clicked => { root.run-probe(); }
+                            }
+                        }
+                    }
+
+                    // Telegram link card when active
+                    if root.tgws-link != "": Card {
+                        HorizontalLayout {
+                            spacing: 10px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                Text { text: "Telegram MTProto ссылка"; color: Theme.text2; font-size: 11px; }
+                                Text { text: root.tgws-link; color: Theme.text; font-size: 12px; font-family: "monospace"; wrap: char-wrap; }
+                            }
+                            Pill { title: "Копировать"; clicked => { root.copy-text(root.tgws-link); } }
+                            OutlinedPill { title: "Открыть"; clicked => { root.open-url(root.tgws-link); } }
+                        }
+                    }
+
+                    SectionTitle { text: "АКТИВНЫЕ МОДУЛИ"; }
+
+                    // 2x3 bento grid of modules
+                    HorizontalLayout {
+                        spacing: 10px;
+                        HomeModuleCard {
+                            horizontal-stretch: 1;
+                            title: "Чёрный / белый список";
+                            subtitle: root.filter-mode == "whitelist" ? "Только выбранные сайты" : "Сайты мимо VPN (*.ru и др.)";
+                            badge-text: root.filter-mode == "whitelist" ? "Белый" : "Чёрный";
+                            active: true;
+                            clicked => { root.page = 1; root.mod-tab = 5; }
+                        }
+                        HomeModuleCard {
+                            horizontal-stretch: 1;
+                            title: "AmneziaWG + DoH";
+                            subtitle: (root.enable-tun ? "TUN вкл" : "TUN выкл") + " · " + (root.enable-supercell-dns ? "Supercell DNS" : "DoH");
+                            badge-text: (root.enable-awg || root.enable-doh) ? "Готов" : "Выкл";
+                            active: root.enable-awg || root.enable-doh;
+                            clicked => { root.page = 1; root.mod-tab = 0; }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        HomeModuleCard {
+                            horizontal-stretch: 1;
+                            title: "ИИ (ChatGPT / Claude / Gemini)";
+                            subtitle: "Smart DNS: " + root.active-ai-dns;
+                            badge-text: root.enable-ai ? "Вкл" : "Выкл";
+                            active: root.enable-ai;
+                            clicked => { root.page = 1; root.mod-tab = 2; }
+                        }
+                        HomeModuleCard {
+                            horizontal-stretch: 1;
+                            title: "YouTube и Discord (ciadpi)";
+                            subtitle: "Стратегия: " + (root.active-dpi-preset != "" ? root.active-dpi-preset : root.dpi-preset);
+                            badge-text: root.enable-dpi ? "Вкл" : "Выкл";
+                            active: root.enable-dpi;
+                            clicked => { root.page = 1; root.mod-tab = 3; }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        HomeModuleCard {
+                            horizontal-stretch: 1;
+                            title: "Telegram (tg-ws-proxy)";
+                            subtitle: "WS + CF Worker · " + root.tgws-addr;
+                            badge-text: root.enable-tgws ? "Вкл" : "Выкл";
+                            active: root.enable-tgws;
+                            clicked => { root.page = 1; root.mod-tab = 4; }
+                        }
+                        HomeModuleCard {
+                            horizontal-stretch: 1;
+                            title: "Конфликты и службы";
+                            subtitle: "zapret, doh-resolver, tg-ws-proxy, VPN";
+                            badge-text: "Скан";
+                            active: false;
+                            clicked => { root.page = 2; root.scan-conflicts(); }
+                        }
+                    }
+
+                    if root.probe-text != "": Card {
+                        Text { text: "Результаты проверки связи"; color: Theme.text; font-size: 13px; font-weight: 700; }
+                        Text { text: root.probe-text; color: Theme.text2; font-size: 12px; font-family: "monospace"; wrap: word-wrap; }
+                    }
+
+                    if root.error-text != "": Card {
+                        Text { text: root.error-text; color: Theme.error; font-size: 13px; wrap: word-wrap; }
+                    }
+                }
+            }
+
+            // ================================================================
+            // PAGE 1: МОДУЛИ (2-column desktop layout matching ModuleSettingsActivity)
+            // ================================================================
+            if root.page == 1: VerticalLayout {
+                spacing: 12px;
+
+                HorizontalLayout {
+                    spacing: 12px;
+                    Text {
+                        text: "Модули";
+                        color: Theme.text;
+                        font-size: 24px;
+                        font-weight: 700;
+                        horizontal-stretch: 1;
                         vertical-alignment: center;
                     }
-                    TouchArea {
+                    Pill {
+                        title: "Сохранить и применить";
+                        primary: true;
                         enabled: !root.busy;
-                        clicked => { root.toggle(); }
+                        clicked => { root.save-settings(); }
+                    }
+                }
+
+                // Routing mode chips
+                Card {
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text { text: "Режим:"; color: Theme.text; font-size: 13px; font-weight: 700; vertical-alignment: center; }
+                        Chip { title: "Smart"; selected: root.routing-mode == "smart"; clicked => { root.routing-mode = "smart"; root.save-settings(); } }
+                        Chip { title: "AWG All"; selected: root.routing-mode == "awg_all"; clicked => { root.routing-mode = "awg_all"; root.save-settings(); } }
+                        Chip { title: "DPI Only"; selected: root.routing-mode == "dpi_only"; clicked => { root.routing-mode = "dpi_only"; root.save-settings(); } }
+                        Text {
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                            color: Theme.text2;
+                            font-size: 12px;
+                            text: root.routing-mode == "smart" ? "ИИ через Smart DNS, YT/DC через DPI или AWG" :
+                                  (root.routing-mode == "awg_all" ? "Весь трафик через AmneziaWG" : "Обход только через ciadpi (без VPN)");
+                        }
+                    }
+                }
+
+                // Two-column module list + detail editor
+                HorizontalLayout {
+                    vertical-stretch: 1;
+                    spacing: 12px;
+
+                    // Left: module selector list
+                    VerticalLayout {
+                        width: 260px;
+                        spacing: 8px;
+                        alignment: start;
+                        ModListItem {
+                            title: "AmneziaWG + TUN";
+                            subtitle: root.enable-tun ? "Системный TUN включён" : "Профили и туннель";
+                            selected: root.mod-tab == 0;
+                            on <=> root.enable-awg;
+                            select => { root.mod-tab = 0; }
+                            toggled(v) => { root.save-settings(); }
+                        }
+                        ModListItem {
+                            title: "DNS (DoH) + Supercell";
+                            subtitle: root.enable-supercell-dns ? "DoH + nullsproxy.com" : "Защищённый DNS";
+                            selected: root.mod-tab == 1;
+                            on <=> root.enable-doh;
+                            select => { root.mod-tab = 1; }
+                            toggled(v) => { root.save-settings(); }
+                        }
+                        ModListItem {
+                            title: "ИИ-фикс (Smart DNS)";
+                            subtitle: "ChatGPT, Claude, Gemini";
+                            selected: root.mod-tab == 2;
+                            on <=> root.enable-ai;
+                            select => { root.mod-tab = 2; }
+                            toggled(v) => { root.save-settings(); }
+                        }
+                        ModListItem {
+                            title: "YouTube и Discord";
+                            subtitle: "ciadpi · " + root.dpi-preset;
+                            selected: root.mod-tab == 3;
+                            on <=> root.enable-dpi;
+                            select => { root.mod-tab = 3; }
+                            toggled(v) => { root.save-settings(); }
+                        }
+                        ModListItem {
+                            title: "Telegram (tg-ws-proxy)";
+                            subtitle: root.tgws-addr;
+                            selected: root.mod-tab == 4;
+                            on <=> root.enable-tgws;
+                            select => { root.mod-tab = 4; }
+                            toggled(v) => { root.save-settings(); }
+                        }
+                        ModListItem {
+                            title: "Списки сайтов";
+                            subtitle: root.filter-mode == "whitelist" ? "Белый список" : "Чёрный список";
+                            selected: root.mod-tab == 5;
+                            has-switch: false;
+                            select => { root.mod-tab = 5; }
+                        }
+                    }
+
+                    // Right: detailed settings panel
+                    ScrollView {
+                        horizontal-stretch: 1;
+                        VerticalLayout {
+                            alignment: start;
+                            spacing: 10px;
+
+                            // --- MOD 0: AWG + TUN ---
+                            if root.mod-tab == 0: VerticalLayout {
+                                spacing: 10px;
+                                SwitchRow {
+                                    title: "Весь трафик системы (TUN)";
+                                    subtitle: "Нужны права root (pkexec). Без TUN работают только локальные прокси DPI и Telegram.";
+                                    on <=> root.enable-tun;
+                                    toggled(v) => { root.save-settings(); }
+                                }
+                                SwitchRow {
+                                    title: "Включить AmneziaWG";
+                                    subtitle: "Работает внутри TUN. Можно использовать с обычным WireGuard .conf.";
+                                    on <=> root.enable-awg;
+                                    toggled(v) => { root.save-settings(); }
+                                }
+                                SwitchRow {
+                                    title: "Автовыбор по пингу";
+                                    subtitle: "При сбое подключения автоматически пробует ближайшие живые профили.";
+                                    on <=> root.awg-auto-select;
+                                    toggled(v) => { root.save-settings(); }
+                                }
+                                Card {
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text { text: "Профили (" + root.profiles.length + ")"; color: Theme.text; font-size: 14px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
+                                        OutlinedPill { title: "Пинг всех"; enabled: !root.busy && root.profiles.length > 0; clicked => { root.ping-profiles(); } }
+                                        OutlinedPill { title: "Базовый ZIP"; enabled: !root.busy; clicked => { root.import-base-awg(); } }
+                                        OutlinedPill { title: "Импорт"; enabled: !root.busy; clicked => { root.import-profile(); } }
+                                        Pill { title: "WARP"; primary: true; clicked => { root.page = 2; } }
+                                    }
+                                    if root.profiles.length == 0: Label {
+                                        text: "Профилей пока нет — импортируй .conf/.zip или создай личный WARP в «Инструментах».";
+                                        color: Theme.text2;
+                                    }
+                                    for p in root.profiles: Rectangle {
+                                        background: root.selected-profile == p.name ? Theme.elevated : Theme.surface;
+                                        border-radius: 10px;
+                                        border-width: 1px;
+                                        border-color: root.selected-profile == p.name ? Theme.light-muted : Theme.divider;
+                                        HorizontalLayout {
+                                            padding: 10px;
+                                            spacing: 6px;
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                Text {
+                                                    text: p.name + (p.ping_ms > 0 ? "  ·  " + p.ping_ms + " ms" : (p.ping_ms < 0 ? "  ·  недоступен" : ""));
+                                                    color: p.ping_ms > 0 ? #a7f3d0 : (p.ping_ms < 0 ? Theme.error : Theme.text);
+                                                    font-size: 13px;
+                                                    font-weight: 600;
+                                                }
+                                                Text { text: p.endpoint + " · " + p.awg_version + " · MTU " + p.mtu; color: Theme.text2; font-size: 11px; }
+                                            }
+                                            OutlinedPill { title: "Выбрать"; clicked => { root.select-profile(p.name); } }
+                                            OutlinedPill { title: "Правка"; clicked => { root.edit-profile(p.name); } }
+                                            OutlinedPill { title: "Экспорт"; clicked => { root.export-profile(p.name); } }
+                                            OutlinedPill { title: "Удалить"; clicked => { root.delete-profile(p.name); } }
+                                        }
+                                    }
+                                }
+                                Card {
+                                    Text { text: "Редактор / добавление .conf"; color: Theme.text; font-size: 14px; font-weight: 700; }
+                                    TextField { text <=> root.edit-profile-name; placeholder: "Имя профиля (напр. warp-home)"; }
+                                    TextArea { text <=> root.edit-profile-conf; mono: true; min-height: 150px; placeholder: "[Interface]\nPrivateKey = ...\n[Peer]\n..."; }
+                                    HorizontalLayout {
+                                        alignment: end;
+                                        Pill { title: "Сохранить профиль"; primary: true; clicked => { root.save-profile(); } }
+                                    }
+                                }
+                            }
+
+                            // --- MOD 1: DoH + Supercell ---
+                            if root.mod-tab == 1: VerticalLayout {
+                                spacing: 10px;
+                                SwitchRow {
+                                    title: "Защищённый DNS (DoH)";
+                                    subtitle: "Шифрованный DNS для всех обычных сайтов (не затрагивает AI-список).";
+                                    on <=> root.enable-doh;
+                                    toggled(v) => { root.save-settings(); }
+                                }
+                                SwitchRow {
+                                    title: "Обход Supercell (Null's Proxy DNS)";
+                                    subtitle: "Brawl Stars, Clash Royale, Clash of Clans, Hay Day и др. через dns.nullsproxy.com напрямую.";
+                                    on <=> root.enable-supercell-dns;
+                                    toggled(v) => { root.save-settings(); }
+                                }
+                                Card {
+                                    Text { text: "Провайдеры DoH"; color: Theme.text; font-size: 14px; font-weight: 700; }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        alignment: start;
+                                        Chip { title: "Cloudflare"; selected: false; clicked => { root.doh-endpoints = "https://1.1.1.1/dns-query,https://1.0.0.1/dns-query"; } }
+                                        Chip { title: "Google"; selected: false; clicked => { root.doh-endpoints = "https://dns.google/dns-query"; } }
+                                        Chip { title: "Quad9"; selected: false; clicked => { root.doh-endpoints = "https://dns.quad9.net/dns-query"; } }
+                                    }
+                                    TextField { text <=> root.doh-endpoints; placeholder: "DoH URL через запятую"; }
+                                    HorizontalLayout {
+                                        alignment: end;
+                                        Pill { title: "Сохранить"; primary: true; clicked => { root.save-settings(); } }
+                                    }
+                                }
+                            }
+
+                            // --- MOD 2: AI Smart DNS ---
+                            if root.mod-tab == 2: VerticalLayout {
+                                spacing: 10px;
+                                SwitchRow {
+                                    title: "Включить ИИ-фикс";
+                                    subtitle: "Умный DNS назначается строго доменам ИИ — остальные сайты его не используют.";
+                                    on <=> root.enable-ai;
+                                    toggled(v) => { root.save-settings(); }
+                                }
+                                Card {
+                                    Text { text: "Сервисы"; color: Theme.text; font-size: 14px; font-weight: 700; }
+                                    HorizontalLayout {
+                                        spacing: 16px;
+                                        CheckRow { title: "ChatGPT"; checked <=> root.ai-svc-chatgpt; toggled(v) => { root.save-settings(); } }
+                                        CheckRow { title: "Claude"; checked <=> root.ai-svc-claude; toggled(v) => { root.save-settings(); } }
+                                        CheckRow { title: "Gemini / AI Studio"; checked <=> root.ai-svc-gemini; toggled(v) => { root.save-settings(); } }
+                                        CheckRow { title: "Прочие (Grok, Perplexity…)"; checked <=> root.ai-svc-others; toggled(v) => { root.save-settings(); } }
+                                    }
+                                    Text { text: "Свои домены ИИ (поддомены включаются автоматически)"; color: Theme.text2; font-size: 11px; }
+                                    TextField { text <=> root.ai-custom-domains; placeholder: "например: z.ai, kimi.com"; }
+                                }
+                                Card {
+                                    Text { text: "Умный DNS (текущий: " + root.active-ai-dns + ")"; color: Theme.text; font-size: 14px; font-weight: 700; }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        alignment: start;
+                                        Chip { title: "Авто"; selected: root.ai-dns-mode == "auto"; clicked => { root.ai-dns-mode = "auto"; root.save-settings(); } }
+                                        Chip { title: "Вручную"; selected: root.ai-dns-mode == "manual"; clicked => { root.ai-dns-mode = "manual"; root.save-settings(); } }
+                                    }
+                                    if root.ai-dns-mode == "manual": HorizontalLayout {
+                                        spacing: 8px;
+                                        alignment: start;
+                                        Chip { title: "GeoHide"; selected: root.ai-dns-provider == "geohide"; clicked => { root.ai-dns-provider = "geohide"; root.save-settings(); } }
+                                        Chip { title: "Bezmezhau"; selected: root.ai-dns-provider == "bezmezhau"; clicked => { root.ai-dns-provider = "bezmezhau"; root.save-settings(); } }
+                                        Chip { title: "Geodema"; selected: root.ai-dns-provider == "geodema"; clicked => { root.ai-dns-provider = "geodema"; root.save-settings(); } }
+                                        Chip { title: "Malw"; selected: root.ai-dns-provider == "malw"; clicked => { root.ai-dns-provider = "malw"; root.save-settings(); } }
+                                        Chip { title: "Comss"; selected: root.ai-dns-provider == "comss"; clicked => { root.ai-dns-provider = "comss"; root.save-settings(); } }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Pill { title: "Подобрать лучший DNS"; primary: true; enabled: !root.busy; clicked => { root.ai-best-dns(); } }
+                                        OutlinedPill { title: "Очистить кэш"; enabled: !root.busy; clicked => { root.ai-clear-cache(); } }
+                                    }
+                                    if root.ai-probe-log != "": Text {
+                                        text: root.ai-probe-log;
+                                        color: Theme.text2;
+                                        font-size: 11px;
+                                        font-family: "monospace";
+                                        wrap: word-wrap;
+                                    }
+                                }
+                                SwitchRow { title: "Plain DNS сначала (GeoHide UDP 53)"; subtitle: "В авто-режиме быстрее, при сбое идёт через DoH."; on <=> root.ai-plain-first; toggled(v) => { root.save-settings(); } }
+                                SwitchRow { title: "Блокировать QUIC (UDP 443)"; subtitle: "Принудительно переводит ИИ-сервисы на TCP."; on <=> root.ai-quic-drop; toggled(v) => { root.save-settings(); } }
+                                SwitchRow { title: "Fallback на AWG при сбое Smart DNS"; subtitle: "Не оставляет без доступа, если Smart DNS упал."; on <=> root.ai-fallback-awg; toggled(v) => { root.save-settings(); } }
+                                SwitchRow { title: "Трафик ИИ через AWG"; subtitle: "Выключено по умолчанию: Smart DNS работает напрямую без двойного туннеля через WARP."; on <=> root.ai-route-awg; toggled(v) => { root.save-settings(); } }
+                            }
+
+                            // --- MOD 3: DPI (ciadpi) ---
+                            if root.mod-tab == 3: VerticalLayout {
+                                spacing: 10px;
+                                SwitchRow {
+                                    title: "Включить ciadpi (DPI-desync)";
+                                    subtitle: "Локальный SOCKS5 прокси. На Linux работает и внутри TUN (fwmark), и без TUN.";
+                                    on <=> root.enable-dpi;
+                                    toggled(v) => { root.save-settings(); }
+                                }
+                                Card {
+                                    Text { text: "Стратегия ciadpi (сеть: " + root.net-key + ")"; color: Theme.text; font-size: 14px; font-weight: 700; }
+                                    Text { text: "Пресет или аргументы ByeByeDPI / ciadpi:"; color: Theme.text2; font-size: 11px; }
+                                    TextField { text <=> root.dpi-preset; placeholder: "fake_ttl4_s1 или -f-1 -Qr -r6 -t4 -a1"; }
+                                    Text { text: "Локальный адрес SOCKS5:"; color: Theme.text2; font-size: 11px; }
+                                    TextField { text <=> root.dpi-addr; placeholder: "127.0.0.1:1080"; }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Pill { title: "Автоподбор (YT + DC)"; primary: true; enabled: !root.busy; clicked => { root.dpi-autoselect("all"); } }
+                                        OutlinedPill { title: "Только YouTube"; enabled: !root.busy; clicked => { root.dpi-autoselect("youtube"); } }
+                                        OutlinedPill { title: "Только Discord"; enabled: !root.busy; clicked => { root.dpi-autoselect("discord"); } }
+                                        OutlinedPill { title: "Сохранить"; enabled: !root.busy; clicked => { root.save-settings(); } }
+                                    }
+                                    Text { text: root.dpi-auto-log; color: Theme.text2; font-size: 11px; font-family: "monospace"; wrap: word-wrap; }
+                                }
+                                Card {
+                                    Text { text: "Встроенные стратегии (" + root.dpi-presets.length + ")"; color: Theme.text; font-size: 14px; font-weight: 700; }
+                                    for pr in root.dpi-presets: Rectangle {
+                                        background: root.dpi-preset == pr.id ? Theme.elevated : Theme.surface;
+                                        border-radius: 10px;
+                                        border-width: 1px;
+                                        border-color: root.dpi-preset == pr.id ? Theme.light-muted : Theme.divider;
+                                        HorizontalLayout {
+                                            padding: 10px;
+                                            spacing: 8px;
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                Text { text: pr.title; color: Theme.text; font-size: 12px; font-weight: 600; }
+                                                Text { text: pr.description + (pr.args != "" ? "  [" + pr.args + "]" : ""); color: Theme.text2; font-size: 11px; wrap: word-wrap; }
+                                            }
+                                            OutlinedPill { title: "Выбрать"; clicked => { root.dpi-preset = pr.id; root.save-settings(); } }
+                                        }
+                                    }
+                                }
+                                Card {
+                                    Text { text: "Домены для ciadpi"; color: Theme.text; font-size: 14px; font-weight: 700; }
+                                    Text { text: "YouTube:"; color: Theme.text2; font-size: 11px; }
+                                    TextArea { text <=> root.dpi-yt-domains; min-height: 54px; }
+                                    Text { text: "Discord:"; color: Theme.text2; font-size: 11px; }
+                                    TextArea { text <=> root.dpi-dc-domains; min-height: 54px; }
+                                    Text { text: "Дополнительные домены:"; color: Theme.text2; font-size: 11px; }
+                                    TextField { text <=> root.dpi-extra-domains; placeholder: "rutracker.org, ..."; }
+                                    HorizontalLayout { alignment: end; Pill { title: "Сохранить домены"; primary: true; clicked => { root.save-settings(); } } }
+                                }
+                            }
+
+                            // --- MOD 4: Telegram ---
+                            if root.mod-tab == 4: VerticalLayout {
+                                spacing: 10px;
+                                SwitchRow {
+                                    title: "Включить tg-ws-proxy";
+                                    subtitle: "Локальный MTProto WebSocket-прокси. Работает даже без TUN и VPN.";
+                                    on <=> root.enable-tgws;
+                                    toggled(v) => { root.save-settings(); }
+                                }
+                                Card {
+                                    Text { text: "Настройки прокси"; color: Theme.text; font-size: 14px; font-weight: 700; }
+                                    Text { text: "Адрес прослушивания:"; color: Theme.text2; font-size: 11px; }
+                                    TextField { text <=> root.tgws-addr; placeholder: "127.0.0.1:1443"; }
+                                    Text { text: "Cloudflare Workers URL (через запятую, необязательно):"; color: Theme.text2; font-size: 11px; }
+                                    TextField { text <=> root.tgws-cf-workers; placeholder: "https://my-worker.workers.dev"; }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Pill { title: "Сохранить"; primary: true; clicked => { root.save-settings(); } }
+                                        OutlinedPill { title: "Копировать код CF Worker"; clicked => { root.copy-cf-worker(); } }
+                                    }
+                                }
+                                if root.tgws-link != "": Card {
+                                    Text { text: "Готовая ссылка для Telegram"; color: Theme.text; font-size: 14px; font-weight: 700; }
+                                    Text { text: root.tgws-link; color: Theme.text2; font-size: 12px; font-family: "monospace"; wrap: char-wrap; }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Pill { title: "Копировать"; clicked => { root.copy-text(root.tgws-link); } }
+                                        OutlinedPill { title: "Открыть в Telegram"; clicked => { root.open-url(root.tgws-link); } }
+                                    }
+                                }
+                            }
+
+                            // --- MOD 5: Lists ---
+                            if root.mod-tab == 5: VerticalLayout {
+                                spacing: 10px;
+                                Card {
+                                    Text { text: "Режим фильтрации доменов"; color: Theme.text; font-size: 14px; font-weight: 700; }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        alignment: start;
+                                        Chip { title: "Чёрный список (мимо VPN)"; selected: root.filter-mode == "blacklist"; clicked => { root.filter-mode = "blacklist"; root.save-settings(); } }
+                                        Chip { title: "Белый список (только через VPN)"; selected: root.filter-mode == "whitelist"; clicked => { root.filter-mode = "whitelist"; root.save-settings(); } }
+                                    }
+                                    Text { text: "Чёрный список доменов (поддержка *.ru):"; color: Theme.text2; font-size: 11px; }
+                                    TextArea { text <=> root.blacklist-domains; min-height: 90px; placeholder: "*.ru, *.su, *.рф"; }
+                                    Text { text: "Белый список доменов:"; color: Theme.text2; font-size: 11px; }
+                                    TextArea { text <=> root.whitelist-domains; min-height: 90px; placeholder: "youtube.com, discord.com, ..."; }
+                                    HorizontalLayout {
+                                        alignment: end;
+                                        Pill { title: "Сохранить и применить"; primary: true; clicked => { root.save-settings(); } }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
-            Label { text: root.status-text; horizontal-alignment: center; }
-            if root.tgws-link != "": Label {
-                text: root.tgws-link;
-                color: Theme.text2;
-                font-size: 12px;
-                horizontal-alignment: center;
-                wrap: char-wrap;
-            }
-        }
 
-        if root.page == 1: ScrollView {
-            VerticalLayout {
-                alignment: start;
+            // ================================================================
+            // PAGE 2: ИНСТРУМЕНТЫ (matches fragment_tools.xml + conflicts)
+            // ================================================================
+            if root.page == 2: ScrollView {
+                VerticalLayout {
+                    alignment: start;
+                    spacing: 12px;
+
+                    Text { text: "Инструменты"; color: Theme.text; font-size: 24px; font-weight: 700; }
+
+                    // 1. Backup
+                    Card {
+                        Text { text: "Резервная копия"; color: Theme.text; font-size: 15px; font-weight: 700; }
+                        Label { text: "Перенос всех настроек, списков и профилей AmneziaWG одним .zip файлом."; color: Theme.text2; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Pill { title: "Экспорт .zip"; primary: true; enabled: !root.busy; clicked => { root.export-backup(); } }
+                            OutlinedPill { title: "Импорт .zip"; enabled: !root.busy; clicked => { root.import-backup(); } }
+                        }
+                    }
+
+                    // 2. WARP Generator
+                    Card {
+                        Text { text: "Генератор WARP / AWG"; color: Theme.text; font-size: 15px; font-weight: 700; }
+                        Label { text: "Создание личного профиля Cloudflare WARP с обфускацией AmneziaWG."; color: Theme.text2; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Chip { title: "AWG 2.0"; selected: root.warp-type == "awg2"; clicked => { root.warp-type = "awg2"; } }
+                            Chip { title: "AWG 1.0"; selected: root.warp-type == "awg"; clicked => { root.warp-type = "awg"; } }
+                            Chip { title: "WG"; selected: root.warp-type == "wg"; clicked => { root.warp-type = "wg"; } }
+                            Rectangle { width: 12px; }
+                            Chip { title: "1.1.1.1"; selected: root.warp-dns == "1111"; clicked => { root.warp-dns = "1111"; } }
+                            Chip { title: "AdGuard"; selected: root.warp-dns == "adguard"; clicked => { root.warp-dns = "adguard"; } }
+                            Chip { title: "Google"; selected: root.warp-dns == "google"; clicked => { root.warp-dns = "google"; } }
+                        }
+                        CheckRow { title: "Включить IPv6"; checked <=> root.warp-ipv6; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Pill { title: "Создать WARP"; primary: true; enabled: !root.busy; clicked => { root.generate-warp(); } }
+                            OutlinedPill { title: "Базовый ZIP"; enabled: !root.busy; clicked => { root.import-base-awg(); } }
+                            if root.warp-log != "": Text { text: root.warp-log; color: Theme.text2; font-size: 12px; vertical-alignment: center; }
+                        }
+                    }
+
+                    // 3. Conflict Scanner + Auto-pause / Restore
+                    Card {
+                        HorizontalLayout {
+                            spacing: 10px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                Text { text: "Что уже запущено (конфликты)"; color: Theme.text; font-size: 15px; font-weight: 700; }
+                                Label { text: root.scan-text; color: Theme.text2; }
+                            }
+                            Pill {
+                                title: "Проверить";
+                                enabled: !root.busy;
+                                clicked => { root.armed = ""; root.scan-conflicts(); }
+                            }
+                            if root.conflicts.length > 0: OutlinedPill {
+                                title: "Остановить все";
+                                enabled: !root.busy;
+                                clicked => { root.armed = ""; root.stop-all-conflicts(); }
+                            }
+                            if root.paused-count > 0: OutlinedPill {
+                                title: "Вернуть (" + root.paused-count + ")";
+                                enabled: !root.busy;
+                                clicked => { root.restore-conflicts(); }
+                            }
+                        }
+                        SwitchRow {
+                            title: "Автопауза конфликтов при включении TUN";
+                            subtitle: "Останавливает zapret, doh-resolver, tg-ws-proxy и др. (кроме Tailscale) и возвращает при отключении.";
+                            on <=> root.auto-pause-conflicts;
+                            toggled(v) => { root.save-settings(); }
+                        }
+                        if root.paused-text != "": Rectangle {
+                            background: Theme.surface;
+                            border-radius: 10px;
+                            border-width: 1px;
+                            border-color: Theme.divider;
+                            VerticalLayout {
+                                padding: 10px;
+                                spacing: 2px;
+                                Text { text: "Запомнено для возврата:"; color: Theme.text; font-size: 12px; font-weight: 600; }
+                                Text { text: root.paused-text; color: Theme.text2; font-size: 11px; font-family: "monospace"; wrap: word-wrap; }
+                            }
+                        }
+                        for item in root.conflicts: Rectangle {
+                            background: Theme.surface;
+                            border-radius: 12px;
+                            border-width: 1px;
+                            border-color: Theme.divider;
+                            HorizontalLayout {
+                                padding: 12px;
+                                spacing: 10px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    Text { text: item.name; color: Theme.text; font-size: 14px; font-weight: 700; }
+                                    Text { text: item.details; color: Theme.text2; font-size: 11px; wrap: word-wrap; }
+                                }
+                                OutlinedPill {
+                                    title: root.armed == item.id ? "Точно остановить?" : "Остановить";
+                                    enabled: !root.busy;
+                                    clicked => {
+                                        if (root.armed == item.id) {
+                                            root.armed = "";
+                                            root.stop-conflict(item.id);
+                                        } else {
+                                            root.armed = item.id;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 4. Updates check
+                    Card {
+                        HorizontalLayout {
+                            spacing: 10px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                Text { text: "Обновления"; color: Theme.text; font-size: 15px; font-weight: 700; }
+                                Label { text: root.update-text; color: root.update-available ? #a7f3d0 : Theme.text2; }
+                            }
+                            OutlinedPill {
+                                title: "Проверить обновления";
+                                enabled: !root.busy;
+                                clicked => { root.check-update(); }
+                            }
+                            if root.update-available && root.update-url != "": Pill {
+                                title: "Открыть релиз";
+                                primary: true;
+                                clicked => { root.open-url(root.update-url); }
+                            }
+                        }
+                    }
+
+                    // 5. Daemon elevation + DonationAlerts
+                    HorizontalLayout {
+                        spacing: 12px;
+                        Card {
+                            horizontal-stretch: 1;
+                            Text { text: "Поддержать проект"; color: Theme.text; font-size: 15px; font-weight: 700; }
+                            Label { text: "DonationAlerts · на развитие и фиксы."; color: Theme.text2; }
+                            Pill { title: "Открыть DonationAlerts"; primary: true; clicked => { root.open-url("https://www.donationalerts.com/r/korsanys"); } }
+                        }
+                        Card {
+                            horizontal-stretch: 1;
+                            Text { text: "Демон bypassd"; color: Theme.text; font-size: 15px; font-weight: 700; }
+                            Label { text: root.elevated ? "Запущен с правами root — TUN доступен." : "Обычный режим (без TUN). Нажми для повышения через pkexec."; color: Theme.text2; }
+                            OutlinedPill {
+                                title: root.elevated ? "Уже от root" : "Запустить от root (pkexec)";
+                                enabled: !root.elevated && !root.busy;
+                                clicked => { root.elevate-daemon(); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ================================================================
+            // PAGE 3: ЛОГ МАРШРУТИЗАЦИИ
+            // ================================================================
+            if root.page == 3: VerticalLayout {
                 spacing: 10px;
-                ModuleRow {
-                    title: "Весь трафик (TUN)";
-                    subtitle: "Нужен демон с правами root или администратора";
-                    on <=> root.tun;
+                Text { text: "Лог маршрутизации"; color: Theme.text; font-size: 24px; font-weight: 700; }
+                SwitchRow {
+                    title: "Запись лога";
+                    subtitle: "Включена по умолчанию. Можно выключить для экономии CPU и памяти.";
+                    on <=> root.flow-log-enabled;
+                    toggled(v) => { root.toggle-flow-log(v); }
                 }
-                ModuleRow {
-                    title: "YouTube и Discord";
-                    subtitle: "ciadpi, SOCKS5 127.0.0.1:1080";
-                    on <=> root.dpi;
-                }
-                ModuleRow {
-                    title: "Telegram";
-                    subtitle: "Локальный прокси, ссылка появится на главной";
-                    on <=> root.tgws;
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    Pill { title: "Обновить"; primary: true; clicked => { root.refresh-flow-log(); } }
+                    OutlinedPill { title: "Копировать"; clicked => { root.copy-text(root.flow-log-text); } }
+                    OutlinedPill { title: "Очистить"; clicked => { root.clear-flow-log(); } }
                 }
                 Card {
-                    Label { text: "AmneziaWG: путь к .conf (только с TUN)"; }
-                    Rectangle {
-                        height: 36px;
-                        background: Theme.elevated;
-                        border-radius: 10px;
-                        TextInput {
-                            x: 10px;
-                            width: parent.width - 20px;
-                            text <=> root.conf-path;
-                            color: Theme.text;
-                            vertical-alignment: center;
-                            single-line: true;
+                    vertical-stretch: 1;
+                    ScrollView {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            alignment: start;
+                            padding: 4px;
+                            Text {
+                                text: root.flow-log-text;
+                                color: Theme.text2;
+                                font-size: 11px;
+                                font-family: "monospace";
+                                horizontal-alignment: left;
+                                vertical-alignment: top;
+                                wrap: word-wrap;
+                            }
                         }
                     }
                 }
-                Label { text: "Изменения применяются при следующем включении."; color: Theme.text2; }
             }
-        }
 
-        if root.page == 2: ScrollView {
-          VerticalLayout {
-            alignment: start;
-            spacing: 10px;
-            Card {
-                Label { text: "Что уже запущено"; font-size: 16px; }
-                Label { text: root.scan-text; color: Theme.text2; }
-                Pill {
-                    title: "Проверить";
-                    enabled: !root.busy;
-                    clicked => { root.armed = ""; root.scan(); }
+            // ================================================================
+            // PAGE 4: СПРАВКА (FAQ)
+            // ================================================================
+            if root.page == 4: ScrollView {
+                VerticalLayout {
+                    alignment: start;
+                    spacing: 10px;
+                    Text { text: "Справка (FAQ)"; color: Theme.text; font-size: 24px; font-weight: 700; }
+                    Card {
+                        Text { text: "1. Cloudflare Worker для Telegram"; color: Theme.text; font-size: 14px; font-weight: 700; }
+                        Label { text: "Встроенный tg-ws-proxy работает напрямую через WS, а при блокировке IP Telegram можно указать свой Cloudflare Worker URL."; color: Theme.text2; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Pill { title: "Копировать код Worker"; primary: true; clicked => { root.copy-cf-worker(); } }
+                            OutlinedPill { title: "Гайд Flowseal"; clicked => { root.open-url("https://github.com/Flowseal/tg-ws-proxy/blob/main/docs/RU/CfWorker.md"); } }
+                        }
+                    }
+                    Card {
+                        Text { text: "2. TUN и права root"; color: Theme.text; font-size: 14px; font-weight: 700; }
+                        Label { text: "Демон bypassd стартует автоматически без пароля (работают SOCKS5 ciadpi, Telegram-прокси, WARP-генератор и сканер). Для системного TUN и AmneziaWG нажми «Запустить root (TUN)» — один запрос pkexec."; color: Theme.text2; }
+                    }
+                    Card {
+                        Text { text: "3. DPI (ciadpi) vs AmneziaWG"; color: Theme.text; font-size: 14px; font-weight: 700; }
+                        Label { text: "ciadpi быстрее VPN и не требует сервера, но работает только с TCP/TLS (YouTube видео, Discord текст/медиа). Для голосовых каналов Discord и жёстких блокировок лучше AmneziaWG / WARP."; color: Theme.text2; }
+                    }
+                    Card {
+                        Text { text: "4. ИИ-фикс (Smart DNS)"; color: Theme.text; font-size: 14px; font-weight: 700; }
+                        Label { text: "Умный DNS назначается строго доменам выбранных ИИ-сервисов — обычные сайты его не используют. Трафик идёт напрямую через Smart DNS (без двойного туннеля через WARP)."; color: Theme.text2; }
+                    }
+                    Card {
+                        Text { text: "5. Игры Supercell (Brawl Stars и др.)"; color: Theme.text; font-size: 14px; font-weight: 700; }
+                        Label { text: "Включается в «Модули → DNS (DoH) + Supercell». Домены Supercell резолвятся через dns.nullsproxy.com (HTTP/2 DoH) и идут напрямую без двойного туннеля."; color: Theme.text2; }
+                    }
                 }
             }
-            for item in root.conflicts: Card {
-                Label { text: item.name; font-size: 16px; }
-                Label { text: item.details; color: Theme.text2; font-size: 12px; }
-                Pill {
-                    title: root.armed == item.id ? "Точно остановить?" : "Остановить";
-                    enabled: !root.busy;
-                    clicked => {
-                        if (root.armed == item.id) {
-                            root.armed = "";
-                            root.stop(item.id);
-                        } else {
-                            root.armed = item.id;
+
+            // ================================================================
+            // PAGE 5: О ПРИЛОЖЕНИИ
+            // ================================================================
+            if root.page == 5: ScrollView {
+                VerticalLayout {
+                    alignment: start;
+                    spacing: 12px;
+                    Text { text: "О приложении"; color: Theme.text; font-size: 24px; font-weight: 700; }
+                    Rectangle {
+                        background: Theme.light;
+                        border-radius: 20px;
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 4px;
+                            Text { text: "Bypass Tunnel"; color: Theme.ink; font-size: 22px; font-weight: 700; }
+                            Text { text: "Версия v" + root.app-version + " · Desktop (Linux / Windows)"; color: Theme.light-muted; font-size: 13px; }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        Card {
+                            horizontal-stretch: 1;
+                            HorizontalLayout {
+                                spacing: 12px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    Text { text: "Tunnel Puzzle"; color: Theme.text; font-size: 15px; font-weight: 700; horizontal-alignment: left; }
+                                    Label { text: "Баллы: " + root.puzzle-tokens + " · Уровень " + root.puzzle-level; color: Theme.text2; }
+                                }
+                                Pill { title: "Играть"; primary: true; clicked => { root.page = 6; } }
+                            }
+                        }
+                        Card {
+                            horizontal-stretch: 1;
+                            HorizontalLayout {
+                                spacing: 12px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    Text { text: "Fruit Ninja"; color: Theme.text; font-size: 15px; font-weight: 700; horizontal-alignment: left; }
+                                    Label { text: "Встроенная WASM-игра (отдельно от сети)"; color: Theme.text2; }
+                                }
+                                OutlinedPill { title: "Играть"; clicked => { root.open-fruit-ninja(); } }
+                            }
+                        }
+                    }
+                    Card {
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                Text { text: "Поддержать проект"; color: Theme.text; font-size: 15px; font-weight: 700; horizontal-alignment: left; }
+                                Label { text: "DonationAlerts · на развитие и фиксы"; color: Theme.text2; }
+                            }
+                            Pill { title: "Донат"; primary: true; clicked => { root.open-url("https://www.donationalerts.com/r/korsanys"); } }
+                        }
+                    }
+                    Card {
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                Text { text: "Исходный код"; color: Theme.text; font-size: 15px; font-weight: 700; horizontal-alignment: left; }
+                                Label { text: "github.com/Korsany/bypass-tunnel"; color: Theme.text2; }
+                            }
+                            OutlinedPill { title: "Открыть GitHub"; clicked => { root.open-url("https://github.com/Korsany/bypass-tunnel"); } }
+                        }
+                    }
+                    Card {
+                        Text { text: "Движок"; color: Theme.text; font-size: 15px; font-weight: 700; horizontal-alignment: left; }
+                        Text { text: root.engine-info; color: Theme.text2; font-size: 12px; font-family: "monospace"; horizontal-alignment: left; wrap: word-wrap; }
+                    }
+                }
+            }
+
+            // ================================================================
+            // PAGE 6: TUNNEL PUZZLE (native port of TunnelPuzzleView.kt)
+            // ================================================================
+            if root.page == 6: VerticalLayout {
+                spacing: 12px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    OutlinedPill { title: "← Назад"; clicked => { root.page = 5; } }
+                    Text {
+                        text: "Tunnel Puzzle · Уровень " + root.puzzle-level;
+                        color: Theme.text;
+                        font-size: 22px;
+                        font-weight: 700;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                    }
+                    Badge { text: "Баллы: " + root.puzzle-tokens; active: true; }
+                    OutlinedPill { title: "Сброс"; clicked => { root.puzzle-reset(); } }
+                }
+                Label {
+                    text: "Поворачивай трубы кликом, чтобы провести пакет слева сверху вправо вниз.";
+                    color: Theme.text2;
+                }
+                if root.puzzle-solved: Card {
+                    HorizontalLayout {
+                        spacing: 12px;
+                        Text {
+                            text: "Пакет дошёл до сервера! +10 баллов";
+                            color: #6ee7b7;
+                            font-size: 15px;
+                            font-weight: 700;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
+                        Pill { title: "Следующий уровень"; primary: true; clicked => { root.puzzle-next(); } }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    vertical-stretch: 1;
+                    Rectangle {
+                        property <length> board-side: 420px;
+                        property <length> cell: self.board-side / max(1, root.puzzle-size);
+                        width: self.board-side;
+                        height: self.board-side;
+                        background: Theme.surface;
+
+                        // Entry/exit markers
+                        Rectangle {
+                            x: -10px;
+                            y: parent.cell * 0.5 - 5px;
+                            width: 10px;
+                            height: 10px;
+                            border-radius: 5px;
+                            background: #6ee7b7;
+                        }
+                        Rectangle {
+                            x: parent.width;
+                            y: parent.height - parent.cell * 0.5 - 5px;
+                            width: 10px;
+                            height: 10px;
+                            border-radius: 5px;
+                            background: root.puzzle-solved ? #6ee7b7 : Theme.muted;
+                        }
+
+                        for t in root.puzzle-tiles: Rectangle {
+                            x: t.col * parent.cell + 3px;
+                            y: t.row * parent.cell + 3px;
+                            width: parent.cell - 6px;
+                            height: parent.cell - 6px;
+                            border-radius: 10px;
+                            background: t.blocked ? Theme.surface : Theme.card;
+                            border-width: 1px;
+                            border-color: t.lit ? #2e7d32 : (t.blocked ? transparent : Theme.divider);
+
+                            // Center node
+                            if !t.blocked: Rectangle {
+                                property <length> pw: max(10px, parent.width * 0.22);
+                                x: (parent.width - self.pw) / 2;
+                                y: (parent.height - self.pw) / 2;
+                                width: self.pw;
+                                height: self.pw;
+                                border-radius: self.pw / 2;
+                                background: t.lit ? #6ee7b7 : Theme.muted;
+                            }
+                            if t.n && !t.blocked: Rectangle {
+                                property <length> pw: max(8px, parent.width * 0.18);
+                                x: (parent.width - self.pw) / 2;
+                                y: 0px;
+                                width: self.pw;
+                                height: parent.height / 2;
+                                background: t.lit ? #6ee7b7 : Theme.muted;
+                            }
+                            if t.s && !t.blocked: Rectangle {
+                                property <length> pw: max(8px, parent.width * 0.18);
+                                x: (parent.width - self.pw) / 2;
+                                y: parent.height / 2;
+                                width: self.pw;
+                                height: parent.height / 2;
+                                background: t.lit ? #6ee7b7 : Theme.muted;
+                            }
+                            if t.w && !t.blocked: Rectangle {
+                                property <length> ph: max(8px, parent.height * 0.18);
+                                x: 0px;
+                                y: (parent.height - self.ph) / 2;
+                                width: parent.width / 2;
+                                height: self.ph;
+                                background: t.lit ? #6ee7b7 : Theme.muted;
+                            }
+                            if t.e && !t.blocked: Rectangle {
+                                property <length> ph: max(8px, parent.height * 0.18);
+                                x: parent.width / 2;
+                                y: (parent.height - self.ph) / 2;
+                                width: parent.width / 2;
+                                height: self.ph;
+                                background: t.lit ? #6ee7b7 : Theme.muted;
+                            }
+
+                            TouchArea {
+                                enabled: !t.blocked && !root.puzzle-solved;
+                                mouse-cursor: pointer;
+                                clicked => { root.puzzle-tap(t.idx); }
+                            }
                         }
                     }
                 }
             }
-            Card {
-                Label { text: "Шаблон: сюда переносятся лог маршрутов, копии и списки."; }
-            }
-            Card { AboutSlint { } }
-          }
         }
     }
 }

@@ -115,3 +115,22 @@ func stopProcess(pid int, names []string) error {
 	_, err = windows.WaitForSingleObject(h, 2000)
 	return err
 }
+
+func startService(name string) error {
+	m, err := openSCM(windows.SC_MANAGER_CONNECT)
+	if err != nil {
+		return err
+	}
+	defer m.Disconnect()
+	s, err := openService(m, name, windows.SERVICE_START|windows.SERVICE_QUERY_STATUS)
+	if err != nil {
+		return fmt.Errorf("служба %s: %w (нужны права администратора)", name, err)
+	}
+	defer s.Close()
+	if err := s.Start(); err != nil {
+		return fmt.Errorf("служба %s не запустилась: %w", name, err)
+	}
+	return nil
+}
+
+func cleanupZapretResiduals() {}

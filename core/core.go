@@ -688,13 +688,17 @@ func ActiveAIDNSProvider() string {
 
 // SetAIConfig configures whether plain GeoHide UDP DNS is tried before DoH and the preferred AI DoH provider ID.
 func SetAIConfig(plainFirst bool, preferredProviderID string) {
+	pref := strings.TrimSpace(preferredProviderID)
 	mu.Lock()
+	if aiPlainFirst != plainFirst || aiPreferredDNS != pref {
+		lastAIDNS = ""
+	}
 	aiPlainFirst = plainFirst
-	aiPreferredDNS = strings.TrimSpace(preferredProviderID)
+	aiPreferredDNS = pref
 	sw := aiDoH
 	mu.Unlock()
 	if sw != nil {
-		sw.SetPreferredProvider(preferredProviderID)
+		sw.SetPreferredProvider(pref)
 	}
 }
 
@@ -747,6 +751,11 @@ func Stop() error {
 // IsRunning reports whether the tunnel engine or unified router is currently active.
 func IsRunning() bool {
 	return tunnel.IsRunning() || IsRouterRunning()
+}
+
+// IsAWGRunning reports whether the AmneziaWG tunnel itself is currently active.
+func IsAWGRunning() bool {
+	return tunnel.IsRunning()
 }
 
 // CurrentMode returns the active routing mode name.
