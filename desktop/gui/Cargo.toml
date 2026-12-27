@@ -7,6 +7,7 @@ rust-version = "1.92"
 [features]
 default = []
 embed-windows = []
+embed-linux = []
 
 [dependencies]
 # CPU renderer only: no GPU, OpenGL or browser needed.

@@ -86,67 +86,24 @@ pub fn download_and_apply(asset_url: &str) -> Result<(), String> {
     }
     let exe = env::current_exe().map_err(|e| e.to_string())?;
     let exe_dir = exe.parent().ok_or("Не найден каталог программы")?.to_path_buf();
-    let archive = env::temp_dir().join("bypass-tunnel-update.tar.gz");
-    let extract_dir = env::temp_dir().join("bypass-tunnel-update-extract");
-    let _ = fs::remove_file(&archive);
-    let _ = fs::remove_dir_all(&extract_dir);
-    fs::create_dir_all(&extract_dir).map_err(|e| e.to_string())?;
+    let stage = exe_dir.join(".bypass-gui.new");
+    let _ = fs::remove_file(&stage);
 
-    run_curl(asset_url, &archive)?;
-
-    let status = Command::new("tar")
-        .args(["-xzf"])
-        .arg(&archive)
-        .arg("-C")
-        .arg(&extract_dir)
-        .status()
-        .map_err(|e| format!("Не удалось запустить tar: {e}"))?;
-    let _ = fs::remove_file(&archive);
-    if !status.success() {
-        let _ = fs::remove_dir_all(&extract_dir);
-        return Err("Ошибка распаковки обновления".into());
+    run_curl(asset_url, &stage)?;
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&stage, fs::Permissions::from_mode(0o755))
+            .map_err(|e| format!("Не удалось выставить права на запуск: {e}"))?;
     }
 
-    let new_gui = extract_dir.join("bypass-gui");
-    if !new_gui.is_file() {
-        let _ = fs::remove_dir_all(&extract_dir);
-        return Err("В архиве не найден bypass-gui".into());
-    }
-    let new_daemon = extract_dir.join("bypassd");
-
+    // Stop daemon so embedded bypassd is updated on next launch by bundle.id hash.
     let _ = ipc::call(ipc::Request { cmd: "quit".into(), ..Default::default() });
     thread::sleep(Duration::from_millis(250));
 
-    // Replace bypass-gui atomically via temp file + rename.
-    let stage_gui = exe_dir.join(".bypass-gui.new");
-    fs::copy(&new_gui, &stage_gui).map_err(|e| format!("Не удалось скопировать bypass-gui: {e}"))?;
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&stage_gui, fs::Permissions::from_mode(0o755));
-    }
-    fs::rename(&stage_gui, &exe).map_err(|e| format!("Не удалось заменить bypass-gui: {e}"))?;
-
-    // Replace bypassd if present nearby or in ../../../core.
-    if new_daemon.is_file() {
-        let candidates = [
-            exe_dir.join("bypassd"),
-            exe_dir.join("../../../core/bypassd"),
-        ];
-        for dst in candidates {
-            if dst.is_file() {
-                if let Some(p) = dst.parent() {
-                    let stage_d = p.join(".bypassd.new");
-                    if fs::copy(&new_daemon, &stage_d).is_ok() {
-                        use std::os::unix::fs::PermissionsExt;
-                        let _ = fs::set_permissions(&stage_d, fs::Permissions::from_mode(0o755));
-                        let _ = fs::rename(&stage_d, &dst);
-                        break;
-                    }
-                }
-            }
-        }
-    }
-    let _ = fs::remove_dir_all(&extract_dir);
+    fs::rename(&stage, &exe).map_err(|e| {
+        let _ = fs::remove_file(&stage);
+        format!("Не удалось заменить бинарник: {e}")
+    })?;
 
     let mut spawn = Command::new(&exe);
     spawn.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());

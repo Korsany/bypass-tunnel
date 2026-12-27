@@ -82,7 +82,7 @@ func pickDesktopAsset(assets []ghAsset) (name, url string, size int64) {
 				return a.Name, a.BrowserDownloadURL, a.Size
 			}
 		case "linux":
-			if strings.Contains(low, "linux") && strings.HasSuffix(low, ".tar.gz") {
+			if strings.Contains(low, "linux") && !strings.HasSuffix(low, ".tar.gz") && !strings.HasSuffix(low, ".zip") {
 				return a.Name, a.BrowserDownloadURL, a.Size
 			}
 		}

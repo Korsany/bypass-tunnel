@@ -53,9 +53,53 @@ fn extract_embedded_windows_daemon() -> Option<PathBuf> {
     daemon_path.is_file().then_some(daemon_path)
 }
 
+#[cfg(all(target_os = "linux", feature = "embed-linux"))]
+fn extract_embedded_linux_daemon() -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    const BYPASSD_BYTES: &[u8] = include_bytes!("../../../core/bypassd");
+
+    let mut h: u64 = 0xcbf29ce484222325;
+    for byte in BYPASSD_BYTES {
+        h ^= *byte as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    let expected = format!("{h:016x}");
+
+    let base = env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))?;
+    let dir = base.join("bypass-tunnel/bin");
+    let _ = std::fs::create_dir_all(&dir);
+
+    let daemon_path = dir.join("bypassd");
+    let stamp_path = dir.join("bundle.id");
+    let up_to_date = std::fs::read_to_string(&stamp_path)
+        .map(|s| s.trim() == expected)
+        .unwrap_or(false)
+        && daemon_path.is_file();
+
+    if !up_to_date {
+        let _ = ipc::call(ipc::Request { cmd: "quit".into(), ..Default::default() });
+        thread::sleep(Duration::from_millis(200));
+        let stage = dir.join(".bypassd.new");
+        if std::fs::write(&stage, BYPASSD_BYTES).is_ok() {
+            let _ = std::fs::set_permissions(&stage, std::fs::Permissions::from_mode(0o755));
+            let _ = std::fs::rename(&stage, &daemon_path);
+            let _ = std::fs::write(&stamp_path, &expected);
+        }
+    }
+
+    daemon_path.is_file().then_some(daemon_path)
+}
+
 fn find_bypassd() -> Option<PathBuf> {
     #[cfg(all(windows, feature = "embed-windows"))]
     if let Some(p) = extract_embedded_windows_daemon() {
+        return Some(p);
+    }
+
+    #[cfg(all(target_os = "linux", feature = "embed-linux"))]
+    if let Some(p) = extract_embedded_linux_daemon() {
         return Some(p);
     }
 
