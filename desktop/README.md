@@ -13,6 +13,8 @@ core/bypassd ctl up                  # DPI (SOCKS5 :1080) и прокси Telegr
 core/bypassd ctl up -tun             # весь трафик системы
 core/bypassd ctl up -conf wg.conf    # AmneziaWG
 core/bypassd ctl down
+core/bypassd ctl scan                # что уже запущено из других средств обхода
+sudo core/bypassd ctl stop zapret    # остановить по id из scan (демон тоже от root)
 (cd desktop/gui && cargo run --release)   # нужны Rust 1.92+, pkg-config, libfontconfig-dev
 ```
 

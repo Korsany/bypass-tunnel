@@ -15,6 +15,37 @@ fn send(app: &App, request: ipc::Request) {
     });
 }
 
+/// Scan and stop requests only touch the conflicts list.
+fn check(app: &App, request: ipc::Request) {
+    app.set_busy(true);
+    app.set_scan_text("Проверяю…".into());
+    let weak = app.as_weak();
+    std::thread::spawn(move || {
+        let result = ipc::call(request);
+        let _ = weak.upgrade_in_event_loop(move |app| {
+            app.set_busy(false);
+            let response = match result {
+                Ok(r) => r,
+                Err(e) => return app.set_scan_text(e.into()),
+            };
+            let text = if !response.ok {
+                format!("Ошибка: {}", response.error)
+            } else if response.conflicts.is_empty() {
+                "Ничего из известного списка не запущено.".into()
+            } else {
+                "Они могут мешать Bypass Tunnel. Автозапуск не меняется.".into()
+            };
+            app.set_scan_text(text.into());
+            let items: Vec<Conflict> = response
+                .conflicts
+                .into_iter()
+                .map(|c| Conflict { id: c.id.into(), name: c.name.into(), details: c.details.join("\n").into() })
+                .collect();
+            app.set_conflicts(slint::ModelRc::new(slint::VecModel::from(items)));
+        });
+    });
+}
+
 fn apply(app: &App, result: Result<ipc::Response, String>) {
     app.set_busy(false);
     match result {
@@ -68,6 +99,18 @@ fn main() -> Result<(), slint::PlatformError> {
             ..Default::default()
         };
         send(&app, request);
+    });
+    let weak = app.as_weak();
+    app.on_scan(move || {
+        if let Some(app) = weak.upgrade() {
+            check(&app, ipc::Request { cmd: "scan".into(), ..Default::default() });
+        }
+    });
+    let weak = app.as_weak();
+    app.on_stop(move |id| {
+        if let Some(app) = weak.upgrade() {
+            check(&app, ipc::Request { cmd: "stop".into(), id: id.to_string(), ..Default::default() });
+        }
     });
     send(&app, ipc::Request { cmd: "status".into(), ..Default::default() });
     app.run()

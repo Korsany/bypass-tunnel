@@ -5,6 +5,8 @@
 //	bypassd serve
 //	bypassd ctl up [-tun] [-conf file.conf] [-dpi=false] [-tgws=false]
 //	bypassd ctl down | status | log | quit
+//	bypassd ctl scan
+//	bypassd ctl stop <id>
 //
 // Protocol (for GUI/TUI): one JSON Request line over 127.0.0.1:47811, one JSON Response line back.
 package main
@@ -43,6 +45,7 @@ type Request struct {
 	DPI   bool   `json:"dpi,omitempty"`
 	TGWS  bool   `json:"tgws,omitempty"`
 	Conf  string `json:"conf,omitempty"` // AmneziaWG config text
+	ID    string `json:"id,omitempty"`   // conflict to stop
 }
 
 type Status struct {
@@ -60,6 +63,8 @@ type Response struct {
 	Error  string          `json:"error,omitempty"`
 	Status Status          `json:"status"`
 	Log    json.RawMessage `json:"log,omitempty"`
+	// Conflicts is set by "scan" and "stop".
+	Conflicts []desktop.Conflict `json:"conflicts,omitempty"`
 }
 
 type daemon struct {
@@ -161,6 +166,15 @@ func (d *daemon) handle(r Request) Response {
 	case "down", "quit":
 		d.down()
 	case "status":
+	case "scan", "stop":
+		var stopErr, err error
+		if r.Cmd == "stop" {
+			stopErr = desktop.Stop(r.ID)
+		}
+		res.Conflicts, err = desktop.Scan()
+		if err = errors.Join(stopErr, err); err != nil {
+			res.OK, res.Error = false, err.Error()
+		}
 	case "log":
 		res.Log = json.RawMessage(core.GetFlowLogJSON())
 	default:
@@ -292,7 +306,7 @@ func serve() error {
 
 func ctl(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: bypassd ctl up|down|status|log|quit")
+		return errors.New("usage: bypassd ctl up|down|status|log|scan|stop <id>|quit")
 	}
 	fs := flag.NewFlagSet("ctl", flag.ExitOnError)
 	tunMode := fs.Bool("tun", false, "route the whole system through TUN")
@@ -302,6 +316,11 @@ func ctl(args []string) error {
 	_ = fs.Parse(args[1:])
 
 	r := Request{Cmd: args[0], Tun: *tunMode, DPI: *dpi, TGWS: *tgws}
+	if r.Cmd == "stop" {
+		if r.ID = fs.Arg(0); r.ID == "" {
+			return errors.New("usage: bypassd ctl stop <id from scan>")
+		}
+	}
 	if *conf != "" {
 		b, err := os.ReadFile(*conf)
 		if err != nil {

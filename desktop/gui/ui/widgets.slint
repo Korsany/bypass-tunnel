@@ -62,3 +62,22 @@ export component NavItem inherits Rectangle {
     }
     TouchArea { clicked => { root.clicked(); } }
 }
+
+export component Pill inherits Rectangle {
+    in property <string> title;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 38px;
+    border-radius: 19px;
+    background: Theme.elevated;
+    opacity: enabled ? 1 : 0.5;
+    Label {
+        text: root.title;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}

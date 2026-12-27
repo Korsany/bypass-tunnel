@@ -16,6 +16,8 @@ pub struct Request {
     pub tgws: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub conf: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub id: String,
 }
 
 #[derive(Deserialize, Default)]
@@ -36,6 +38,15 @@ pub struct Response {
     pub ok: bool,
     pub error: String,
     pub status: Status,
+    pub conflicts: Vec<Conflict>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Conflict {
+    pub id: String,
+    pub name: String,
+    pub details: Vec<String>,
 }
 
 fn token_path() -> Option<PathBuf> {

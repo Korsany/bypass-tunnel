@@ -1,6 +1,8 @@
 import { AboutSlint, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Label, Card, ModuleRow, NavItem } from "widgets.slint";
+import { Label, Card, ModuleRow, NavItem, Pill } from "widgets.slint";
+
+export struct Conflict { id: string, name: string, details: string }
 
 export component App inherits Window {
     title: "Bypass Tunnel";
@@ -20,6 +22,12 @@ export component App inherits Window {
     in-out property <string> conf-path;
     in-out property <int> page: 0;
     callback toggle;
+    in property <[Conflict]> conflicts;
+    in property <string> scan-text: "Ищет другие программы обхода и VPN.";
+    // Two taps to stop: the first one arms the button.
+    in-out property <string> armed;
+    callback scan;
+    callback stop(string);
 
     HorizontalLayout {
         padding: 12px;
@@ -107,13 +115,40 @@ export component App inherits Window {
             }
         }
 
-        if root.page == 2: VerticalLayout {
+        if root.page == 2: ScrollView {
+          VerticalLayout {
             alignment: start;
             spacing: 10px;
+            Card {
+                Label { text: "Что уже запущено"; font-size: 16px; }
+                Label { text: root.scan-text; color: Theme.text2; }
+                Pill {
+                    title: "Проверить";
+                    enabled: !root.busy;
+                    clicked => { root.armed = ""; root.scan(); }
+                }
+            }
+            for item in root.conflicts: Card {
+                Label { text: item.name; font-size: 16px; }
+                Label { text: item.details; color: Theme.text2; font-size: 12px; }
+                Pill {
+                    title: root.armed == item.id ? "Точно остановить?" : "Остановить";
+                    enabled: !root.busy;
+                    clicked => {
+                        if (root.armed == item.id) {
+                            root.armed = "";
+                            root.stop(item.id);
+                        } else {
+                            root.armed = item.id;
+                        }
+                    }
+                }
+            }
             Card {
                 Label { text: "Шаблон: сюда переносятся лог маршрутов, копии и списки."; }
             }
             Card { AboutSlint { } }
+          }
         }
     }
 }
