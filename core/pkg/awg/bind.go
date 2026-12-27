@@ -11,7 +11,6 @@ import (
 	"syscall"
 
 	"github.com/amnezia-vpn/amneziawg-go/v3/conn"
-	"golang.org/x/sys/unix"
 )
 
 // ProtectFunc marks an outbound socket fd to bypass Android's VpnService tunnel.
@@ -52,7 +51,7 @@ func (b *ProtectedBind) listenUDP(network string, port uint16) (*net.UDPConn, ui
 		Control: func(netName, _ string, c syscall.RawConn) error {
 			return c.Control(func(fd uintptr) {
 				if netName == "udp6" {
-					_ = unix.SetsockoptInt(int(fd), unix.IPPROTO_IPV6, unix.IPV6_V6ONLY, 1)
+					setV6Only(fd)
 				}
 				if b.protect != nil && !b.protect(int(fd)) {
 					protectErr = fmt.Errorf("protect(%d) rejected for %s", fd, netName)
@@ -91,7 +90,7 @@ func (b *ProtectedBind) Open(uport uint16) ([]conn.ReceiveFunc, uint16, error) {
 	port := uport
 
 	v4, p4, err := b.listenUDP("udp4", port)
-	if err != nil && !errors.Is(err, unix.EAFNOSUPPORT) {
+	if err != nil && !errors.Is(err, errAFNoSupport) {
 		return nil, 0, err
 	}
 	if v4 != nil {
@@ -103,7 +102,7 @@ func (b *ProtectedBind) Open(uport uint16) ([]conn.ReceiveFunc, uint16, error) {
 	}
 
 	v6, p6, err := b.listenUDP("udp6", port)
-	if err != nil && !errors.Is(err, unix.EAFNOSUPPORT) && !errors.Is(err, unix.EADDRINUSE) {
+	if err != nil && !errors.Is(err, errAFNoSupport) && !errors.Is(err, errAddrInUse) {
 		if b.ipv4 != nil {
 			_ = b.ipv4.Close()
 			b.ipv4 = nil
@@ -168,7 +167,7 @@ func (b *ProtectedBind) SetMark(mark uint32) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	setMark := func(uc *net.UDPConn) error {
+	markConn := func(uc *net.UDPConn) error {
 		if uc == nil {
 			return nil
 		}
@@ -178,17 +177,17 @@ func (b *ProtectedBind) SetMark(mark uint32) error {
 		}
 		var opErr error
 		if err := raw.Control(func(fd uintptr) {
-			opErr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_MARK, int(mark))
+			opErr = setMark(fd, mark)
 		}); err != nil {
 			return err
 		}
 		return opErr
 	}
 
-	if err := setMark(b.ipv4); err != nil {
+	if err := markConn(b.ipv4); err != nil {
 		return err
 	}
-	return setMark(b.ipv6)
+	return markConn(b.ipv6)
 }
 
 func (b *ProtectedBind) Send(bufs [][]byte, ep conn.Endpoint) error {

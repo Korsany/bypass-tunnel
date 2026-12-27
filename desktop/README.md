@@ -1,0 +1,36 @@
+# Bypass Tunnel для ПК (шаблон)
+
+- `core/cmd/bypassd` — фоновый демон на Go и CLI-клиент (основа для TUI).
+- `core/desktop` — TUN, маршруты и защита сокетов для Linux и Windows.
+- `desktop/gui` — окно на Rust + Slint, программный рендерер, без таймеров в простое.
+
+## Linux
+
+```sh
+(cd core && go build -trimpath -ldflags="-s -w" -o bypassd ./cmd/bypassd)
+sudo core/bypassd serve              # без sudo работает только режим прокси
+core/bypassd ctl up                  # DPI (SOCKS5 :1080) и прокси Telegram
+core/bypassd ctl up -tun             # весь трафик системы
+core/bypassd ctl up -conf wg.conf    # AmneziaWG
+core/bypassd ctl down
+(cd desktop/gui && cargo run --release)   # нужны Rust 1.92+, pkg-config, libfontconfig-dev
+```
+
+## Windows (не проверено на реальной системе)
+
+Нужны MinGW-w64 (CGO) и `wintun.dll` с wintun.net рядом с `bypassd.exe`.
+Перед первой сборкой: `cd core && go mod tidy`. Демон запускать от администратора.
+
+## Протокол
+
+TCP `127.0.0.1:47811`, одна строка JSON на запрос и на ответ. Токен лежит в файле,
+пути описаны в `tokenPath` (`cmd/bypassd/main.go`) и `token_path` (`gui/src/ipc.rs`).
+
+## Чего ещё нет
+
+- Правил по приложениям и списков сайтов (действует политика `smart` по умолчанию).
+- Службы systemd / Windows, трея, автозапуска, установщика, полноценного TUI.
+- Windows: DPI вместе с TUN (ciadpi не умеет защищать сокеты), проверки loopback
+  с `IP_UNICAST_IF`.
+- Linux без systemd-resolved: если DNS в локальной сети, он идёт мимо туннеля.
+- Смены сети на лету: после перехода на другой адаптер переподключитесь.

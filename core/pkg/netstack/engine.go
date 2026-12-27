@@ -8,13 +8,11 @@ import (
 	"io"
 	"net"
 	"net/netip"
-	"os"
 	"sync"
 	"syscall"
 	"time"
 
 	"bypass-tunnel/core/pkg/router"
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/buffer"
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
@@ -45,6 +43,8 @@ type AppResolver func(proto int, srcIP string, srcPort int, dstIP string, dstPor
 // Config wires the unified gVisor router to live local modules.
 type Config struct {
 	TunFD       int
+	// Device, if set, is used instead of TunFD (desktop). Read/Write carry one raw IP packet.
+	Device      io.ReadWriteCloser
 	MTU         int
 	Protect     ProtectFunc
 	AppResolver AppResolver
@@ -70,7 +70,7 @@ type Config struct {
 // Engine owns the Android TUN fd and runs a gVisor TCP/UDP stack routing every flow per policy.
 type Engine struct {
 	cfg      Config
-	tunFile  *os.File
+	tunFile  io.ReadWriteCloser
 	stack    *stack.Stack
 	ep       *channel.Endpoint
 	dnsCache *ReverseDNSCache
@@ -85,9 +85,6 @@ type Engine struct {
 
 // Start attaches a gVisor netstack to cfg.TunFD (taking ownership of the fd) and begins routing packets.
 func Start(cfg Config) (*Engine, error) {
-	if cfg.TunFD < 0 {
-		return nil, errors.New("invalid tun fd")
-	}
 	if cfg.MTU < 576 || cfg.MTU > 9000 {
 		cfg.MTU = int(defaultMTU)
 	}
@@ -99,9 +96,13 @@ func Start(cfg Config) (*Engine, error) {
 		logger = NewFlowLogger(250)
 	}
 
-	// Non-blocking fd is handled by Go's poller, so Close() interrupts a pending Read immediately.
-	_ = unix.SetNonblock(cfg.TunFD, true)
-	tunFile := os.NewFile(uintptr(cfg.TunFD), "bypass-tun")
+	tunFile := cfg.Device
+	if tunFile == nil {
+		var err error
+		if tunFile, err = openFD(cfg.TunFD); err != nil {
+			return nil, err
+		}
+	}
 
 	s := stack.New(stack.Options{
 		NetworkProtocols: []stack.NetworkProtocolFactory{
@@ -451,7 +452,7 @@ func (e *Engine) serveTCP(clientConn net.Conn, id stack.TransportEndpointID) {
 	if domain == "" {
 		domain = e.dnsCache.Lookup(dstIP)
 	}
-	app := e.resolveApp(unix.IPPROTO_TCP, id.RemoteAddress, id.RemotePort, id.LocalAddress, id.LocalPort)
+	app := e.resolveApp(syscall.IPPROTO_TCP, id.RemoteAddress, id.RemotePort, id.LocalAddress, id.LocalPort)
 
 	pol := e.cfg.Policy()
 	caps := e.cfg.Caps()
@@ -543,7 +544,7 @@ func (e *Engine) serveDNS(clientConn *gonet.UDPConn, id stack.TransportEndpointI
 	}
 	query := buf[:n]
 	domain := ParseDNSQueryDomain(query)
-	app := e.resolveApp(unix.IPPROTO_UDP, id.RemoteAddress, id.RemotePort, id.LocalAddress, id.LocalPort)
+	app := e.resolveApp(syscall.IPPROTO_UDP, id.RemoteAddress, id.RemotePort, id.LocalAddress, id.LocalPort)
 
 	// Serve repeated bursts (e.g. s.youtube.com) directly from short-lived response cache.
 	if cached := e.dnsCache.GetDNSResponse(query); cached != nil {
@@ -728,7 +729,7 @@ func (e *Engine) serveUDP(clientConn *gonet.UDPConn, id stack.TransportEndpointI
 	dstStr := dstAddrPort.String()
 
 	domain := e.dnsCache.Lookup(dstIP)
-	app := e.resolveApp(unix.IPPROTO_UDP, id.RemoteAddress, id.RemotePort, id.LocalAddress, id.LocalPort)
+	app := e.resolveApp(syscall.IPPROTO_UDP, id.RemoteAddress, id.RemotePort, id.LocalAddress, id.LocalPort)
 
 	pol := e.cfg.Policy()
 	caps := e.cfg.Caps()

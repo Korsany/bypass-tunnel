@@ -4,8 +4,15 @@
 
 #include <getopt.h>
 #include <string.h>
+#ifdef _WIN32
+#include <winsock2.h>
+#define SHUT_RDWR SD_BOTH
+#define CLOSE_SOCKET closesocket
+#else
 #include <sys/socket.h>
 #include <unistd.h>
+#define CLOSE_SOCKET close
+#endif
 #include "ciadpi_bridge.h"
 
 extern int server_fd;
@@ -66,7 +73,7 @@ int ciadpi_run_args(int argc, char **argv)
     __atomic_store_n(&server_fd, fd, __ATOMIC_SEQ_CST);
     if (__atomic_load_n(&stop_requested, __ATOMIC_SEQ_CST)) {
         shutdown(fd, SHUT_RDWR);
-        close(fd);
+        CLOSE_SOCKET(fd);
         __atomic_store_n(&server_fd, 0, __ATOMIC_SEQ_CST);
         clear_params(0, 0);
         return 0;
@@ -74,7 +81,7 @@ int ciadpi_run_args(int argc, char **argv)
     int rc = start_event_loop(fd);
     int cur = __atomic_exchange_n(&server_fd, 0, __ATOMIC_SEQ_CST);
     if (cur > 0) {
-        close(cur);
+        CLOSE_SOCKET(cur);
     }
     clear_params(0, 0);
     return rc;

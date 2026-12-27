@@ -1,0 +1,64 @@
+import { Theme } from "theme.slint";
+
+export component Label inherits Text {
+    color: Theme.text;
+    font-size: 14px;
+    wrap: word-wrap;
+}
+
+export component Card inherits Rectangle {
+    background: Theme.card;
+    border-radius: 18px;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 8px;
+        @children
+    }
+}
+
+export component ModuleRow inherits Card {
+    in property <string> title;
+    in property <string> subtitle;
+    in-out property <bool> on;
+    HorizontalLayout {
+        spacing: 12px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 4px;
+            Label { text: root.title; font-size: 16px; }
+            Label { text: root.subtitle; color: Theme.text2; font-size: 12px; }
+        }
+        Rectangle {
+            width: 48px;
+            height: 28px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 14px;
+            background: root.on ? Theme.light : Theme.divider;
+            Rectangle {
+                width: 20px;
+                height: 20px;
+                border-radius: 10px;
+                y: 4px;
+                x: root.on ? 24px : 4px;
+                background: root.on ? Theme.ink : Theme.muted;
+            }
+            TouchArea { clicked => { root.on = !root.on; } }
+        }
+    }
+}
+
+export component NavItem inherits Rectangle {
+    in property <string> title;
+    in property <bool> active;
+    callback clicked;
+    height: 52px;
+    background: active ? Theme.elevated : transparent;
+    border-radius: 16px;
+    Label {
+        text: root.title;
+        color: root.active ? Theme.text : Theme.text2;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}

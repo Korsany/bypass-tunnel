@@ -444,6 +444,10 @@ func StartRouter(tunFD, mtu int, upstreamDNS string, protector Protector, appRes
 	if tunFD < 0 {
 		return errors.New("invalid tun fd")
 	}
+	return startRouter(netstack.Config{TunFD: tunFD, MTU: mtu, UpstreamDNS: upstreamDNS}, protector, appResolver)
+}
+
+func startRouter(base netstack.Config, protector Protector, appResolver AppResolver) error {
 	var protectFn netstack.ProtectFunc
 	var dohProtectFn doh.ProtectFunc
 	if protector != nil {
@@ -515,12 +519,13 @@ func StartRouter(tunFD, mtu int, upstreamDNS string, protector Protector, appRes
 	}
 
 	eng, err := netstack.Start(netstack.Config{
-		TunFD:               tunFD,
-		MTU:                 mtu,
+		TunFD:               base.TunFD,
+		Device:              base.Device,
+		MTU:                 base.MTU,
 		Protect:             protectFn,
 		AppResolver:         appFn,
 		Logger:              flowLogger,
-		UpstreamDNS:         upstreamDNS,
+		UpstreamDNS:         base.UpstreamDNS,
 		ResolveAIDNS:        resolveAIFn,
 		ResolveSupercellDNS: resolveSupercellFn,
 		Policy: func() router.Policy {

@@ -1,0 +1,119 @@
+import { AboutSlint, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Label, Card, ModuleRow, NavItem } from "widgets.slint";
+
+export component App inherits Window {
+    title: "Bypass Tunnel";
+    preferred-width: 820px;
+    preferred-height: 600px;
+    min-width: 560px;
+    min-height: 420px;
+    background: Theme.surface;
+
+    in property <bool> running;
+    in property <bool> busy;
+    in property <string> status-text: "Отключено";
+    in property <string> tgws-link;
+    in-out property <bool> tun;
+    in-out property <bool> dpi: true;
+    in-out property <bool> tgws: true;
+    in-out property <string> conf-path;
+    in-out property <int> page: 0;
+    callback toggle;
+
+    HorizontalLayout {
+        padding: 12px;
+        spacing: 12px;
+
+        VerticalLayout {
+            width: 150px;
+            spacing: 6px;
+            alignment: start;
+            NavItem { title: "Главная"; active: root.page == 0; clicked => { root.page = 0; } }
+            NavItem { title: "Модули"; active: root.page == 1; clicked => { root.page = 1; } }
+            NavItem { title: "Инструменты"; active: root.page == 2; clicked => { root.page = 2; } }
+        }
+
+        if root.page == 0: VerticalLayout {
+            alignment: center;
+            spacing: 20px;
+            HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 180px;
+                    height: 180px;
+                    border-radius: 90px;
+                    background: root.running ? Theme.light : Theme.card;
+                    opacity: root.busy ? 0.5 : 1;
+                    Label {
+                        text: root.running ? "ВЫКЛ" : "ВКЛ";
+                        color: root.running ? Theme.ink : Theme.text;
+                        font-size: 28px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    TouchArea {
+                        enabled: !root.busy;
+                        clicked => { root.toggle(); }
+                    }
+                }
+            }
+            Label { text: root.status-text; horizontal-alignment: center; }
+            if root.tgws-link != "": Label {
+                text: root.tgws-link;
+                color: Theme.text2;
+                font-size: 12px;
+                horizontal-alignment: center;
+                wrap: char-wrap;
+            }
+        }
+
+        if root.page == 1: ScrollView {
+            VerticalLayout {
+                alignment: start;
+                spacing: 10px;
+                ModuleRow {
+                    title: "Весь трафик (TUN)";
+                    subtitle: "Нужен демон с правами root или администратора";
+                    on <=> root.tun;
+                }
+                ModuleRow {
+                    title: "YouTube и Discord";
+                    subtitle: "ciadpi, SOCKS5 127.0.0.1:1080";
+                    on <=> root.dpi;
+                }
+                ModuleRow {
+                    title: "Telegram";
+                    subtitle: "Локальный прокси, ссылка появится на главной";
+                    on <=> root.tgws;
+                }
+                Card {
+                    Label { text: "AmneziaWG: путь к .conf (только с TUN)"; }
+                    Rectangle {
+                        height: 36px;
+                        background: Theme.elevated;
+                        border-radius: 10px;
+                        TextInput {
+                            x: 10px;
+                            width: parent.width - 20px;
+                            text <=> root.conf-path;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            single-line: true;
+                        }
+                    }
+                }
+                Label { text: "Изменения применяются при следующем включении."; color: Theme.text2; }
+            }
+        }
+
+        if root.page == 2: VerticalLayout {
+            alignment: start;
+            spacing: 10px;
+            Card {
+                Label { text: "Шаблон: сюда переносятся лог маршрутов, копии и списки."; }
+            }
+            Card { AboutSlint { } }
+        }
+    }
+}

@@ -2,6 +2,8 @@ package dpi
 
 /*
 #cgo CFLAGS: -I${SRCDIR}/../../cgo/ciadpi -std=c99 -D_DEFAULT_SOURCE -O2 -Wall -Wno-unused -Wno-unused-parameter -Wno-sign-compare
+#cgo windows CFLAGS: -D_WIN32_WINNT=0x0600
+#cgo windows LDFLAGS: -lws2_32 -lmswsock
 #include <stdlib.h>
 #include "ciadpi_bridge.h"
 */
