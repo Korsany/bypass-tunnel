@@ -507,7 +507,7 @@ func (e *Engine) serveTCP(clientConn net.Conn, id stack.TransportEndpointID) {
 		}
 	}
 
-	relayBidirectional(clientConn, upstream)
+	e.relayLogged(clientConn, upstream, app, domain, dstStr, actualRoute)
 }
 
 func (e *Engine) handleUDP(r *udp.ForwarderRequest) {
@@ -824,19 +824,48 @@ func relayUDP(client net.Conn, upstream net.PacketConn, remoteAddr net.Addr) {
 	<-done
 }
 
-func relayBidirectional(a, b net.Conn) {
+// relayLogged relays a TCP flow and, for DPI flows with the log on, records how it ended:
+// "↑1k ↓0 5.0s" means the request left but the server's answer never arrived.
+func (e *Engine) relayLogged(client, upstream net.Conn, app, domain, dst, route string) {
+	begin := time.Now()
+	up, down, err := relayBidirectional(client, upstream)
+	if route != string(router.ActionDPI) || !e.logger.IsEnabled() {
+		return
+	}
+	// The first ClientHello was written before the relay started and is not counted in up.
+	result := fmt.Sprintf("↑%s ↓%s %.1fs", size(up), size(down), time.Since(begin).Seconds())
+	if err != nil {
+		result += " " + shortErr(err)
+	}
+	e.logger.Add("end", app, domain, dst, route, result)
+}
+
+func size(n int64) string {
+	if n < 1024 {
+		return fmt.Sprintf("%dB", n)
+	}
+	return fmt.Sprintf("%dK", n/1024)
+}
+
+// relayBidirectional returns the bytes sent each way and the server side's read error.
+func relayBidirectional(a, b net.Conn) (up, down int64, serverErr error) {
 	var wg sync.WaitGroup
 	wg.Add(2)
-	copyOne := func(dst, src net.Conn) {
+	copyOne := func(dst, src net.Conn, n *int64, errOut *error) {
 		defer wg.Done()
-		_, _ = io.Copy(dst, src)
+		var err error
+		*n, err = io.Copy(dst, src)
+		if errOut != nil {
+			*errOut = err
+		}
 		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
 			_ = cw.CloseWrite()
 		}
 	}
-	go copyOne(a, b)
-	go copyOne(b, a)
+	go copyOne(a, b, &down, &serverErr)
+	go copyOne(b, a, &up, nil)
 	wg.Wait()
+	return up, down, serverErr
 }
 
 // Unused helper guard for binary import stability.

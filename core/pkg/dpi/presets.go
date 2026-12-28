@@ -18,12 +18,14 @@ var DefaultPresets = []Preset{
 		ID:          "auto_chain",
 		Title:       "Авто: цепочка стратегий (рекомендуемый)",
 		Description: "При сбое соединения ciadpi сам переходит к следующей стратегии и запоминает рабочую",
-		Args: "-T2 -s1 -f-1 -n www.google.com -Qr -t4 " +
-			"-A torst,ssl_err -d1+s " +
+		// Segmentation first: a fake that reaches a nearby server (Google caches inside the
+		// provider) would break the handshake, so fakes are the last resort.
+		Args: "-T3 -d1+s " +
 			"-A torst,ssl_err -d1 -d3+s -s6+s " +
 			"-A torst,ssl_err -o1 -r-5+se " +
-			"-A torst,ssl_err -f-1 -n www.google.com -Qr -t6 " +
-			"-A torst,ssl_err -r1+s -d1",
+			"-A torst,ssl_err -r1+s -d1 " +
+			"-A torst,ssl_err -s1 -f-1 -n www.google.com -Qr -t4 " +
+			"-A torst,ssl_err -f-1 -n www.google.com -Qr -t6",
 	},
 	{
 		ID:          "fake_ttl4_s1",
