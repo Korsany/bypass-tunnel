@@ -19,7 +19,8 @@
         android:layout_gravity="center"
         android:contentDescription="Переключатель Bypass Tunnel"
         android:scaleType="fitCenter"
-        android:src="@drawable/ic_shield" />
+        android:src="@drawable/ic_shield"
+        android:visibility="gone" />
 
     <ImageView
         android:id="@+id/wMiniDot"

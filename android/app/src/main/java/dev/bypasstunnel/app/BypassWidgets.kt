@@ -61,6 +61,8 @@ object BypassWidgets {
             style = style,
         )
 
+    private const val ICON_ROW_BIAS = 0.14f
+
     private fun renderBoundedCardBitmap(
         cellWDp: Float,
         cellHDp: Float,
@@ -68,7 +70,9 @@ object BypassWidgets {
         cardHDp: Float,
         density: Float,
         style: WidgetStyleConfig,
+        verticalBias: Float = 0.5f,
         dotOn: Boolean? = null,
+        powerState: TunnelState? = null,
     ): Bitmap {
         val safeD = density.coerceAtLeast(1f)
         val rawW = (cellWDp * safeD).coerceAtLeast(16f)
@@ -81,7 +85,7 @@ object BypassWidgets {
         val cw = (cardWDp * effD).coerceIn(16f, w.toFloat())
         val ch = (cardHDp * effD).coerceIn(16f, h.toFloat())
         val left = (w - cw) / 2f
-        val top = (h - ch) / 2f
+        val top = (h - ch) * verticalBias.coerceIn(0f, 1f)
 
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
@@ -106,9 +110,13 @@ object BypassWidgets {
             canvas.drawRoundRect(rect, r, r, borderPaint)
         }
 
+        if (powerState != null) {
+            drawPowerButton(canvas, left + cw / 2f, top + ch / 2f, minOf(cw, ch), effD, style, powerState)
+        }
+
         if (dotOn != null) {
-            val dotR = 4f * effD
-            val dotInset = (11f * effD).coerceAtMost(minOf(cw, ch) / 3f)
+            val dotR = 3.5f * effD
+            val dotInset = (10f * effD).coerceAtMost(minOf(cw, ch) / 3f)
             val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = if (dotOn) {
                     if (style.lightTheme) 0xFF121212.toInt() else 0xFFE2E2E2.toInt()
@@ -119,6 +127,70 @@ object BypassWidgets {
             canvas.drawCircle(left + cw - dotInset, top + dotInset, dotR, dotPaint)
         }
         return bmp
+    }
+
+    private fun drawPowerButton(
+        canvas: Canvas,
+        cx: Float,
+        cy: Float,
+        side: Float,
+        effD: Float,
+        style: WidgetStyleConfig,
+        state: TunnelState,
+    ) {
+        val light = style.lightTheme
+        val discR = side * 0.30f
+        val discFill = Paint(Paint.ANTI_ALIAS_FLAG)
+        val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.style = Paint.Style.STROKE
+            strokeWidth = 1.4f * effD
+        }
+        val glyphColor: Int
+        when (state) {
+            is TunnelState.Connected -> {
+                discFill.color = if (light) 0xFF121212.toInt() else 0xFFE8E8E8.toInt()
+                canvas.drawCircle(cx, cy, discR, discFill)
+                ringPaint.color = if (light) 0x2A121212 else 0x42FFFFFF
+                canvas.drawCircle(cx, cy, discR + 2.8f * effD, ringPaint)
+                glyphColor = if (light) 0xFFF2F2F2.toInt() else 0xFF121212.toInt()
+            }
+            is TunnelState.Connecting -> {
+                discFill.color = if (light) 0x1F121212 else 0x2EFFFFFF
+                canvas.drawCircle(cx, cy, discR, discFill)
+                ringPaint.strokeWidth = 2.2f * effD
+                ringPaint.color = if (light) 0xFF121212.toInt() else 0xFFE8E8E8.toInt()
+                canvas.drawCircle(cx, cy, discR, ringPaint)
+                glyphColor = if (light) 0xFF121212.toInt() else 0xFFF2F2F2.toInt()
+            }
+            is TunnelState.Error -> {
+                discFill.color = 0x38E57373
+                canvas.drawCircle(cx, cy, discR, discFill)
+                ringPaint.strokeWidth = 1.6f * effD
+                ringPaint.color = 0xCCE57373.toInt()
+                canvas.drawCircle(cx, cy, discR, ringPaint)
+                glyphColor = 0xFFE57373.toInt()
+            }
+            TunnelState.Idle -> {
+                discFill.color = if (light) 0x18000000 else 0x26FFFFFF
+                canvas.drawCircle(cx, cy, discR, discFill)
+                ringPaint.color = if (light) 0x26000000 else 0x38FFFFFF
+                canvas.drawCircle(cx, cy, discR, ringPaint)
+                glyphColor = if (light) 0xFF3A3A3A.toInt() else 0xFFE2E2E2.toInt()
+            }
+        }
+
+        val glyphR = discR * 0.46f
+        val stroke = (glyphR * 0.26f).coerceAtLeast(1.8f * effD)
+        val glyphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.style = Paint.Style.STROKE
+            strokeWidth = stroke
+            strokeCap = Paint.Cap.ROUND
+            color = glyphColor
+        }
+        val arcCy = cy + glyphR * 0.08f
+        val arcRect = RectF(cx - glyphR, arcCy - glyphR, cx + glyphR, arcCy + glyphR)
+        canvas.drawArc(arcRect, -52f, 284f, false, glyphPaint)
+        canvas.drawLine(cx, arcCy - glyphR * 1.08f, cx, arcCy - glyphR * 0.12f, glyphPaint)
     }
 
     private fun cellSizeDp(
@@ -219,11 +291,16 @@ object BypassWidgets {
         val (cellW, cellH) = cellSizeDp(context, options, defaultW = 140f, defaultH = 60f)
         // Keep a sleek horizontal pill height on tall HyperOS/Vivo cells unless resized taller.
         val cardH = if (cellH < 120f) minOf(cellH, 60f) else cellH
+        val bias = if (cellH > cardH) ICON_ROW_BIAS else 0.5f
+        val extraPx = ((cellH - cardH) * d).coerceAtLeast(0f)
+        val topPad = (extraPx * bias).toInt()
+        val botPad = (extraPx - topPad).toInt()
         val rv = RemoteViews(context.packageName, R.layout.widget_toggle)
         rv.setImageViewBitmap(
             R.id.wToggleBg,
-            renderBoundedCardBitmap(cellW, cellH, cellW, cardH, d, style),
+            renderBoundedCardBitmap(cellW, cellH, cellW, cardH, d, style, verticalBias = bias),
         )
+        rv.setViewPadding(R.id.wToggleContent, 0, topPad, 0, botPad)
         rv.setImageViewResource(
             R.id.wToggleSwitch,
             if (active) R.drawable.ic_widget_switch_on else R.drawable.ic_widget_switch_off,
@@ -242,13 +319,20 @@ object BypassWidgets {
         val d = context.resources.displayMetrics.density
         val (cellW, cellH) = cellSizeDp(context, options, defaultW = 220f, defaultH = 64f)
         val cardH = if (cellH < 120f) minOf(cellH, 64f) else cellH
+        val bias = if (cellH > cardH) ICON_ROW_BIAS else 0.5f
+        val extraPx = ((cellH - cardH) * d).coerceAtLeast(0f)
+        val padH = (14 * d).toInt()
+        val baseV = (8 * d).toInt()
+        val topShift = (extraPx * bias).toInt()
+        val botShift = (extraPx - topShift).toInt()
         val rv = RemoteViews(context.packageName, R.layout.widget_status)
         val active = state is TunnelState.Connected || state is TunnelState.Connecting
 
         rv.setImageViewBitmap(
             R.id.wStatusBg,
-            renderBoundedCardBitmap(cellW, cellH, cellW, cardH, d, style),
+            renderBoundedCardBitmap(cellW, cellH, cellW, cardH, d, style, verticalBias = bias),
         )
+        rv.setViewPadding(R.id.wStatusContent, padH, baseV + topShift, padH, baseV + botShift)
 
         rv.setViewVisibility(R.id.wStatusDot, if (style.showStatusDot) View.VISIBLE else View.GONE)
         rv.setImageViewResource(
@@ -320,6 +404,7 @@ object BypassWidgets {
         val minDim = minOf(cellW, cellH)
         // True square matching app icon size on HyperOS/Vivo; expands naturally if resized >= 2x2.
         val side = if (minDim < 110f) minOf(minDim, 60f) else minDim
+        val bias = if (cellH > side && minDim < 110f) ICON_ROW_BIAS else 0.5f
         val rv = RemoteViews(context.packageName, R.layout.widget_mini)
         rv.setImageViewBitmap(
             R.id.wMiniBg,
@@ -330,18 +415,12 @@ object BypassWidgets {
                 cardHDp = side,
                 density = d,
                 style = style,
+                verticalBias = bias,
                 dotOn = if (style.showStatusDot) active else null,
+                powerState = state,
             ),
         )
-        val iconColor = when {
-            state is TunnelState.Error -> Color.parseColor("#E57373")
-            style.lightTheme && active -> Color.parseColor("#121212")
-            style.lightTheme -> Color.parseColor("#8A8A8A")
-            active -> Color.parseColor("#E2E2E2")
-            else -> Color.parseColor("#6E6E6E")
-        }
-        rv.setInt(R.id.wMiniIcon, "setColorFilter", iconColor)
-        // Status dot is drawn onto the card bitmap itself so it stays anchored on tall cells.
+        rv.setViewVisibility(R.id.wMiniIcon, View.GONE)
         rv.setViewVisibility(R.id.wMiniDot, View.GONE)
         rv.setOnClickPendingIntent(R.id.widgetMiniRoot, togglePendingIntent(context))
         return rv
