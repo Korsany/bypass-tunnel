@@ -10,6 +10,7 @@ dist/
 core/bypassd
 desktop/gui/target/
 .gradle/
+.kotlin/
 local.properties
 .idea/
 *.iml
