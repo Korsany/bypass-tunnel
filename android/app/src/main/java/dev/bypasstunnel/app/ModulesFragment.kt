@@ -290,9 +290,16 @@ class ModulesFragment : Fragment() {
         } else {
             s.parsedBlacklistApps().size
         }
+        val lanLabel = if (s.bypassLan) "LAN: мимо VPN" else "LAN: в туннель"
+        val filterStatus = buildString {
+            append(listMode)
+            if (listCount > 0) append(" • прилож.: $listCount")
+            append(" • ")
+            append(lanLabel)
+        }
         addCard(
             title = "Списки (Ч/Б)",
-            status = if (listCount > 0) "$listMode • приложений: $listCount" else listMode,
+            status = filterStatus,
             hasSwitch = false,
             checked = false,
             onConfigure = {

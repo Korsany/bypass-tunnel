@@ -42,6 +42,7 @@ data class AppSettings(
     val dpiExtraDomains: String = "",
     val dpiNetworkCacheJson: String = "{}",
     val customPolicyJson: String = "",
+    val bypassLan: Boolean = true,
     val autoStart: Boolean = false,
 ) {
     fun effectiveAiDomains(): List<String> {
@@ -227,6 +228,7 @@ class SettingsStore(context: Context) {
         dpiExtraDomains = prefs.getString("dpi_extra_domains", "").orEmpty(),
         dpiNetworkCacheJson = prefs.getString("dpi_network_cache_json", "{}") ?: "{}",
         customPolicyJson = prefs.getString("custom_policy_json", "").orEmpty(),
+        bypassLan = prefs.getBoolean("bypass_lan", true),
         autoStart = prefs.getBoolean("auto_start", false),
     )
 
@@ -288,6 +290,7 @@ class SettingsStore(context: Context) {
             .putString("dpi_extra_domains", settings.dpiExtraDomains)
             .putString("dpi_network_cache_json", settings.dpiNetworkCacheJson)
             .putString("custom_policy_json", settings.customPolicyJson)
+            .putBoolean("bypass_lan", settings.bypassLan)
             .putBoolean("auto_start", settings.autoStart)
             .apply()
     }

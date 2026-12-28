@@ -311,7 +311,7 @@ class BypassVpnService : VpnService() {
                 .setBlocking(true)
                 .addAddress("10.0.0.2", 24)
                 .addDnsServer("10.0.0.1")
-                .addRoute("0.0.0.0", 0)
+            applyVpnRoutes(builder, settings.bypassLan)
 
             // Prevent routing loops for our own app sockets (protected direct, DoH, tg-ws-proxy, ciadpi).
             runCatching { builder.addDisallowedApplication(packageName) }
@@ -708,6 +708,48 @@ class BypassVpnService : VpnService() {
 
         fun stop(context: Context) {
             context.startService(Intent(context, BypassVpnService::class.java).apply { action = ACTION_STOP })
+        }
+
+        // Non-overlapping IPv4 ranges excluded when bypassLan is enabled.
+        // 10.0.0.0/24 stays routed into TUN so the virtual address (10.0.0.2) and DNS (10.0.0.1) work.
+        private val LAN_EXCLUDED_RANGES: List<LongRange> = listOf(
+            0x00000000L..0x00FFFFFFL, // 0.0.0.0/8
+            0x0A000100L..0x0AFFFFFFL, // 10.0.0.0/8 minus 10.0.0.0/24
+            0x64400000L..0x647FFFFFL, // 100.64.0.0/10 (CGNAT / Tailscale)
+            0x7F000000L..0x7FFFFFFFL, // 127.0.0.0/8 (loopback)
+            0xA9FE0000L..0xA9FEFFFFL, // 169.254.0.0/16 (link-local)
+            0xAC100000L..0xAC1FFFFFL, // 172.16.0.0/12
+            0xC0A80000L..0xC0A8FFFFL, // 192.168.0.0/16
+            0xE0000000L..0xFFFFFFFFL, // 224.0.0.0/3 (multicast + reserved/broadcast)
+        )
+
+        private fun applyVpnRoutes(builder: Builder, bypassLan: Boolean) {
+            if (!bypassLan) {
+                builder.addRoute("0.0.0.0", 0)
+                return
+            }
+            var next = 0L
+            for (ex in LAN_EXCLUDED_RANGES) {
+                if (next < ex.first) addRangeRoutes(builder, next, ex.first - 1L)
+                if (ex.last + 1L > next) next = ex.last + 1L
+            }
+            if (next <= 0xFFFFFFFFL) addRangeRoutes(builder, next, 0xFFFFFFFFL)
+        }
+
+        private fun addRangeRoutes(builder: Builder, start: Long, end: Long) {
+            var cur = start
+            while (cur <= end) {
+                val lowBit = if (cur == 0L) 32 else java.lang.Long.numberOfTrailingZeros(cur)
+                var prefix = 32 - lowBit
+                while (prefix < 32) {
+                    val size = 1L shl (32 - prefix)
+                    if (cur + size - 1L <= end) break
+                    prefix++
+                }
+                val ip = "${(cur ushr 24) and 0xFF}.${(cur ushr 16) and 0xFF}.${(cur ushr 8) and 0xFF}.${cur and 0xFF}"
+                builder.addRoute(ip, prefix)
+                cur += 1L shl (32 - prefix)
+            }
         }
     }
 }

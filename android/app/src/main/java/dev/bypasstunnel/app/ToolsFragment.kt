@@ -105,6 +105,9 @@ class ToolsFragment : Fragment() {
             saveZipLauncher.launch(SharedUiHelpers.BASE_AWG_ASSET)
         }
 
+        binding.btnPinMiniWidget.setOnClickListener {
+            BypassWidgets.requestPin(requireContext(), MiniWidgetProvider::class.java)
+        }
         binding.btnPinToggleWidget.setOnClickListener {
             BypassWidgets.requestPin(requireContext(), ToggleWidgetProvider::class.java)
         }

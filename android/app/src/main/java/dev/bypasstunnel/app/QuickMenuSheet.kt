@@ -107,7 +107,7 @@ object QuickMenuSheet {
         }
         addItem(
             "Виджеты на рабочий стол",
-            "Кнопка 2×1 и статус 3×1",
+            "Мини 1×1, кнопка 2×1 и статус 3×1",
         ) {
             SharedUiHelpers.showWidgetsDialog(ctx)
         }

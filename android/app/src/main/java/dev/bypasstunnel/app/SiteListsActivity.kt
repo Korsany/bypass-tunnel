@@ -75,6 +75,7 @@ class SiteListsActivity : AppCompatActivity() {
         var selectedBlApps = s.parsedBlacklistApps()
         var selectedWlApps = s.parsedWhitelistApps()
         lateinit var swWhitelist: MaterialSwitch
+        lateinit var swBypassLan: MaterialSwitch
         lateinit var blDomains: DomainListView
         lateinit var wlDomains: DomainListView
 
@@ -82,6 +83,7 @@ class SiteListsActivity : AppCompatActivity() {
             markSaved(
                 settingsStore.load().copy(
                     filterMode = if (swWhitelist.isChecked) "whitelist" else "blacklist",
+                    bypassLan = swBypassLan.isChecked,
                     blacklistDomains = blDomains.text,
                     blacklistApps = selectedBlApps.joinToString(", "),
                     whitelistDomains = wlDomains.text,
@@ -101,6 +103,29 @@ class SiteListsActivity : AppCompatActivity() {
             setOnCheckedChangeListener { _, _ -> saveNow() }
         }
         swBody.addView(swWhitelist)
+        swBypassLan = MaterialSwitch(this).apply {
+            text = "Обход локальной сети (LAN)"
+            isChecked = s.bypassLan
+            setTextColor(getColor(R.color.text_primary))
+            textSize = 14f
+            setPadding(0, dp(8), 0, 0)
+            setOnCheckedChangeListener { _, _ ->
+                saveNow()
+                if (BypassVpnService.state.value is TunnelState.Connected) {
+                    Toast.makeText(
+                        this@SiteListsActivity,
+                        "Переподключи VPN, чтобы применить обход LAN",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+        }
+        swBody.addView(swBypassLan)
+        swBody.addView(TextView(this).apply {
+            text = "192.168.*, 10.*, 172.16–31.*, 100.64.*, mDNS — мимо туннеля (DNS 10.0.0.1 остаётся в VPN)."
+            textSize = 12f
+            setTextColor(getColor(R.color.text_secondary))
+        })
         container.addView(swCard, cardParams())
 
         // Blacklist card

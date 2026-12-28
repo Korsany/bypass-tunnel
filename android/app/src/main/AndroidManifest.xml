@@ -91,6 +91,18 @@
                 android:resource="@xml/widget_status_info" />
         </receiver>
 
+        <receiver
+            android:name=".MiniWidgetProvider"
+            android:exported="true"
+            android:label="Bypass Tunnel — Мини (1×1)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_mini_info" />
+        </receiver>
+
         <service
             android:name=".BypassVpnService"
             android:exported="false"

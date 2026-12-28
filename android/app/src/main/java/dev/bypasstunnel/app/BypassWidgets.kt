@@ -106,6 +106,11 @@ object BypassWidgets {
             val rv = buildStatusViews(context, state)
             mgr.updateAppWidget(statusIds, rv)
         }
+        val miniIds = mgr.getAppWidgetIds(ComponentName(context, MiniWidgetProvider::class.java))
+        if (miniIds.isNotEmpty()) {
+            val rv = buildMiniViews(context, state)
+            mgr.updateAppWidget(miniIds, rv)
+        }
     }
 
     fun handleToggle(context: Context) {
@@ -237,6 +242,32 @@ object BypassWidgets {
         rv.setOnClickPendingIntent(R.id.wStatusTextBox, openAppPendingIntent(context))
         return rv
     }
+
+    fun buildMiniViews(context: Context, state: TunnelState): RemoteViews {
+        val active = state is TunnelState.Connected || state is TunnelState.Connecting
+        val style = loadStyle(context)
+        val d = context.resources.displayMetrics.density
+        val rv = RemoteViews(context.packageName, R.layout.widget_mini)
+        rv.setImageViewBitmap(
+            R.id.wMiniBg,
+            renderCardBitmap((72 * d).toInt(), (72 * d).toInt(), d, style),
+        )
+        val iconColor = when {
+            state is TunnelState.Error -> Color.parseColor("#E57373")
+            style.lightTheme && active -> Color.parseColor("#121212")
+            style.lightTheme -> Color.parseColor("#8A8A8A")
+            active -> Color.parseColor("#E2E2E2")
+            else -> Color.parseColor("#6E6E6E")
+        }
+        rv.setInt(R.id.wMiniIcon, "setColorFilter", iconColor)
+        rv.setViewVisibility(R.id.wMiniDot, if (style.showStatusDot) View.VISIBLE else View.GONE)
+        rv.setImageViewResource(
+            R.id.wMiniDot,
+            if (active) R.drawable.bg_widget_dot_on else R.drawable.bg_widget_dot_off,
+        )
+        rv.setOnClickPendingIntent(R.id.widgetMiniRoot, togglePendingIntent(context))
+        return rv
+    }
 }
 
 class ToggleWidgetProvider : AppWidgetProvider() {
@@ -256,6 +287,13 @@ class ToggleWidgetProvider : AppWidgetProvider() {
 class StatusWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, mgr: AppWidgetManager, ids: IntArray) {
         val rv = BypassWidgets.buildStatusViews(context, BypassVpnService.state.value)
+        mgr.updateAppWidget(ids, rv)
+    }
+}
+
+class MiniWidgetProvider : AppWidgetProvider() {
+    override fun onUpdate(context: Context, mgr: AppWidgetManager, ids: IntArray) {
+        val rv = BypassWidgets.buildMiniViews(context, BypassVpnService.state.value)
         mgr.updateAppWidget(ids, rv)
     }
 }
