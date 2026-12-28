@@ -26,7 +26,7 @@ import (
 var baseAwgZip []byte
 
 const (
-	appVersion = "1.3.7"
+	appVersion = "1.3.8"
 
 	defaultDoHEndpoints = "https://1.1.1.1/dns-query,https://1.0.0.1/dns-query,https://cloudflare-dns.com/dns-query,https://dns.google/dns-query"
 	defaultBlacklist    = "*.ru, *.su, *.рф"

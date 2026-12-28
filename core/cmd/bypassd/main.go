@@ -214,6 +214,7 @@ func restorePausedServices() (restored []string, failed []string, err error) {
 }
 
 func (d *daemon) down() {
+	stopZapret()
 	d.stopEngine()
 	_, _, _ = restorePausedServices()
 }
@@ -795,6 +796,14 @@ func (d *daemon) handle(r Request) Response {
 		} else {
 			res.Message = "Установлена актуальная версия: v" + info.Current
 		}
+
+	case "zapret_status", "zapret_install", "zapret_pick", "zapret_up":
+		st, err := zapretCommand(r.Cmd, d.status.Tun || d.status.DPI)
+		if err != nil {
+			res.OK, res.Error = false, err.Error()
+		}
+		raw, _ := json.Marshal(st)
+		res.Data = raw
 
 	case "scan", "stop":
 		var stopErr, err error

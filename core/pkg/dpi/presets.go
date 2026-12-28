@@ -16,7 +16,7 @@ var DefaultPresets = []Preset{
 		ID:          "fake_ttl4_s1",
 		Title:       "Fake TTL 4 + Split 1 (рекомендуемый)",
 		Description: "Fake TLS с SNI www.google.com, TTL=4 и split по 1 байту",
-		Args:        "-f-1 -n www.google.com -Qr -s1 -t4 -a1",
+		Args:        "-s1 -f-1 -n www.google.com -Qr -t4 -a1",
 	},
 	{
 		ID:          "fake_ttl4_r6",
@@ -70,7 +70,7 @@ var DefaultPresets = []Preset{
 		ID:          "fake_ttl4_s1s_r1s",
 		Title:       "Fake TTL 4 + Split/TLSRec SNI",
 		Description: "Fake TLS с SNI www.google.com, TTL=4, -s1+s и -r1+s",
-		Args:        "-f-1 -n www.google.com -Qr -s1+s -r1+s -t4 -a1",
+		Args:        "-s1+s -f-1 -n www.google.com -Qr -r1+s -t4 -a1",
 	},
 	{
 		ID:          "fake_ttl5_plain",

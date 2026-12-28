@@ -50,7 +50,7 @@ var DefaultTargets = []Target{
 	{ID: "connectivity", URL: "http://www.gstatic.com/generate_204"},
 	{ID: "youtube", URL: "https://www.youtube.com/", MinBytes: 16 * 1024},
 	{ID: "youtube_img", URL: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", MinBytes: 8 * 1024},
-	{ID: "youtube_video", URL: "https://redirector.googlevideo.com/report_mapping", MinBytes: 16 * 1024},
+	{ID: "youtube_video", URL: "https://redirector.googlevideo.com/report_mapping?di=no", MinBytes: 16},
 	{ID: "discord", URL: "https://discord.com/api/v9/experiments", MinBytes: 100},
 	{ID: "discord_cdn", URL: "https://cdn.discordapp.com/embed/avatars/0.png", MinBytes: 500},
 	{ID: "telegram", URL: "https://web.telegram.org/"},
@@ -63,7 +63,7 @@ var DefaultTargets = []Target{
 var DefaultDPITargets = []Target{
 	{ID: "youtube", URL: "https://www.youtube.com/", MinBytes: 16 * 1024},
 	{ID: "youtube_img", URL: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", MinBytes: 8 * 1024},
-	{ID: "youtube_video", URL: "https://redirector.googlevideo.com/report_mapping", MinBytes: 16 * 1024},
+	{ID: "youtube_video", URL: "https://redirector.googlevideo.com/report_mapping?di=no", MinBytes: 16},
 	{ID: "discord", URL: "https://discord.com/api/v9/experiments", MinBytes: 100},
 	{ID: "discord_cdn", URL: "https://cdn.discordapp.com/embed/avatars/0.png", MinBytes: 500},
 }

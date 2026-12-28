@@ -437,16 +437,8 @@ func (e *Engine) serveTCP(clientConn net.Conn, id stack.TransportEndpointID) {
 	dstAddrPort := netip.AddrPortFrom(dstIP, dstPort)
 	dstStr := dstAddrPort.String()
 
-	// Peek initial payload (up to 4KB, short deadline) for TLS SNI / HTTP Host.
-	_ = clientConn.SetReadDeadline(time.Now().Add(400 * time.Millisecond))
-	firstBuf := make([]byte, 4096)
-	firstN, _ := clientConn.Read(firstBuf)
-	_ = clientConn.SetReadDeadline(time.Time{})
-
-	var firstPayload []byte
-	if firstN > 0 {
-		firstPayload = firstBuf[:firstN]
-	}
+	// Peek the initial payload for TLS SNI / HTTP Host.
+	firstPayload := readFirstPayload(clientConn)
 
 	domain := SniffHost(firstPayload)
 	if domain == "" {

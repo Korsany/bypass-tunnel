@@ -34,7 +34,8 @@ func targetsForService(serviceID string) []probeTarget {
 		// Verify real substantial payloads including googlevideo.com, not just generate_204.
 		{url: "https://www.youtube.com/", minBytes: 16 * 1024},
 		{url: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", minBytes: 8 * 1024},
-		{url: "https://redirector.googlevideo.com/report_mapping", minBytes: 16 * 1024},
+		// Answers with a short text about the client, not a payload.
+		{url: "https://redirector.googlevideo.com/report_mapping?di=no", minBytes: 16},
 	}
 	dc := []probeTarget{
 		{url: "https://discord.com/api/v9/experiments", minBytes: 100},

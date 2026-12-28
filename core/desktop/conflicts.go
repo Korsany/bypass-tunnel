@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"bypass-tunnel/core/desktop/zapret"
 )
 
 // Conflict is another bypass or VPN tool that is running right now.
@@ -82,6 +84,11 @@ func Scan() ([]Conflict, error) {
 		return nil, err
 	}
 	services := listServices()
+	for pid := range processes {
+		if zapret.Owns(pid) {
+			delete(processes, pid)
+		}
+	}
 	found := []Conflict{}
 	for _, t := range catalog {
 		c := Conflict{ID: t.id, Name: t.name}
