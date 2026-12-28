@@ -51,15 +51,44 @@ object BypassWidgets {
         updateAll(context)
     }
 
-    fun renderCardBitmap(widthPx: Int, heightPx: Int, density: Float, style: WidgetStyleConfig): Bitmap {
-        val w = widthPx.coerceAtLeast(16)
-        val h = heightPx.coerceAtLeast(16)
+    fun renderCardBitmap(widthPx: Int, heightPx: Int, density: Float, style: WidgetStyleConfig): Bitmap =
+        renderBoundedCardBitmap(
+            cellWDp = widthPx / density.coerceAtLeast(1f),
+            cellHDp = heightPx / density.coerceAtLeast(1f),
+            cardWDp = widthPx / density.coerceAtLeast(1f),
+            cardHDp = heightPx / density.coerceAtLeast(1f),
+            density = density,
+            style = style,
+        )
+
+    private fun renderBoundedCardBitmap(
+        cellWDp: Float,
+        cellHDp: Float,
+        cardWDp: Float,
+        cardHDp: Float,
+        density: Float,
+        style: WidgetStyleConfig,
+        dotOn: Boolean? = null,
+    ): Bitmap {
+        val safeD = density.coerceAtLeast(1f)
+        val rawW = (cellWDp * safeD).coerceAtLeast(16f)
+        val rawH = (cellHDp * safeD).coerceAtLeast(16f)
+        val scale = (960f / maxOf(rawW, rawH)).coerceAtMost(1f)
+        val w = (rawW * scale).toInt().coerceAtLeast(16)
+        val h = (rawH * scale).toInt().coerceAtLeast(16)
+        val effD = safeD * scale
+
+        val cw = (cardWDp * effD).coerceIn(16f, w.toFloat())
+        val ch = (cardHDp * effD).coerceIn(16f, h.toFloat())
+        val left = (w - cw) / 2f
+        val top = (h - ch) / 2f
+
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
-        val strokePx = if (style.showBorder) 1.2f * density else 0f
+        val strokePx = if (style.showBorder) 1.2f * effD else 0f
         val inset = strokePx / 2f
-        val rect = RectF(inset, inset, w - inset, h - inset)
-        val r = style.cornerDp * density
+        val rect = RectF(left + inset, top + inset, left + cw - inset, top + ch - inset)
+        val r = (style.cornerDp * effD).coerceAtMost(minOf(cw, ch) / 2f)
 
         val alpha = ((style.bgOpacity.coerceIn(0, 100) / 100f) * 255f).toInt()
         val baseRgb = if (style.lightTheme) Color.rgb(0xE2, 0xE2, 0xE2) else Color.rgb(0x16, 0x16, 0x16)
@@ -76,7 +105,36 @@ object BypassWidgets {
             }
             canvas.drawRoundRect(rect, r, r, borderPaint)
         }
+
+        if (dotOn != null) {
+            val dotR = 4f * effD
+            val dotInset = (11f * effD).coerceAtMost(minOf(cw, ch) / 3f)
+            val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (dotOn) {
+                    if (style.lightTheme) 0xFF121212.toInt() else 0xFFE2E2E2.toInt()
+                } else {
+                    0xFF4A5754.toInt()
+                }
+            }
+            canvas.drawCircle(left + cw - dotInset, top + dotInset, dotR, dotPaint)
+        }
         return bmp
+    }
+
+    private fun cellSizeDp(
+        context: Context,
+        options: android.os.Bundle?,
+        defaultW: Float,
+        defaultH: Float,
+    ): Pair<Float, Float> {
+        if (options == null) return defaultW to defaultH
+        val landscape = context.resources.configuration.orientation ==
+            android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val wKey = if (landscape) AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH else AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH
+        val hKey = if (landscape) AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT else AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT
+        val w = options.getInt(wKey, 0).toFloat()
+        val h = options.getInt(hKey, 0).toFloat()
+        return (if (w > 0f) w else defaultW) to (if (h > 0f) h else defaultH)
     }
 
     fun requestPin(context: Context, providerClass: Class<out AppWidgetProvider>) {
@@ -96,20 +154,14 @@ object BypassWidgets {
 
     fun updateAll(context: Context, state: TunnelState = BypassVpnService.state.value) {
         val mgr = AppWidgetManager.getInstance(context)
-        val toggleIds = mgr.getAppWidgetIds(ComponentName(context, ToggleWidgetProvider::class.java))
-        if (toggleIds.isNotEmpty()) {
-            val rv = buildToggleViews(context, state)
-            mgr.updateAppWidget(toggleIds, rv)
+        for (id in mgr.getAppWidgetIds(ComponentName(context, ToggleWidgetProvider::class.java))) {
+            mgr.updateAppWidget(id, buildToggleViews(context, state, mgr.getAppWidgetOptions(id)))
         }
-        val statusIds = mgr.getAppWidgetIds(ComponentName(context, StatusWidgetProvider::class.java))
-        if (statusIds.isNotEmpty()) {
-            val rv = buildStatusViews(context, state)
-            mgr.updateAppWidget(statusIds, rv)
+        for (id in mgr.getAppWidgetIds(ComponentName(context, StatusWidgetProvider::class.java))) {
+            mgr.updateAppWidget(id, buildStatusViews(context, state, mgr.getAppWidgetOptions(id)))
         }
-        val miniIds = mgr.getAppWidgetIds(ComponentName(context, MiniWidgetProvider::class.java))
-        if (miniIds.isNotEmpty()) {
-            val rv = buildMiniViews(context, state)
-            mgr.updateAppWidget(miniIds, rv)
+        for (id in mgr.getAppWidgetIds(ComponentName(context, MiniWidgetProvider::class.java))) {
+            mgr.updateAppWidget(id, buildMiniViews(context, state, mgr.getAppWidgetOptions(id)))
         }
     }
 
@@ -156,14 +208,21 @@ object BypassWidgets {
         )
     }
 
-    fun buildToggleViews(context: Context, state: TunnelState): RemoteViews {
+    fun buildToggleViews(
+        context: Context,
+        state: TunnelState,
+        options: android.os.Bundle? = null,
+    ): RemoteViews {
         val active = state is TunnelState.Connected || state is TunnelState.Connecting
         val style = loadStyle(context)
         val d = context.resources.displayMetrics.density
+        val (cellW, cellH) = cellSizeDp(context, options, defaultW = 140f, defaultH = 60f)
+        // Keep a sleek horizontal pill height on tall HyperOS/Vivo cells unless resized taller.
+        val cardH = if (cellH < 120f) minOf(cellH, 60f) else cellH
         val rv = RemoteViews(context.packageName, R.layout.widget_toggle)
         rv.setImageViewBitmap(
             R.id.wToggleBg,
-            renderCardBitmap((140 * d).toInt(), (72 * d).toInt(), d, style),
+            renderBoundedCardBitmap(cellW, cellH, cellW, cardH, d, style),
         )
         rv.setImageViewResource(
             R.id.wToggleSwitch,
@@ -173,16 +232,22 @@ object BypassWidgets {
         return rv
     }
 
-    fun buildStatusViews(context: Context, state: TunnelState): RemoteViews {
+    fun buildStatusViews(
+        context: Context,
+        state: TunnelState,
+        options: android.os.Bundle? = null,
+    ): RemoteViews {
         val settings = SettingsStore(context).load()
         val style = loadStyle(context)
         val d = context.resources.displayMetrics.density
+        val (cellW, cellH) = cellSizeDp(context, options, defaultW = 220f, defaultH = 64f)
+        val cardH = if (cellH < 120f) minOf(cellH, 64f) else cellH
         val rv = RemoteViews(context.packageName, R.layout.widget_status)
         val active = state is TunnelState.Connected || state is TunnelState.Connecting
 
         rv.setImageViewBitmap(
             R.id.wStatusBg,
-            renderCardBitmap((260 * d).toInt(), (72 * d).toInt(), d, style),
+            renderBoundedCardBitmap(cellW, cellH, cellW, cardH, d, style),
         )
 
         rv.setViewVisibility(R.id.wStatusDot, if (style.showStatusDot) View.VISIBLE else View.GONE)
@@ -243,14 +308,30 @@ object BypassWidgets {
         return rv
     }
 
-    fun buildMiniViews(context: Context, state: TunnelState): RemoteViews {
+    fun buildMiniViews(
+        context: Context,
+        state: TunnelState,
+        options: android.os.Bundle? = null,
+    ): RemoteViews {
         val active = state is TunnelState.Connected || state is TunnelState.Connecting
         val style = loadStyle(context)
         val d = context.resources.displayMetrics.density
+        val (cellW, cellH) = cellSizeDp(context, options, defaultW = 60f, defaultH = 60f)
+        val minDim = minOf(cellW, cellH)
+        // True square matching app icon size on HyperOS/Vivo; expands naturally if resized >= 2x2.
+        val side = if (minDim < 110f) minOf(minDim, 60f) else minDim
         val rv = RemoteViews(context.packageName, R.layout.widget_mini)
         rv.setImageViewBitmap(
             R.id.wMiniBg,
-            renderCardBitmap((72 * d).toInt(), (72 * d).toInt(), d, style),
+            renderBoundedCardBitmap(
+                cellWDp = cellW,
+                cellHDp = cellH,
+                cardWDp = side,
+                cardHDp = side,
+                density = d,
+                style = style,
+                dotOn = if (style.showStatusDot) active else null,
+            ),
         )
         val iconColor = when {
             state is TunnelState.Error -> Color.parseColor("#E57373")
@@ -260,11 +341,8 @@ object BypassWidgets {
             else -> Color.parseColor("#6E6E6E")
         }
         rv.setInt(R.id.wMiniIcon, "setColorFilter", iconColor)
-        rv.setViewVisibility(R.id.wMiniDot, if (style.showStatusDot) View.VISIBLE else View.GONE)
-        rv.setImageViewResource(
-            R.id.wMiniDot,
-            if (active) R.drawable.bg_widget_dot_on else R.drawable.bg_widget_dot_off,
-        )
+        // Status dot is drawn onto the card bitmap itself so it stays anchored on tall cells.
+        rv.setViewVisibility(R.id.wMiniDot, View.GONE)
         rv.setOnClickPendingIntent(R.id.widgetMiniRoot, togglePendingIntent(context))
         return rv
     }
@@ -279,21 +357,54 @@ class ToggleWidgetProvider : AppWidgetProvider() {
     }
 
     override fun onUpdate(context: Context, mgr: AppWidgetManager, ids: IntArray) {
-        val rv = BypassWidgets.buildToggleViews(context, BypassVpnService.state.value)
-        mgr.updateAppWidget(ids, rv)
+        val state = BypassVpnService.state.value
+        for (id in ids) {
+            mgr.updateAppWidget(id, BypassWidgets.buildToggleViews(context, state, mgr.getAppWidgetOptions(id)))
+        }
+    }
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        mgr: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: android.os.Bundle,
+    ) {
+        mgr.updateAppWidget(appWidgetId, BypassWidgets.buildToggleViews(context, BypassVpnService.state.value, newOptions))
     }
 }
 
 class StatusWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, mgr: AppWidgetManager, ids: IntArray) {
-        val rv = BypassWidgets.buildStatusViews(context, BypassVpnService.state.value)
-        mgr.updateAppWidget(ids, rv)
+        val state = BypassVpnService.state.value
+        for (id in ids) {
+            mgr.updateAppWidget(id, BypassWidgets.buildStatusViews(context, state, mgr.getAppWidgetOptions(id)))
+        }
+    }
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        mgr: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: android.os.Bundle,
+    ) {
+        mgr.updateAppWidget(appWidgetId, BypassWidgets.buildStatusViews(context, BypassVpnService.state.value, newOptions))
     }
 }
 
 class MiniWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, mgr: AppWidgetManager, ids: IntArray) {
-        val rv = BypassWidgets.buildMiniViews(context, BypassVpnService.state.value)
-        mgr.updateAppWidget(ids, rv)
+        val state = BypassVpnService.state.value
+        for (id in ids) {
+            mgr.updateAppWidget(id, BypassWidgets.buildMiniViews(context, state, mgr.getAppWidgetOptions(id)))
+        }
+    }
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        mgr: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: android.os.Bundle,
+    ) {
+        mgr.updateAppWidget(appWidgetId, BypassWidgets.buildMiniViews(context, BypassVpnService.state.value, newOptions))
     }
 }
