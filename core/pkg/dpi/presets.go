@@ -13,6 +13,19 @@ type Preset struct {
 // Benchmarks on RU ISP DPI: fake+TTL4..6 with -Qr passed 5/5 (YT+ytimg+googlevideo+Discord) in 659-931ms.
 var DefaultPresets = []Preset{
 	{
+		// Each -A group is tried when the previous one ends in a reset, a timeout or a broken
+		// handshake; ciadpi remembers the winner per server. The families differ on purpose.
+		ID:          "auto_chain",
+		Title:       "Авто: цепочка стратегий (рекомендуемый)",
+		Description: "При сбое соединения ciadpi сам переходит к следующей стратегии и запоминает рабочую",
+		Args: "-T2 -s1 -f-1 -n www.google.com -Qr -t4 " +
+			"-A torst,ssl_err -d1+s " +
+			"-A torst,ssl_err -d1 -d3+s -s6+s " +
+			"-A torst,ssl_err -o1 -r-5+se " +
+			"-A torst,ssl_err -f-1 -n www.google.com -Qr -t6 " +
+			"-A torst,ssl_err -r1+s -d1",
+	},
+	{
 		ID:          "fake_ttl4_s1",
 		Title:       "Fake TTL 4 + Split 1 (рекомендуемый)",
 		Description: "Fake TLS с SNI www.google.com, TTL=4 и split по 1 байту",

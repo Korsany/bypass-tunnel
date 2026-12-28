@@ -754,6 +754,9 @@ func (e *Engine) serveUDP(clientConn *gonet.UDPConn, id stack.TransportEndpointI
 	}
 	defer upstream.Close()
 	e.logger.Add("udp", app, domain, dstStr, "direct", dec.Reason)
+	if caps.DPIEnabled {
+		upstream = &decoyConn{Conn: upstream}
+	}
 	relayDatagrams(clientConn, upstream)
 }
 

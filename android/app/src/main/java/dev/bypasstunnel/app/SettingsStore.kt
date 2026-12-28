@@ -36,7 +36,7 @@ data class AppSettings(
     val tgwsCfWorkers: String = "",
     val enableDpi: Boolean = false,
     val dpiAddr: String = "127.0.0.1:1080",
-    val dpiPresetOrArgs: String = "fake_ttl4_r6",
+    val dpiPresetOrArgs: String = "auto_chain",
     val dpiYtDomains: String = DEFAULT_DPI_YT_DOMAINS,
     val dpiDcDomains: String = DEFAULT_DPI_DC_DOMAINS,
     val dpiExtraDomains: String = "",
@@ -216,7 +216,10 @@ class SettingsStore(context: Context) {
         tgwsCfWorkers = prefs.getString("tgws_cf_workers", "").orEmpty(),
         enableDpi = prefs.getBoolean("enable_dpi", false),
         dpiAddr = prefs.getString("dpi_addr", "127.0.0.1:1080") ?: "127.0.0.1:1080",
-        dpiPresetOrArgs = prefs.getString("dpi_preset_or_args", "fake_ttl4_r6") ?: "fake_ttl4_r6",
+        // The old default was saved for everyone who never chose a strategy: move them to the chain.
+        dpiPresetOrArgs = prefs.getString("dpi_preset_or_args", null)
+            ?.takeUnless { it == "fake_ttl4_r6" && !prefs.getBoolean("dpi_chain_offered", false) }
+            ?: "auto_chain",
         dpiYtDomains = prefs.getString("dpi_yt_domains", AppSettings.DEFAULT_DPI_YT_DOMAINS)
             ?: AppSettings.DEFAULT_DPI_YT_DOMAINS,
         dpiDcDomains = prefs.getString("dpi_dc_domains", AppSettings.DEFAULT_DPI_DC_DOMAINS)
@@ -278,6 +281,7 @@ class SettingsStore(context: Context) {
             .putString("tgws_cf_workers", settings.tgwsCfWorkers)
             .putBoolean("enable_dpi", settings.enableDpi)
             .putString("dpi_addr", settings.dpiAddr)
+            .putBoolean("dpi_chain_offered", true)
             .putString("dpi_preset_or_args", settings.dpiPresetOrArgs)
             .putString("dpi_yt_domains", settings.dpiYtDomains)
             .putString("dpi_dc_domains", settings.dpiDcDomains)

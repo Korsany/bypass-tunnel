@@ -196,7 +196,7 @@ class BypassVpnService : VpnService() {
                 settings.dpiPresetOrArgs.isNotBlank() -> settings.dpiPresetOrArgs
                 cachedYtDpi.isNotBlank() -> cachedYtDpi
                 cachedDcDpi.isNotBlank() -> cachedDcDpi
-                else -> "fake_ttl4_r6"
+                else -> "auto_chain"
             }
 
             // Apply routing policy first (including global blacklist/whitelist and AI lists).
@@ -239,7 +239,9 @@ class BypassVpnService : VpnService() {
             var dpiActiveAddr = ""
             if (shouldStartDpi && dpiPresetToStart.isNotBlank()) {
                 withCore(myGen) {
-                    Core.startDPI(settings.dpiAddr, dpiPresetToStart, cacheDir.absolutePath, protector)
+                    // No protect(fd) here: the app is outside its own VPN, and a failed
+                    // protect call would fail the connection.
+                    Core.startDPI(settings.dpiAddr, dpiPresetToStart, cacheDir.absolutePath, null)
                 }
                 dpiActivePreset = Core.dpiActivePreset()
                 dpiActiveAddr = Core.dpiListenAddr()

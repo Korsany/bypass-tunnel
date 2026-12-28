@@ -69,7 +69,7 @@ func dialSOCKS5(ctx context.Context, proxyAddr string, host string, port uint16,
 		return fail(err)
 	}
 	if respHdr[0] != 0x05 || respHdr[1] != 0x00 {
-		return fail(fmt.Errorf("socks5 connect failed: code %d", respHdr[1]))
+		return fail(fmt.Errorf("socks5 code %d", respHdr[1]))
 	}
 	// Drain BND.ADDR + BND.PORT
 	switch respHdr[3] {
