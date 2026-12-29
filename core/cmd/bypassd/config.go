@@ -48,6 +48,7 @@ type Settings struct {
 	EnableTun          bool              `json:"enable_tun"`
 	EnableAwg          bool              `json:"enable_awg"`
 	AwgAutoSelect      bool              `json:"awg_auto_select"`
+	AwgCheckLoc        bool              `json:"awg_check_loc"`
 	AutoPauseConflicts bool              `json:"auto_pause_conflicts"`
 	EnableDoh          bool              `json:"enable_doh"`
 	DohEndpoints       string            `json:"doh_endpoints"`
@@ -88,6 +89,7 @@ func defaultSettings() Settings {
 		EnableTun:          true,
 		EnableAwg:          true,
 		AwgAutoSelect:      true,
+		AwgCheckLoc:        false,
 		AutoPauseConflicts: true,
 		EnableDoh:          true,
 		DohEndpoints:       defaultDoHEndpoints,

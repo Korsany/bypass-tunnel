@@ -48,6 +48,7 @@ pub struct Settings {
     pub enable_tun: bool,
     pub enable_awg: bool,
     pub awg_auto_select: bool,
+    pub awg_check_loc: bool,
     pub auto_pause_conflicts: bool,
     pub enable_doh: bool,
     pub doh_endpoints: String,

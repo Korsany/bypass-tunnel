@@ -28,6 +28,7 @@ data class AppSettings(
     val aiAppsViaAwg: Boolean = true,
     val enableAwg: Boolean = true,
     val awgAutoSelect: Boolean = true,
+    val awgCheckLoc: Boolean = false,
     val enableDoh: Boolean = true,
     val dohEndpoints: String = DEFAULT_DOH_ENDPOINTS,
     val enableSupercellDns: Boolean = true,
@@ -209,6 +210,7 @@ class SettingsStore(context: Context) {
         aiAppsViaAwg = prefs.getBoolean("ai_apps_via_awg", true),
         enableAwg = prefs.getBoolean("enable_awg", true),
         awgAutoSelect = prefs.getBoolean("awg_auto_select", true),
+        awgCheckLoc = prefs.getBoolean("awg_check_loc", false),
         enableDoh = prefs.getBoolean("enable_doh", true),
         dohEndpoints = prefs.getString("doh_endpoints", AppSettings.DEFAULT_DOH_ENDPOINTS)
             ?.ifBlank { AppSettings.DEFAULT_DOH_ENDPOINTS }
@@ -279,6 +281,7 @@ class SettingsStore(context: Context) {
             .putBoolean("ai_apps_via_awg", settings.aiAppsViaAwg)
             .putBoolean("enable_awg", settings.enableAwg)
             .putBoolean("awg_auto_select", settings.awgAutoSelect)
+            .putBoolean("awg_check_loc", settings.awgCheckLoc)
             .putBoolean("enable_doh", settings.enableDoh)
             .putString("doh_endpoints", settings.dohEndpoints)
             .putBoolean("enable_supercell_dns", settings.enableSupercellDns)

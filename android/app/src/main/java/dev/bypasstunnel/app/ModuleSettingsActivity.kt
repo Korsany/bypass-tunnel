@@ -719,11 +719,18 @@ class ModuleSettingsActivity : AppCompatActivity() {
                 settingsStore.save(settingsStore.load().copy(enableAwg = on))
             })
             addView(switchRow(
-                "Автовыбор (мин. пинг + не RU)",
-                "Проверяет cloudflare trace (loc), отсекает мёртвые туннели и RU-выходы.",
+                "Автовыбор (мин. пинг)",
+                "Автоматически выбирать самый быстрый рабочий профиль и переключаться при сбое.",
                 s0.awgAutoSelect,
             ) { on ->
                 settingsStore.save(settingsStore.load().copy(awgAutoSelect = on))
+            })
+            addView(switchRow(
+                "Отсекать RU-выход (trace)",
+                "Выкл по умолчанию: доп. проверка cloudflare trace замедляет подключение.",
+                s0.awgCheckLoc,
+            ) { on ->
+                settingsStore.save(settingsStore.load().copy(awgCheckLoc = on))
             })
         })
 

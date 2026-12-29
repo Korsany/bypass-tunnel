@@ -444,7 +444,7 @@ func (d *daemon) up(r Request) (err error) {
 				continue
 			}
 			exitLoc := ""
-			if s.AwgAutoSelect && len(candidates) > 1 {
+			if s.AwgCheckLoc && s.AwgAutoSelect && len(candidates) > 1 {
 				var trace struct {
 					OK    bool   `json:"ok"`
 					Loc   string `json:"loc"`
@@ -461,7 +461,7 @@ func (d *daemon) up(r Request) (err error) {
 					continue
 				}
 				exitLoc = trace.Loc
-			} else if len(candidates) == 1 {
+			} else if s.AwgCheckLoc {
 				var trace struct {
 					OK  bool   `json:"ok"`
 					Loc string `json:"loc"`

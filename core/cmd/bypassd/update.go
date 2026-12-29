@@ -81,11 +81,19 @@ func pickDesktopAsset(assets []ghAsset) (name, url string, size int64) {
 		low := strings.ToLower(a.Name)
 		switch runtime.GOOS {
 		case "windows":
-			if strings.Contains(low, "windows") && strings.HasSuffix(low, ".exe") {
+			if strings.Contains(low, "windows") && strings.HasSuffix(low, ".exe") &&
+				!strings.Contains(low, "setup") && !strings.Contains(low, "installer") {
 				return a.Name, a.BrowserDownloadURL, a.Size
 			}
 		case "linux":
-			if strings.Contains(low, "linux") && !strings.HasSuffix(low, ".tar.gz") && !strings.HasSuffix(low, ".zip") {
+			if strings.Contains(low, "linux") &&
+				!strings.HasSuffix(low, ".tar.gz") &&
+				!strings.HasSuffix(low, ".zip") &&
+				!strings.HasSuffix(low, ".deb") &&
+				!strings.HasSuffix(low, ".rpm") &&
+				!strings.HasSuffix(low, ".sh") &&
+				!strings.HasSuffix(low, ".appimage") &&
+				!strings.HasSuffix(low, ".pkg.tar.zst") {
 				return a.Name, a.BrowserDownloadURL, a.Size
 			}
 		}

@@ -24,6 +24,7 @@ fn collect_settings(app: &App) -> ipc::Settings {
         enable_tun: app.get_enable_tun(),
         enable_awg: app.get_enable_awg(),
         awg_auto_select: app.get_awg_auto_select(),
+        awg_check_loc: app.get_awg_check_loc(),
         auto_pause_conflicts: app.get_auto_pause_conflicts(),
         enable_doh: app.get_enable_doh(),
         doh_endpoints: app.get_doh_endpoints().to_string(),
@@ -65,6 +66,7 @@ fn apply_settings(app: &App, s: &ipc::Settings) {
     app.set_enable_tun(s.enable_tun);
     app.set_enable_awg(s.enable_awg);
     app.set_awg_auto_select(s.awg_auto_select);
+    app.set_awg_check_loc(s.awg_check_loc);
     app.set_auto_pause_conflicts(s.auto_pause_conflicts);
     app.set_enable_doh(s.enable_doh);
     app.set_doh_endpoints(s.doh_endpoints.clone().into());

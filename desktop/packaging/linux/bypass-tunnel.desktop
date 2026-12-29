@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Bypass Tunnel
+Comment=DPI and AmneziaWG bypass tunnel
+Exec=bypass-tunnel
+Icon=bypass-tunnel
+Terminal=false
+Categories=Network;Security;
+StartupNotify=true
+StartupWMClass=bypass-tunnel

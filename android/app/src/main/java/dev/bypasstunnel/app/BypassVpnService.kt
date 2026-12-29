@@ -282,7 +282,7 @@ class BypassVpnService : VpnService() {
                     try {
                         val started = startSingleAwgProfile(myGen, cand, protector)
                         var exitLoc = ""
-                        if (settings.awgAutoSelect && candidates.size > 1) {
+                        if (settings.awgCheckLoc && settings.awgAutoSelect && candidates.size > 1) {
                             val trace = runCatching { org.json.JSONObject(Core.probeAWGTraceJSON(5000)) }.getOrNull()
                             val ok = trace?.optBoolean("ok", false) == true
                             val loc = trace?.optString("loc").orEmpty()
@@ -293,6 +293,11 @@ class BypassVpnService : VpnService() {
                                 error("exit loc=RU")
                             }
                             exitLoc = loc
+                        } else if (settings.awgCheckLoc) {
+                            val trace = runCatching { org.json.JSONObject(Core.probeAWGTraceJSON(3500)) }.getOrNull()
+                            if (trace?.optBoolean("ok", false) == true) {
+                                exitLoc = trace.optString("loc").orEmpty()
+                            }
                         }
                         awgActive = true
                         resolvedEndpoint = started.first

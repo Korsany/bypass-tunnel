@@ -54,6 +54,7 @@ export component App inherits Window {
     in-out property <bool> enable-tun: true;
     in-out property <bool> enable-awg: true;
     in-out property <bool> awg-auto-select: true;
+    in-out property <bool> awg-check-loc: false;
     in-out property <bool> auto-pause-conflicts: true;
     in-out property <bool> enable-doh: true;
     in-out property <string> doh-endpoints;
@@ -627,9 +628,15 @@ export component App inherits Window {
                                     toggled(v) => { root.save-settings(); }
                                 }
                                 SwitchRow {
-                                    title: "Автовыбор (пинг + проверка loc)";
-                                    subtitle: "Проверяет cloudflare trace (loc), пропускает мёртвые туннели и RU-выходы.";
+                                    title: "Автовыбор по пингу";
+                                    subtitle: "При сбое подключения автоматически пробует ближайшие живые профили.";
                                     on <=> root.awg-auto-select;
+                                    toggled(v) => { root.save-settings(); }
+                                }
+                                SwitchRow {
+                                    title: "Отсекать RU-выход (trace)";
+                                    subtitle: "Выкл по умолчанию: доп. проверка cloudflare trace замедляет подключение.";
+                                    on <=> root.awg-check-loc;
                                     toggled(v) => { root.save-settings(); }
                                 }
                                 Card {

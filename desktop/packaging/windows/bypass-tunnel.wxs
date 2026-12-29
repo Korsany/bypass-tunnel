@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product
+      Id="*"
+      Name="Bypass Tunnel"
+      Language="1033"
+      Version="$(var.ProductVersion)"
+      Manufacturer="Korsany"
+      UpgradeCode="F920D0BA-8CB2-4312-AFED-46015C9676FE">
+
+    <Package
+        InstallerVersion="405"
+        Compressed="yes"
+        InstallScope="perMachine"
+        Description="DPI and AmneziaWG bypass tunnel desktop client"
+        Manufacturer="Korsany"/>
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Bypass Tunnel is already installed."/>
+    <MediaTemplate EmbedCab="yes"/>
+
+    <Icon Id="AppIcon.ico" SourceFile="$(var.IconPath)"/>
+    <Property Id="ARPPRODUCTICON" Value="AppIcon.ico"/>
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/Korsany/bypass-tunnel"/>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="Bypass Tunnel">
+          <Component Id="MainExecutable" Guid="*" Win64="yes">
+            <File
+                Id="BypassTunnelExe"
+                Source="$(var.ExePath)"
+                Name="bypass-tunnel.exe"
+                KeyPath="yes"/>
+          </Component>
+        </Directory>
+      </Directory>
+
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="AppMenuDir" Name="Bypass Tunnel">
+          <Component Id="StartMenuShortcut" Guid="*" Win64="yes">
+            <Shortcut
+                Id="AppStartShortcut"
+                Name="Bypass Tunnel"
+                Description="DPI and AmneziaWG bypass tunnel"
+                Target="[INSTALLDIR]bypass-tunnel.exe"
+                WorkingDirectory="INSTALLDIR"
+                Icon="AppIcon.ico"/>
+            <RemoveFolder Id="RemoveAppMenuDir" On="uninstall"/>
+            <RegistryValue
+                Root="HKLM"
+                Key="Software\Korsany\BypassTunnel"
+                Name="StartMenuShortcut"
+                Type="integer"
+                Value="1"
+                KeyPath="yes"/>
+          </Component>
+        </Directory>
+      </Directory>
+
+      <Directory Id="DesktopFolder">
+        <Component Id="DesktopShortcut" Guid="*" Win64="yes">
+          <Shortcut
+              Id="AppDesktopShortcut"
+              Name="Bypass Tunnel"
+              Description="DPI and AmneziaWG bypass tunnel"
+              Target="[INSTALLDIR]bypass-tunnel.exe"
+              WorkingDirectory="INSTALLDIR"
+              Icon="AppIcon.ico"/>
+          <RegistryValue
+              Root="HKLM"
+              Key="Software\Korsany\BypassTunnel"
+              Name="DesktopShortcut"
+              Type="integer"
+              Value="1"
+              KeyPath="yes"/>
+        </Component>
+      </Directory>
+    </Directory>
+
+    <Feature Id="ProductFeature" Title="Bypass Tunnel" Level="1">
+      <ComponentRef Id="MainExecutable"/>
+      <ComponentRef Id="StartMenuShortcut"/>
+      <ComponentRef Id="DesktopShortcut"/>
+    </Feature>
+  </Product>
+</Wix>
