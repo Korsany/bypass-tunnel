@@ -438,13 +438,19 @@ class DpiTesterActivity : AppCompatActivity() {
             card.addView(targetScroll)
         }
 
-        if (!item.running && item.passed == 0 && item.error.isNotBlank()) {
-            card.addView(TextView(this).apply {
-                text = item.error.take(120)
-                textSize = 10f
-                setTextColor(getColor(R.color.text_secondary))
-                setPadding(0, dp(4), 0, 0)
-            })
+        if (!item.running && item.passed < item.total) {
+            val errLine = item.targets
+                .filter { !it.ok && it.error.isNotBlank() }
+                .joinToString(" · ") { "${it.label}: ${it.error}" }
+                .ifBlank { item.error }
+            if (errLine.isNotBlank()) {
+                card.addView(TextView(this).apply {
+                    text = errLine.take(180)
+                    textSize = 10f
+                    setTextColor(getColor(R.color.text_secondary))
+                    setPadding(0, dp(4), 0, 0)
+                })
+            }
         }
         return card
     }
