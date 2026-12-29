@@ -28,7 +28,7 @@ export component App inherits Window {
     in property <bool> running;
     in property <bool> busy;
     in property <bool> elevated;
-    in property <string> app-version: "1.3.8";
+    in property <string> app-version: "1.3.9";
     in property <string> status-text: "Отключено";
     in property <string> status-detail: "Подключение не запущено";
     in property <string> error-text;
@@ -72,13 +72,15 @@ export component App inherits Window {
     in-out property <bool> ai-route-awg: true;
     in-out property <bool> enable-dpi: false;
     in-out property <string> dpi-addr: "127.0.0.1:1080";
-    in-out property <string> dpi-preset: "fake_ttl4_s1";
+    in-out property <string> dpi-preset: "auto_chain";
     in-out property <string> dpi-yt-domains;
     in-out property <string> dpi-dc-domains;
     in-out property <string> dpi-extra-domains;
     in-out property <bool> enable-tgws: true;
     in-out property <string> tgws-addr: "127.0.0.1:1443";
     in-out property <string> tgws-cf-workers;
+    in-out property <string> ext-socks-addr;
+    in-out property <string> ext-socks-mode: "off";
     in-out property <string> selected-profile;
     in-out property <bool> flow-log-enabled: true;
 
@@ -87,9 +89,14 @@ export component App inherits Window {
     in-out property <string> edit-profile-name;
     in-out property <string> edit-profile-conf;
 
-    // DPI presets + logs
+    // DPI presets + logs + zapret2
     in property <[PresetItem]> dpi-presets;
     in property <string> dpi-auto-log: "Нажми «Автоподбор», чтобы проверить реальные потоки YT и Discord.";
+    in property <string> zapret-status-text: "zapret2: нажми «Статус» для проверки (нужны права root/admin).";
+    in property <string> zapret-detail-text;
+    in property <bool> zapret-installed;
+    in property <bool> zapret-running;
+    in property <bool> zapret-busy;
     in property <string> ai-probe-log;
 
     // WARP generator options
@@ -132,6 +139,7 @@ export component App inherits Window {
     callback delete-profile(string);
     callback generate-warp;
     callback dpi-autoselect(string);
+    callback zapret-cmd(string);
     callback ai-best-dns;
     callback ai-clear-cache;
     callback export-backup;
@@ -619,10 +627,22 @@ export component App inherits Window {
                                     toggled(v) => { root.save-settings(); }
                                 }
                                 SwitchRow {
-                                    title: "Автовыбор по пингу";
-                                    subtitle: "При сбое подключения автоматически пробует ближайшие живые профили.";
+                                    title: "Автовыбор (пинг + проверка loc)";
+                                    subtitle: "Проверяет cloudflare trace (loc), пропускает мёртвые туннели и RU-выходы.";
                                     on <=> root.awg-auto-select;
                                     toggled(v) => { root.save-settings(); }
+                                }
+                                Card {
+                                    Text { text: "Внешний SOCKS5 (Aether / Xray / Throne)"; color: Theme.text; font-size: 14px; font-weight: 700; }
+                                    Text { text: "Необязательно: направить ИИ или заменить AWG через внешний прокси."; color: Theme.text2; font-size: 11px; }
+                                    TextField { text <=> root.ext-socks-addr; placeholder: "127.0.0.1:1819"; }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Chip { title: "Выкл"; selected: root.ext-socks-mode == "off"; clicked => { root.ext-socks-mode = "off"; root.save-settings(); } }
+                                        Chip { title: "Только ИИ"; selected: root.ext-socks-mode == "ai"; clicked => { root.ext-socks-mode = "ai"; root.save-settings(); } }
+                                        Chip { title: "Вместо AWG"; selected: root.ext-socks-mode == "awg"; clicked => { root.ext-socks-mode = "awg"; root.save-settings(); } }
+                                        OutlinedPill { title: "Сохранить"; clicked => { root.save-settings(); } }
+                                    }
                                 }
                                 Card {
                                     HorizontalLayout {
@@ -785,6 +805,19 @@ export component App inherits Window {
                                         OutlinedPill { title: "Сохранить"; enabled: !root.busy; clicked => { root.save-settings(); } }
                                     }
                                     Text { text: root.dpi-auto-log; color: Theme.text2; font-size: 11px; font-family: "monospace"; wrap: word-wrap; }
+                                }
+                                Card {
+                                    Text { text: "zapret2 (альтернатива для YouTube / Discord)"; color: Theme.text; font-size: 14px; font-weight: 700; }
+                                    Text { text: root.zapret-status-text; color: root.zapret-running ? #a7f3d0 : Theme.text2; font-size: 12px; font-weight: 600; wrap: word-wrap; }
+                                    if root.zapret-detail-text != "": Text { text: root.zapret-detail-text; color: Theme.text2; font-size: 11px; font-family: "monospace"; wrap: word-wrap; }
+                                    Text { text: "Работает вместо туннеля (сначала выключи подключение). Требует root / администратора."; color: Theme.text2; font-size: 11px; wrap: word-wrap; }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        OutlinedPill { title: "Статус"; enabled: !root.busy; clicked => { root.zapret-cmd("zapret_status"); } }
+                                        OutlinedPill { title: "Установить"; enabled: !root.busy && !root.zapret-busy; clicked => { root.zapret-cmd("zapret_install"); } }
+                                        OutlinedPill { title: "Подобрать"; enabled: !root.busy && !root.zapret-busy && root.zapret-installed; clicked => { root.zapret-cmd("zapret_pick"); } }
+                                        Pill { title: "Запустить"; primary: true; enabled: !root.busy && !root.zapret-busy && root.zapret-installed; clicked => { root.zapret-cmd("zapret_up"); } }
+                                    }
                                 }
                                 Card {
                                     Text { text: "Встроенные стратегии (" + root.dpi-presets.length + ")"; color: Theme.text; font-size: 14px; font-weight: 700; }

@@ -75,6 +75,8 @@ pub struct Settings {
     pub enable_tgws: bool,
     pub tgws_addr: String,
     pub tgws_cf_workers: String,
+    pub ext_socks_addr: String,
+    pub ext_socks_mode: String,
     pub selected_profile: String,
     pub flow_log_enabled: bool,
 }
@@ -106,6 +108,7 @@ pub struct Status {
     pub ai_dns: String,
     pub profile_name: String,
     pub endpoint: String,
+    pub exit_loc: String,
     pub net_key: String,
     pub paused_services: Vec<String>,
     pub engine_info: String,

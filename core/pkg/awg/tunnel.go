@@ -329,6 +329,89 @@ func (t *Tunnel) ProbeHealth(ctx context.Context) error {
 	return nil
 }
 
+// ProbeTrace checks the active AWG tunnel via https://www.cloudflare.com/cdn-cgi/trace
+// (dialing 1.1.1.1:443 directly so no external DNS is needed) and returns exit IP and country code (loc).
+func (t *Tunnel) ProbeTrace(ctx context.Context) (ip, loc string, err error) {
+	t.mu.Lock()
+	dev := t.dev
+	tnet := t.tnet
+	t.mu.Unlock()
+	if dev == nil || tnet == nil {
+		return "", "", errors.New("AWG netstack not running")
+	}
+
+	// Ensure handshake completes before sending the HTTPS trace request.
+	handshakeOK := false
+	deadline := time.Now().Add(4 * time.Second)
+	for {
+		if uapi, uerr := dev.IpcGet(); uerr == nil {
+			for _, line := range strings.Split(uapi, "\n") {
+				if strings.HasPrefix(line, "last_handshake_time_sec=") {
+					val := strings.TrimSpace(strings.TrimPrefix(line, "last_handshake_time_sec="))
+					if val != "" && val != "0" {
+						handshakeOK = true
+						break
+					}
+				}
+			}
+		}
+		if handshakeOK {
+			break
+		}
+		dCtx, cancel := context.WithTimeout(ctx, 1200*time.Millisecond)
+		c, dialErr := tnet.DialContextTCPAddrPort(dCtx, netip.MustParseAddrPort("1.1.1.1:443"))
+		cancel()
+		if dialErr == nil {
+			_ = c.Close()
+			handshakeOK = true
+			break
+		}
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if !handshakeOK {
+		return "", "", errors.New("no AWG handshake")
+	}
+
+	tr := &http.Transport{
+		DialContext: func(c context.Context, _, _ string) (net.Conn, error) {
+			return tnet.DialContextTCPAddrPort(c, netip.MustParseAddrPort("1.1.1.1:443"))
+		},
+		TLSClientConfig: &tls.Config{
+			ServerName: "www.cloudflare.com",
+			MinVersion: tls.VersionTLS12,
+		},
+		DisableKeepAlives: true,
+	}
+	client := &http.Client{Transport: tr, Timeout: 4500 * time.Millisecond}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://www.cloudflare.com/cdn-cgi/trace", nil)
+	if err != nil {
+		return "", "", err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", "", fmt.Errorf("AWG trace failed: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", "", fmt.Errorf("AWG trace HTTP %d", resp.StatusCode)
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	for _, line := range strings.Split(string(body), "\n") {
+		if strings.HasPrefix(line, "ip=") {
+			ip = strings.TrimSpace(strings.TrimPrefix(line, "ip="))
+		} else if strings.HasPrefix(line, "loc=") {
+			loc = strings.ToUpper(strings.TrimSpace(strings.TrimPrefix(line, "loc=")))
+		}
+	}
+	if loc == "" && ip == "" {
+		return "", "", errors.New("AWG trace returned empty response")
+	}
+	return ip, loc, nil
+}
+
 // Profile returns the name of the active AmneziaWG profile.
 func (t *Tunnel) Profile() string {
 	t.mu.Lock()

@@ -50,6 +50,8 @@ fn collect_settings(app: &App) -> ipc::Settings {
         enable_tgws: app.get_enable_tgws(),
         tgws_addr: app.get_tgws_addr().to_string(),
         tgws_cf_workers: app.get_tgws_cf_workers().to_string(),
+        ext_socks_addr: app.get_ext_socks_addr().to_string(),
+        ext_socks_mode: app.get_ext_socks_mode().to_string(),
         selected_profile: app.get_selected_profile().to_string(),
         flow_log_enabled: app.get_flow_log_enabled(),
     }
@@ -88,6 +90,8 @@ fn apply_settings(app: &App, s: &ipc::Settings) {
     app.set_enable_tgws(s.enable_tgws);
     app.set_tgws_addr(s.tgws_addr.clone().into());
     app.set_tgws_cf_workers(s.tgws_cf_workers.clone().into());
+    app.set_ext_socks_addr(s.ext_socks_addr.clone().into());
+    app.set_ext_socks_mode(if s.ext_socks_mode.is_empty() { "off".into() } else { s.ext_socks_mode.clone().into() });
     app.set_selected_profile(s.selected_profile.clone().into());
     app.set_flow_log_enabled(s.flow_log_enabled);
 }
@@ -163,7 +167,8 @@ fn apply_status(app: &App, s: &ipc::Status) {
         if s.tgws { active.push("Telegram"); }
         let mut detail = active.join(" · ");
         if !s.profile_name.is_empty() {
-            detail = format!("{detail}  ({}{})", s.profile_name, if s.endpoint.is_empty() { "".into() } else { format!(" · {}", s.endpoint) });
+            let loc = if s.exit_loc.is_empty() { String::new() } else { format!(" · {}", s.exit_loc) };
+            detail = format!("{detail}  ({}{}{})", s.profile_name, loc, if s.endpoint.is_empty() { String::new() } else { format!(" · {}", s.endpoint) });
         }
         app.set_status_detail(detail.into());
     } else {
@@ -681,6 +686,60 @@ fn main() -> Result<(), slint::PlatformError> {
                     Err(e) => app.set_dpi_auto_log(e.clone().into()),
                 }
                 apply_response(app, r, true);
+            });
+        });
+    }
+
+    // zapret2 (alternative to TUN for YouTube/Discord)
+    {
+        let weak = app.as_weak();
+        app.on_zapret_cmd(move |cmd| {
+            let Some(app) = weak.upgrade() else { return };
+            let cmd_s = cmd.to_string();
+            spawn_call(&app, ipc::Request { cmd: cmd_s, ..Default::default() }, |app, r| {
+                if let Ok(ref resp) = r {
+                    if let Some(ref d) = resp.data {
+                        let installed = d.get("installed").and_then(|v| v.as_bool()).unwrap_or(false);
+                        let running = d.get("running").and_then(|v| v.as_bool()).unwrap_or(false);
+                        let busy = d.get("busy").and_then(|v| v.as_bool()).unwrap_or(false);
+                        let progress = d.get("progress").and_then(|v| v.as_str()).unwrap_or("");
+                        let zerr = d.get("error").and_then(|v| v.as_str()).unwrap_or("");
+                        let net = d.get("network").and_then(|v| v.as_str()).unwrap_or("");
+                        app.set_zapret_installed(installed);
+                        app.set_zapret_running(running);
+                        app.set_zapret_busy(busy);
+                        let st = if running {
+                            "Работает"
+                        } else if busy {
+                            "Выполняется…"
+                        } else if installed {
+                            "Установлен (остановлен)"
+                        } else {
+                            "Не установлен"
+                        };
+                        app.set_zapret_status_text(
+                            format!("zapret2: {st}{}", if net.is_empty() { String::new() } else { format!(" · сеть: {net}") }).into()
+                        );
+                        let mut lines = Vec::new();
+                        if !progress.is_empty() {
+                            lines.push(progress.to_string());
+                        }
+                        if !zerr.is_empty() {
+                            lines.push(format!("Ошибка: {zerr}"));
+                        }
+                        if let Some(arr) = d.get("choices").and_then(|v| v.as_array()) {
+                            for c in arr {
+                                let g = c.get("group").and_then(|v| v.as_str()).unwrap_or("?");
+                                let s = c.get("strategy").and_then(|v| v.as_str()).unwrap_or("?");
+                                lines.push(format!("{g}: {s}"));
+                            }
+                        }
+                        app.set_zapret_detail_text(lines.join("\n").into());
+                    }
+                } else if let Err(ref e) = r {
+                    app.set_zapret_detail_text(e.clone().into());
+                }
+                apply_response(app, r, false);
             });
         });
     }

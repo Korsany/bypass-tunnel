@@ -54,6 +54,8 @@ var (
 	lastAIDNS      = ""
 	aiPlainFirst   = true
 	aiPreferredDNS = ""
+	extSocksAddr   = ""
+	extSocksMode   = "off"
 	tgwsSrv        *tgws.Proxy
 	routerEng  *netstack.Engine
 	flowLogger = netstack.NewFlowLogger(250)
@@ -536,9 +538,10 @@ func startRouter(base netstack.Config, protector Protector, appResolver AppResol
 		Caps: func() router.FlowCaps {
 			mu.RLock()
 			dohUp := dohSrv != nil && dohSrv.IsRunning()
+			extAwg := extSocksAddr != "" && extSocksMode == "awg"
 			mu.RUnlock()
 			return router.FlowCaps{
-				AWGEnabled: tunnel.HasNetstack(),
+				AWGEnabled: tunnel.HasNetstack() || extAwg,
 				DPIEnabled: dpiEngine.IsRunning(),
 				DoHEnabled: dohUp,
 			}
@@ -546,6 +549,16 @@ func startRouter(base netstack.Config, protector Protector, appResolver AppResol
 		DialTCPAWG: tunnel.DialTCP,
 		DialUDPAWG: tunnel.DialUDP,
 		DPIAddr:    dpiEngine.ListenAddr,
+		ExtSOCKSAddr: func() string {
+			mu.RLock()
+			defer mu.RUnlock()
+			return extSocksAddr
+		},
+		ExtSOCKSMode: func() string {
+			mu.RLock()
+			defer mu.RUnlock()
+			return extSocksMode
+		},
 		DoHAddr: func() string {
 			mu.RLock()
 			defer mu.RUnlock()
@@ -759,6 +772,36 @@ func CheckAWGHealth(timeoutMs int) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutMs)*time.Millisecond)
 	defer cancel()
 	return tunnel.ProbeHealth(ctx)
+}
+
+// SetExternalSOCKS configures an optional user-run external SOCKS5 proxy (e.g. Aether 127.0.0.1:1819).
+// mode must be "off", "ai", or "awg".
+func SetExternalSOCKS(addr, mode string) {
+	addr = strings.TrimSpace(addr)
+	mode = strings.TrimSpace(strings.ToLower(mode))
+	if mode != "ai" && mode != "awg" {
+		mode = "off"
+	}
+	mu.Lock()
+	extSocksAddr = addr
+	extSocksMode = mode
+	mu.Unlock()
+}
+
+// ProbeAWGTraceJSON probes the active AWG tunnel via cloudflare /cdn-cgi/trace and returns JSON {ok,ip,loc,error}.
+func ProbeAWGTraceJSON(timeoutMs int) string {
+	if timeoutMs <= 0 {
+		timeoutMs = 5000
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutMs)*time.Millisecond)
+	defer cancel()
+	ip, loc, err := tunnel.ProbeTrace(ctx)
+	out := map[string]any{"ok": err == nil, "ip": ip, "loc": loc}
+	if err != nil {
+		out["error"] = err.Error()
+	}
+	b, _ := json.Marshal(out)
+	return string(b)
 }
 
 // AWGHandshakeAgeSec returns seconds since the last completed AWG handshake (0 network traffic),

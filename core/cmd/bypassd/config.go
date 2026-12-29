@@ -26,7 +26,7 @@ import (
 var baseAwgZip []byte
 
 const (
-	appVersion = "1.3.8"
+	appVersion = "1.3.9"
 
 	defaultDoHEndpoints = "https://1.1.1.1/dns-query,https://1.0.0.1/dns-query,https://cloudflare-dns.com/dns-query,https://dns.google/dns-query"
 	defaultBlacklist    = "*.ru, *.su, *.рф"
@@ -74,6 +74,8 @@ type Settings struct {
 	EnableTgws         bool              `json:"enable_tgws"`
 	TgwsAddr           string            `json:"tgws_addr"`
 	TgwsCfWorkers      string            `json:"tgws_cf_workers"`
+	ExtSocksAddr       string            `json:"ext_socks_addr"`
+	ExtSocksMode       string            `json:"ext_socks_mode"` // "off", "ai", "awg"
 	SelectedProfile    string            `json:"selected_profile"`
 	FlowLogEnabled     bool              `json:"flow_log_enabled"`
 }
@@ -103,12 +105,13 @@ func defaultSettings() Settings {
 		AiRouteAwg:         true,
 		EnableDpi:          false,
 		DpiAddr:            "127.0.0.1:1080",
-		DpiPresetOrArgs:    "fake_ttl4_s1",
+		DpiPresetOrArgs:    "auto_chain",
 		DpiNetworkCache:    map[string]string{},
 		DpiYtDomains:       defaultDpiYt,
 		DpiDcDomains:       defaultDpiDc,
 		EnableTgws:         true,
 		TgwsAddr:           "127.0.0.1:1443",
+		ExtSocksMode:       "off",
 		FlowLogEnabled:     true,
 	}
 }
@@ -127,7 +130,7 @@ func normalizeSettings(s *Settings) {
 		s.DpiAddr = "127.0.0.1:1080"
 	}
 	if strings.TrimSpace(s.DpiPresetOrArgs) == "" {
-		s.DpiPresetOrArgs = "fake_ttl4_s1"
+		s.DpiPresetOrArgs = "auto_chain"
 	}
 	if s.DpiNetworkCache == nil {
 		s.DpiNetworkCache = map[string]string{}
@@ -135,6 +138,10 @@ func normalizeSettings(s *Settings) {
 	if strings.TrimSpace(s.TgwsAddr) == "" {
 		s.TgwsAddr = "127.0.0.1:1443"
 	}
+	if s.ExtSocksMode != "ai" && s.ExtSocksMode != "awg" {
+		s.ExtSocksMode = "off"
+	}
+	s.ExtSocksAddr = strings.TrimSpace(s.ExtSocksAddr)
 	if s.AiDnsMode != "manual" {
 		s.AiDnsMode = "auto"
 	}

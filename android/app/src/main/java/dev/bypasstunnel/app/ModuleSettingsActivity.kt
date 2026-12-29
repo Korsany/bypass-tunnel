@@ -719,11 +719,50 @@ class ModuleSettingsActivity : AppCompatActivity() {
                 settingsStore.save(settingsStore.load().copy(enableAwg = on))
             })
             addView(switchRow(
-                "Автовыбор (мин. пинг)",
-                "Автоматически выбирать самый быстрый рабочий профиль и переключаться при сбое.",
+                "Автовыбор (мин. пинг + не RU)",
+                "Проверяет cloudflare trace (loc), отсекает мёртвые туннели и RU-выходы.",
                 s0.awgAutoSelect,
             ) { on ->
                 settingsStore.save(settingsStore.load().copy(awgAutoSelect = on))
+            })
+        })
+
+        c.addView(card().apply {
+            addView(cardTitle("Внешний SOCKS5 (Aether / Xray / Throne)"))
+            addView(hintText("Необязательно: направить ИИ или заменить AWG через внешний прокси."))
+            val (tilExtAddr, etExtAddr) = textInput("Адрес SOCKS5 (напр. 127.0.0.1:1819)", s0.extSocksAddr)
+            addView(tilExtAddr)
+            var extMode = s0.extSocksMode
+            val modeRow = android.widget.LinearLayout(this@ModuleSettingsActivity).apply {
+                orientation = android.widget.LinearLayout.HORIZONTAL
+            }
+            val modeBtns = mutableListOf<Pair<String, com.google.android.material.button.MaterialButton>>()
+            fun paintModes() {
+                for ((id, b) in modeBtns) {
+                    val active = id == extMode
+                    b.setBackgroundColor(getColor(if (active) R.color.accent_primary else R.color.bg_card_elevated))
+                    b.setTextColor(getColor(if (active) R.color.accent_on_primary else R.color.text_primary))
+                }
+            }
+            for ((id, label) in listOf("off" to "Выкл", "ai" to "Только ИИ", "awg" to "Вместо AWG")) {
+                val b = tonalBtn(label) {
+                    extMode = id
+                    paintModes()
+                }.apply {
+                    layoutParams = android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        marginEnd = dp(4)
+                    }
+                }
+                modeBtns += id to b
+                modeRow.addView(b)
+            }
+            paintModes()
+            addView(modeRow)
+            addView(tonalBtn("Сохранить внешний SOCKS5") {
+                val addr = etExtAddr.text?.toString()?.trim().orEmpty()
+                settingsStore.save(settingsStore.load().copy(extSocksAddr = addr, extSocksMode = extMode))
+                runCatching { Core.setExternalSOCKS(addr, extMode) }
+                toast(if (extMode == "off") "Внешний SOCKS5 выключен" else "Внешний SOCKS5: $extMode ($addr)")
             })
         })
 

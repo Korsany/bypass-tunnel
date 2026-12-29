@@ -70,6 +70,7 @@ type Status struct {
 	AIDNS          string   `json:"ai_dns,omitempty"`
 	ProfileName    string   `json:"profile_name,omitempty"`
 	Endpoint       string   `json:"endpoint,omitempty"`
+	ExitLoc        string   `json:"exit_loc,omitempty"`
 	NetKey         string   `json:"net_key,omitempty"`
 	PausedServices []string `json:"paused_services,omitempty"`
 	EngineInfo     string   `json:"engine_info,omitempty"`
@@ -182,6 +183,7 @@ func (d *daemon) applyPolicyLive() error {
 		return err
 	}
 	core.SetAIConfig(d.settings.AiPlainFirst, d.settings.preferredAiDNS())
+	core.SetExternalSOCKS(d.settings.ExtSocksAddr, d.settings.ExtSocksMode)
 	core.SetFlowLogEnabled(d.settings.FlowLogEnabled)
 	return nil
 }
@@ -441,16 +443,36 @@ func (d *daemon) up(r Request) (err error) {
 				awgErr = startErr
 				continue
 			}
+			exitLoc := ""
 			if s.AwgAutoSelect && len(candidates) > 1 {
-				if hErr := core.CheckAWGHealth(4500); hErr != nil {
-					awgErr = fmt.Errorf("%s: %w", c.name, hErr)
+				var trace struct {
+					OK    bool   `json:"ok"`
+					Loc   string `json:"loc"`
+					Error string `json:"error"`
+				}
+				_ = json.Unmarshal([]byte(core.ProbeAWGTraceJSON(5000)), &trace)
+				if !trace.OK {
+					awgErr = fmt.Errorf("%s: %s", c.name, trace.Error)
 					if idx < len(candidates)-1 {
 						continue
 					}
+				} else if trace.Loc == "RU" && idx < len(candidates)-1 {
+					awgErr = fmt.Errorf("%s: exit loc=RU", c.name)
+					continue
+				}
+				exitLoc = trace.Loc
+			} else if len(candidates) == 1 {
+				var trace struct {
+					OK  bool   `json:"ok"`
+					Loc string `json:"loc"`
+				}
+				if json.Unmarshal([]byte(core.ProbeAWGTraceJSON(3500)), &trace) == nil && trace.OK {
+					exitLoc = trace.Loc
 				}
 			}
 			d.status.ProfileName = c.name
 			d.status.Endpoint = c.endpoint
+			d.status.ExitLoc = exitLoc
 			if s.SelectedProfile != c.name {
 				d.settings.SelectedProfile = c.name
 				_ = saveSettings(d.settings)

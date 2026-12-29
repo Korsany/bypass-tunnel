@@ -214,7 +214,10 @@ class BypassVpnService : VpnService() {
                 manualDpi = settings.enableDpi,
                 awgEnabled = settings.enableAwg,
             )
-            withCore(myGen) { Core.setPolicyJSON(policyJson) }
+            withCore(myGen) {
+                Core.setPolicyJSON(policyJson)
+                Core.setExternalSOCKS(settings.extSocksAddr, settings.extSocksMode)
+            }
 
             val label = if (settings.enableAwg && profileName.isNotBlank()) profileName else settings.routingMode
             if (isStale(myGen)) return
@@ -274,15 +277,28 @@ class BypassVpnService : VpnService() {
 
                 val candidates = buildAwgCandidates(profileStore, sourcePath, isZip, profileName, settings.awgAutoSelect)
                 var lastErr: Exception? = null
-                for (cand in candidates) {
+                for ((idx, cand) in candidates.withIndex()) {
                     if (isStale(myGen)) return
                     try {
                         val started = startSingleAwgProfile(myGen, cand, protector)
+                        var exitLoc = ""
+                        if (settings.awgAutoSelect && candidates.size > 1) {
+                            val trace = runCatching { org.json.JSONObject(Core.probeAWGTraceJSON(5000)) }.getOrNull()
+                            val ok = trace?.optBoolean("ok", false) == true
+                            val loc = trace?.optString("loc").orEmpty()
+                            if (!ok && idx < candidates.lastIndex) {
+                                error(trace?.optString("error").orEmpty().ifBlank { "trace failed" })
+                            }
+                            if (ok && loc == "RU" && idx < candidates.lastIndex) {
+                                error("exit loc=RU")
+                            }
+                            exitLoc = loc
+                        }
                         awgActive = true
                         resolvedEndpoint = started.first
                         mtu = started.second
                         upstreamDns = started.third
-                        activeProfileLabel = cand.displayName()
+                        activeProfileLabel = if (exitLoc.isNotBlank()) "${cand.displayName()} ($exitLoc)" else cand.displayName()
                         activeProfile = cand
                         profileStore.selectProfile(cand)
                         if (!screenInteractive.get()) {
@@ -299,8 +315,10 @@ class BypassVpnService : VpnService() {
                 if (!awgActive && lastErr != null) {
                     throw lastErr
                 }
-            } else if (!dohActive && tgwsLink.isEmpty() && dpiActivePreset.isEmpty()) {
-                error("Включите хотя бы один модуль (AWG, DoH, tg-ws-proxy или ciadpi)")
+            } else if (!dohActive && tgwsLink.isEmpty() && dpiActivePreset.isEmpty() &&
+                !(settings.extSocksAddr.isNotBlank() && settings.extSocksMode != "off")
+            ) {
+                error("Включите хотя бы один модуль (AWG, DoH, tg-ws-proxy, ciadpi или внешний SOCKS5)")
             }
             if (isStale(myGen)) return
 

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -57,6 +58,10 @@ type Config struct {
 	DialUDPAWG func(raddr netip.AddrPort) (net.PacketConn, error)
 	// DPIAddr returns the active ciadpi SOCKS5 address (e.g. "127.0.0.1:1080") or empty.
 	DPIAddr func() string
+	// ExtSOCKSAddr returns an optional user-run external SOCKS5 proxy address (e.g. Aether 127.0.0.1:1819).
+	ExtSOCKSAddr func() string
+	// ExtSOCKSMode controls external SOCKS5 routing: "off", "ai", or "awg".
+	ExtSOCKSMode func() string
 	// DoHAddr returns the active local DoH UDP stub address (e.g. "127.0.0.1:5335") or empty.
 	DoHAddr func() string
 	// ResolveAIDNS resolves DNS wire queries strictly for AI domains (never used for other domains).
@@ -466,32 +471,56 @@ func (e *Engine) serveTCP(clientConn net.Conn, id stack.TransportEndpointID) {
 	actualRoute := string(dec.Action)
 	actualReason := dec.Reason
 
-	switch dec.Action {
-	case router.ActionDPI:
-		dpiAddr := ""
-		if e.cfg.DPIAddr != nil {
-			dpiAddr = e.cfg.DPIAddr()
-		}
-		if dpiAddr != "" {
-			upstream, dialErr = dialSOCKS5(dialCtx, dpiAddr, domain, dstPort, dstIP)
+	extAddr, extMode := "", "off"
+	if e.cfg.ExtSOCKSAddr != nil {
+		extAddr = strings.TrimSpace(e.cfg.ExtSOCKSAddr())
+	}
+	if e.cfg.ExtSOCKSMode != nil {
+		extMode = strings.TrimSpace(e.cfg.ExtSOCKSMode())
+	}
+	useExt := extAddr != "" && ((extMode == "ai" && strings.HasPrefix(dec.Reason, "ai")) ||
+		(extMode == "awg" && dec.Action == router.ActionAWG))
+	extNote := ""
+	if useExt {
+		upstream, dialErr = dialSOCKS5(dialCtx, extAddr, domain, dstPort, dstIP)
+		if dialErr == nil {
+			actualRoute = "ext-socks"
+			actualReason = dec.Reason + "->ext"
 		} else {
-			dialErr = errors.New("ciadpi addr empty")
+			extNote = "-ext-fail(" + shortErr(dialErr) + ")"
+			dialErr = nil
 		}
-		if dialErr != nil && caps.AWGEnabled && e.cfg.DialTCPAWG != nil {
-			actualRoute = "awg"
-			actualReason = dec.Reason + "-dpi-fail(" + shortErr(dialErr) + ")->awg"
-			upstream, dialErr = e.cfg.DialTCPAWG(dialCtx, dstAddrPort)
+	}
+
+	if upstream == nil {
+		switch dec.Action {
+		case router.ActionDPI:
+			dpiAddr := ""
+			if e.cfg.DPIAddr != nil {
+				dpiAddr = e.cfg.DPIAddr()
+			}
+			if dpiAddr != "" {
+				upstream, dialErr = dialSOCKS5(dialCtx, dpiAddr, domain, dstPort, dstIP)
+			} else {
+				dialErr = errors.New("ciadpi addr empty")
+			}
+			if dialErr != nil && caps.AWGEnabled && e.cfg.DialTCPAWG != nil {
+				actualRoute = "awg"
+				actualReason = dec.Reason + "-dpi-fail(" + shortErr(dialErr) + ")->awg"
+				upstream, dialErr = e.cfg.DialTCPAWG(dialCtx, dstAddrPort)
+			}
+		case router.ActionAWG:
+			if e.cfg.DialTCPAWG != nil {
+				upstream, dialErr = e.cfg.DialTCPAWG(dialCtx, dstAddrPort)
+			} else {
+				dialErr = errors.New("AWG dialer unavailable")
+			}
+		default:
+			// direct (also used for AI list and blacklist)
+			actualRoute = "direct"
+			upstream, dialErr = e.protectedDialTCP(dialCtx, dstStr)
 		}
-	case router.ActionAWG:
-		if e.cfg.DialTCPAWG != nil {
-			upstream, dialErr = e.cfg.DialTCPAWG(dialCtx, dstAddrPort)
-		} else {
-			dialErr = errors.New("AWG dialer unavailable")
-		}
-	default:
-		// direct (also used for AI list and blacklist)
-		actualRoute = "direct"
-		upstream, dialErr = e.protectedDialTCP(dialCtx, dstStr)
+		actualReason += extNote
 	}
 
 	if dialErr != nil {

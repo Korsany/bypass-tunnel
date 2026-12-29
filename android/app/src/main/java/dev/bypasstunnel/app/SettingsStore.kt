@@ -43,6 +43,8 @@ data class AppSettings(
     val dpiNetworkCacheJson: String = "{}",
     val customPolicyJson: String = "",
     val bypassLan: Boolean = true,
+    val extSocksAddr: String = "",
+    val extSocksMode: String = "off", // "off", "ai", "awg"
     val autoStart: Boolean = false,
 ) {
     fun effectiveAiDomains(): List<String> {
@@ -229,6 +231,8 @@ class SettingsStore(context: Context) {
         dpiNetworkCacheJson = prefs.getString("dpi_network_cache_json", "{}") ?: "{}",
         customPolicyJson = prefs.getString("custom_policy_json", "").orEmpty(),
         bypassLan = prefs.getBoolean("bypass_lan", true),
+        extSocksAddr = prefs.getString("ext_socks_addr", "").orEmpty(),
+        extSocksMode = prefs.getString("ext_socks_mode", "off") ?: "off",
         autoStart = prefs.getBoolean("auto_start", false),
     )
 
@@ -291,6 +295,8 @@ class SettingsStore(context: Context) {
             .putString("dpi_network_cache_json", settings.dpiNetworkCacheJson)
             .putString("custom_policy_json", settings.customPolicyJson)
             .putBoolean("bypass_lan", settings.bypassLan)
+            .putString("ext_socks_addr", settings.extSocksAddr)
+            .putString("ext_socks_mode", settings.extSocksMode)
             .putBoolean("auto_start", settings.autoStart)
             .apply()
     }
