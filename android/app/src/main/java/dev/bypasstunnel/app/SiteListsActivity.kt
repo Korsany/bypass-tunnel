@@ -10,6 +10,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.materialswitch.MaterialSwitch
 import core.Core
@@ -145,6 +146,24 @@ class SiteListsActivity : AppCompatActivity() {
             }
         }
         blBody.addView(btnBlApps)
+        blBody.addView(spacer(6))
+        blBody.addView(makePickerButton("Добавить российские приложения") { _ ->
+            val found = installedRussianApps(this).filter { it.first !in selectedBlApps }
+            val dialog = MaterialAlertDialogBuilder(this)
+            if (found.isEmpty()) {
+                dialog.setMessage("Новых не нашлось.").setPositiveButton("Ок", null)
+            } else {
+                dialog.setTitle("Пустить мимо туннеля: ${found.size}")
+                    .setMessage(found.joinToString("\n") { it.second })
+                    .setNegativeButton("Отмена", null)
+                    .setPositiveButton("Добавить") { _, _ ->
+                        selectedBlApps = selectedBlApps + found.map { it.first }
+                        btnBlApps.text = "Приложения мимо туннеля (${selectedBlApps.size})"
+                        saveNow()
+                    }
+            }
+            dialog.show()
+        })
         blBody.addView(spacer(10))
         blBody.addView(blDomains)
         container.addView(blCard, cardParams())

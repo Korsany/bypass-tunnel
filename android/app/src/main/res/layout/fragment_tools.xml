@@ -42,6 +42,24 @@
                 android:src="@drawable/ic_menu" />
         </LinearLayout>
 
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnTraffic"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:layout_marginTop="12dp"
+            android:text="Трафик"
+            android:textAllCaps="false"
+            app:cornerRadius="18dp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnSpeedTest"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:layout_marginTop="12dp"
+            android:text="Тест скорости AWG"
+            android:textAllCaps="false"
+            app:cornerRadius="18dp" />
+
         <!-- 1. Backup -->
         <LinearLayout
             android:layout_width="match_parent"

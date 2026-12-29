@@ -91,6 +91,13 @@ class ToolsFragment : Fragment() {
             })
         }
 
+        binding.btnTraffic.setOnClickListener {
+            startActivity(Intent(requireContext(), TrafficActivity::class.java))
+        }
+        binding.btnSpeedTest.setOnClickListener {
+            showAwgSpeedTest(requireContext(), viewLifecycleOwner.lifecycleScope)
+        }
+
         binding.btnExportAll.setOnClickListener {
             exportBackupLauncher.launch("bypass-tunnel-backup.zip")
         }
