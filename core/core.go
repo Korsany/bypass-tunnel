@@ -659,6 +659,33 @@ func AutoSelectDPIForServiceJSON(serviceID, listenAddr, cacheDir string, protect
 	return string(data)
 }
 
+// DPICandidateStrategiesJSON returns raw ciadpi command-line strategies with {sni} replaced.
+func DPICandidateStrategiesJSON(sni string) string {
+	data, err := json.Marshal(dpi.CandidateStrategies(sni))
+	if err != nil {
+		return "[]"
+	}
+	return string(data)
+}
+
+// VerifyDPIStrategyJSON runs a single preset ID or raw ciadpi CLI args against serviceID
+// ("youtube", "discord", or "all") and returns ProbeResult JSON including per-target results.
+func VerifyDPIStrategyJSON(presetOrArgs, serviceID, listenAddr, cacheDir string, protector Protector) string {
+	var protectFn dpi.ProtectFunc
+	if protector != nil {
+		protectFn = protector.Protect
+	}
+	if strings.TrimSpace(listenAddr) == "" {
+		listenAddr = "127.0.0.1:1080"
+	}
+	res := dpi.VerifyPreset(dpiEngine, listenAddr, presetOrArgs, cacheDir, serviceID, protectFn)
+	data, err := json.Marshal(res)
+	if err != nil {
+		return `{"ok":false,"error":"marshal"}`
+	}
+	return string(data)
+}
+
 // SelectBestAIDNSJSON probes smart DNS providers (comss, geohide, malw, bezmezhau, geodema)
 // for testDomain (default chatgpt.com) and selects the first without explicit region block.
 func SelectBestAIDNSJSON(testDomain string, protector Protector) string {

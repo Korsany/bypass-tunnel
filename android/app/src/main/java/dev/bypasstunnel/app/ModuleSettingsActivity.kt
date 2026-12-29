@@ -627,10 +627,14 @@ class ModuleSettingsActivity : AppCompatActivity() {
                 }
             }
 
-            addView(primaryBtn("Автоподбор (YouTube + Discord)") {
+            addView(primaryBtn("Подбор команд (как ByeByeDPI)") {
+                val addr = etAddr.text?.toString()?.trim().orEmpty().ifBlank { "127.0.0.1:1080" }
+                startActivity(DpiTesterActivity.createIntent(this@ModuleSettingsActivity, addr))
+            })
+            addView(tonalBtn("Быстрый автоподбор (YouTube + Discord)") {
                 if (autoSelectRunning) {
                     toast("Автоподбор уже идёт…")
-                    return@primaryBtn
+                    return@tonalBtn
                 }
                 autoSelectRunning = true
                 val addr = etAddr.text?.toString()?.trim().orEmpty().ifBlank { "127.0.0.1:1080" }
