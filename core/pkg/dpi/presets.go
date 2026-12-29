@@ -20,7 +20,7 @@ var DefaultPresets = []Preset{
 		Description: "При сбое соединения ciadpi сам переходит к следующей стратегии и запоминает рабочую",
 		// Segmentation first: a fake that reaches a nearby server (Google caches inside the
 		// provider) would break the handshake, so fakes are the last resort.
-		Args: "-T3 -d1+s " +
+		Args: "-T3 -W1.5:1 -d1+s " +
 			"-A torst,ssl_err -d1 -d3+s -s6+s " +
 			"-A torst,ssl_err -o1 -r-5+se " +
 			"-A torst,ssl_err -r1+s -d1 " +
@@ -121,7 +121,7 @@ var DefaultPresets = []Preset{
 		ID:          "auto_fast_t1",
 		Title:       "Авто-цепочка T1 (OOB → Fake TTL 4)",
 		Description: "Быстрое переключение (-T1 -At,r,s,c) с OOB на Fake TTL=4",
-		Args:        "-T1 -o1 -At,r,s,c -f-1 -n www.google.com -Qr -r6 -t4 -a1",
+		Args:        "-T1 -W2:1 -o1 -At,r,s,c -f-1 -n www.google.com -Qr -r6 -t4 -a1",
 	},
 	{
 		ID:          "direct",

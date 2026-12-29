@@ -479,7 +479,7 @@ func (e *Engine) serveTCP(clientConn net.Conn, id stack.TransportEndpointID) {
 		}
 		if dialErr != nil && caps.AWGEnabled && e.cfg.DialTCPAWG != nil {
 			actualRoute = "awg"
-			actualReason = dec.Reason + "-dpi-fail->awg"
+			actualReason = dec.Reason + "-dpi-fail(" + shortErr(dialErr) + ")->awg"
 			upstream, dialErr = e.cfg.DialTCPAWG(dialCtx, dstAddrPort)
 		}
 	case router.ActionAWG:
