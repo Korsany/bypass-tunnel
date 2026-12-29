@@ -608,7 +608,18 @@ func StopRouter() {
 	}
 }
 
-// IsRouterRunning reports whether the unified gVisor netstack router is running.
+// TrafficJSON returns bytes per app and route since the router started.
+func TrafficJSON() string {
+	mu.RLock()
+	eng := routerEng
+	mu.RUnlock()
+	if eng == nil {
+		return "[]"
+	}
+	return eng.TrafficJSON()
+}
+
+// IsRouterRunning reports whether the unified router is attached to a TUN.
 func IsRouterRunning() bool {
 	mu.RLock()
 	defer mu.RUnlock()

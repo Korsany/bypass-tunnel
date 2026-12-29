@@ -75,6 +75,7 @@ type Engine struct {
 	ep       *channel.Endpoint
 	dnsCache *ReverseDNSCache
 	logger   *FlowLogger
+	traffic  traffic
 
 	mu      sync.Mutex
 	closed  bool
@@ -507,7 +508,9 @@ func (e *Engine) serveTCP(clientConn net.Conn, id stack.TransportEndpointID) {
 		}
 	}
 
-	e.relayLogged(clientConn, upstream, app, domain, dstStr, actualRoute)
+	count := e.traffic.counter(app, actualRoute)
+	count.up.Add(int64(len(firstPayload))) // read before the flow was routed
+	e.relayLogged(countedConn{clientConn, count}, upstream, app, domain, dstStr, actualRoute)
 }
 
 func (e *Engine) handleUDP(r *udp.ForwarderRequest) {
@@ -742,7 +745,7 @@ func (e *Engine) serveUDP(clientConn *gonet.UDPConn, id stack.TransportEndpointI
 		}
 		defer pc.Close()
 		e.logger.Add("udp", app, domain, dstStr, "awg", dec.Reason)
-		relayUDP(clientConn, pc, net.UDPAddrFromAddrPort(dstAddrPort))
+		relayUDP(countedConn{clientConn, e.traffic.counter(app, "awg")}, pc, net.UDPAddrFromAddrPort(dstAddrPort))
 		return
 	}
 
@@ -757,7 +760,7 @@ func (e *Engine) serveUDP(clientConn *gonet.UDPConn, id stack.TransportEndpointI
 	if caps.DPIEnabled {
 		upstream = &decoyConn{Conn: upstream}
 	}
-	relayDatagrams(clientConn, upstream)
+	relayDatagrams(countedConn{clientConn, e.traffic.counter(app, "direct")}, upstream)
 }
 
 const udpIdleTimeout = 60 * time.Second
