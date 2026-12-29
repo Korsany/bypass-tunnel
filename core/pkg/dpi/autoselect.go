@@ -3,13 +3,18 @@ package dpi
 import (
 	"context"
 	"crypto/tls"
+	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
-	"net/url"
+	"net/netip"
+	"strconv"
 	"sync"
 	"time"
+
+	"bypass-tunnel/core/pkg/doh"
 )
 
 // TargetResult reports the outcome for a single probe URL.
@@ -65,6 +70,139 @@ func targetsForService(serviceID string) []probeTarget {
 	}
 }
 
+type cachedIP struct {
+	addr    netip.Addr
+	expires time.Time
+}
+
+var (
+	probeDNSMu    sync.Mutex
+	probeDNSCache = map[string]cachedIP{}
+)
+
+// resolveProbeIPv4 resolves via DoH (bypassing ISP DNS poisoning) with a 5-min cache,
+// falling back to the system resolver if DoH fails.
+func resolveProbeIPv4(ctx context.Context, host string, protect ProtectFunc) (netip.Addr, error) {
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return addr.Unmap(), nil
+	}
+	now := time.Now()
+	probeDNSMu.Lock()
+	if c, ok := probeDNSCache[host]; ok && now.Before(c.expires) {
+		probeDNSMu.Unlock()
+		return c.addr, nil
+	}
+	probeDNSMu.Unlock()
+
+	rCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	defer cancel()
+	if res, err := doh.NewResolver(doh.Config{
+		Endpoints: doh.DefaultEndpoints,
+		Timeout:   2000 * time.Millisecond,
+		Protect:   doh.ProtectFunc(protect),
+	}); err == nil {
+		if ipStr, lerr := res.LookupIPv4(rCtx, host); lerr == nil {
+			if addr, perr := netip.ParseAddr(ipStr); perr == nil && addr.Is4() {
+				probeDNSMu.Lock()
+				probeDNSCache[host] = cachedIP{addr: addr, expires: now.Add(5 * time.Minute)}
+				probeDNSMu.Unlock()
+				return addr, nil
+			}
+		}
+	}
+	ips, err := net.DefaultResolver.LookupNetIP(rCtx, "ip4", host)
+	if err != nil || len(ips) == 0 {
+		return netip.Addr{}, fmt.Errorf("resolve %s: %v", host, err)
+	}
+	addr := ips[0].Unmap()
+	probeDNSMu.Lock()
+	probeDNSCache[host] = cachedIP{addr: addr, expires: now.Add(2 * time.Minute)}
+	probeDNSMu.Unlock()
+	return addr, nil
+}
+
+// dialSOCKS5IPv4 connects to ciadpi using a numeric IPv4 address (ATYP=1) when available
+// so ciadpi never calls plain C getaddrinfo() (which fails under ISP DNS poisoning on Android).
+func dialSOCKS5IPv4(ctx context.Context, proxyAddr, targetAddr string, protect ProtectFunc) (net.Conn, error) {
+	host, portStr, err := net.SplitHostPort(targetAddr)
+	if err != nil {
+		return nil, err
+	}
+	portNum, err := strconv.Atoi(portStr)
+	if err != nil || portNum <= 0 || portNum > 65535 {
+		return nil, fmt.Errorf("bad port %q", portStr)
+	}
+	ip, _ := resolveProbeIPv4(ctx, host, protect)
+
+	d := net.Dialer{Timeout: 3000 * time.Millisecond}
+	conn, err := d.DialContext(ctx, "tcp", proxyAddr)
+	if err != nil {
+		return nil, err
+	}
+	fail := func(e error) (net.Conn, error) {
+		_ = conn.Close()
+		return nil, e
+	}
+	_ = conn.SetDeadline(time.Now().Add(3500 * time.Millisecond))
+
+	if _, err := conn.Write([]byte{0x05, 0x01, 0x00}); err != nil {
+		return fail(err)
+	}
+	var greet [2]byte
+	if _, err := io.ReadFull(conn, greet[:]); err != nil {
+		return fail(err)
+	}
+	if greet[0] != 0x05 || greet[1] != 0x00 {
+		return fail(errors.New("socks5 auth rejected"))
+	}
+
+	req := make([]byte, 0, 4+1+len(host)+2)
+	req = append(req, 0x05, 0x01, 0x00)
+	if ip.Is4() {
+		a4 := ip.As4()
+		req = append(req, 0x01)
+		req = append(req, a4[:]...)
+	} else {
+		if len(host) == 0 || len(host) > 255 {
+			return fail(errors.New("socks5 bad host"))
+		}
+		req = append(req, 0x03, byte(len(host)))
+		req = append(req, host...)
+	}
+	var portBuf [2]byte
+	binary.BigEndian.PutUint16(portBuf[:], uint16(portNum))
+	req = append(req, portBuf[:]...)
+	if _, err := conn.Write(req); err != nil {
+		return fail(err)
+	}
+
+	var resp [4]byte
+	if _, err := io.ReadFull(conn, resp[:]); err != nil {
+		return fail(err)
+	}
+	if resp[0] != 0x05 || resp[1] != 0x00 {
+		return fail(fmt.Errorf("socks5 code %d", resp[1]))
+	}
+	switch resp[3] {
+	case 0x01:
+		_, err = io.CopyN(io.Discard, conn, 6)
+	case 0x04:
+		_, err = io.CopyN(io.Discard, conn, 18)
+	case 0x03:
+		var lb [1]byte
+		if _, err = io.ReadFull(conn, lb[:]); err == nil {
+			_, err = io.CopyN(io.Discard, conn, int64(lb[0])+2)
+		}
+	default:
+		return fail(fmt.Errorf("socks5 bad atyp %d", resp[3]))
+	}
+	if err != nil {
+		return fail(err)
+	}
+	_ = conn.SetDeadline(time.Time{})
+	return conn, nil
+}
+
 // VerifyPreset stops any running ciadpi instance, starts presetName (or raw CLI args), and performs
 // concurrent real HTTPS downloads through it to confirm substantial data actually transfers.
 func VerifyPreset(eng *Engine, listenAddr, presetName, cacheDir, serviceID string, protect ProtectFunc) ProbeResult {
@@ -80,20 +218,14 @@ func VerifyPreset(eng *Engine, listenAddr, presetName, cacheDir, serviceID strin
 	if bound == "" {
 		bound = listenAddr
 	}
-	proxyURL, err := url.Parse("socks5://" + bound)
-	if err != nil {
-		res.Error = err.Error()
-		return res
-	}
 
 	transport := &http.Transport{
-		Proxy: http.ProxyURL(proxyURL),
 		TLSClientConfig: &tls.Config{
 			MinVersion: tls.VersionTLS12,
 		},
-		DialContext: (&net.Dialer{
-			Timeout: 3000 * time.Millisecond,
-		}).DialContext,
+		DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+			return dialSOCKS5IPv4(ctx, bound, addr, protect)
+		},
 		TLSHandshakeTimeout:   3000 * time.Millisecond,
 		ResponseHeaderTimeout: 3500 * time.Millisecond,
 		DisableKeepAlives:     true,
