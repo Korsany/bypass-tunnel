@@ -18,14 +18,21 @@ var DefaultPresets = []Preset{
 		ID:          "auto_chain",
 		Title:       "Авто: цепочка стратегий (рекомендуемый)",
 		Description: "При сбое соединения ciadpi сам переходит к следующей стратегии и запоминает рабочую",
-		// Segmentation first: a fake that reaches a nearby server (Google caches inside the
-		// provider) would break the handshake, so fakes are the last resort.
-		Args: "-T3 -W1.5:1 -d1+s " +
-			"-A torst,ssl_err -d1 -d3+s -s6+s " +
+		// -W1.2:1 switches on silent TSPU drops (no ServerHello) so all 7 families run inside ~8.4s
+		// (before YouTube/Discord 10s client timeouts). Multi-split + tlsrec first, neutral fake SNI too.
+		Args: "-T3 -W1.2:1 -d1 -d3+s -s6+s -s9+s -s12+s -s15+s -s20+s -r1+s " +
+			"-A torst,ssl_err -q1 -r1+s " +
 			"-A torst,ssl_err -o1 -r-5+se " +
 			"-A torst,ssl_err -r1+s -d1 " +
-			"-A torst,ssl_err -s1 -f-1 -n www.google.com -Qr -t4 " +
-			"-A torst,ssl_err -f-1 -n www.google.com -Qr -t6",
+			"-A torst,ssl_err -s1 -f-1 -n www.gosuslugi.ru -Qr -t4 " +
+			"-A torst,ssl_err -f-1 -n www.google.com -Qr -r6 -t6 " +
+			"-A torst,ssl_err -s1 -f-1 -n www.google.com -Qr -t8",
+	},
+	{
+		ID:          "yt_multisplit",
+		Title:       "YouTube multi-split + Disorder + TLSRec",
+		Description: "Дробная сегментация SNI + disorder + tlsrec (без fake)",
+		Args:        "-d1 -d3+s -s6+s -s9+s -s12+s -s15+s -s20+s -r1+s -a1",
 	},
 	{
 		ID:          "fake_ttl4_s1",
