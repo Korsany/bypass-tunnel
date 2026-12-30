@@ -38,6 +38,10 @@ pub struct Request {
     pub settings: Option<Settings>,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Serialize, Deserialize, Default, Clone)]
 #[serde(default)]
 pub struct Settings {
@@ -58,6 +62,8 @@ pub struct Settings {
     pub ai_svc_claude: bool,
     pub ai_svc_gemini: bool,
     pub ai_svc_others: bool,
+    #[serde(default = "default_true")]
+    pub ai_svc_apps: bool,
     pub ai_custom_domains: String,
     pub ai_dns_mode: String,
     pub ai_dns_provider: String,

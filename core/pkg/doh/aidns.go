@@ -45,21 +45,40 @@ var regionBlockMarkers = []string{
 	"geoblocked",
 }
 
-// AISwitcher manages smart DNS resolution strictly for AI domains with automatic provider failover.
+// DefaultAIProbeHosts covers key web AI and Antigravity/IDE endpoints for diagnostics.
+var DefaultAIProbeHosts = []string{
+	"chatgpt.com",
+	"claude.ai",
+	"gemini.google.com",
+	"geminiweb-pa.clients6.google.com",
+	"cloudcode-pa.googleapis.com",
+	"daily-cloudcode-pa.googleapis.com",
+	"antigravity-unleash.goog",
+	"aicode.googleapis.com",
+}
+
+// AISwitcher manages smart DNS resolution strictly for AI domains with automatic provider failover
+// and substitution verification against a reference non-substituting resolver (1.1.1.1).
 type AISwitcher struct {
-	mu        sync.Mutex
-	providers []AIDNSProvider
-	resolvers []*Resolver
-	activeIdx int
-	protect   ProtectFunc
+	mu          sync.Mutex
+	providers   []AIDNSProvider
+	resolvers   []*Resolver
+	refResolver *Resolver
+	activeIdx   int
+	protect     ProtectFunc
 }
 
 // NewAISwitcher creates an AI-only DoH switcher cycling through DefaultAIProviders.
 func NewAISwitcher(protect ProtectFunc) (*AISwitcher, error) {
+	ref, _ := NewResolver(Config{
+		Endpoints: []string{"https://1.1.1.1/dns-query"},
+		Protect:   protect,
+	})
 	s := &AISwitcher{
-		providers: DefaultAIProviders,
-		resolvers: make([]*Resolver, len(DefaultAIProviders)),
-		protect:   protect,
+		providers:   DefaultAIProviders,
+		resolvers:   make([]*Resolver, len(DefaultAIProviders)),
+		refResolver: ref,
+		protect:     protect,
 	}
 	for i, p := range s.providers {
 		r, err := NewResolver(Config{
@@ -107,16 +126,57 @@ func (s *AISwitcher) ClearCache() {
 			r.cache.clear()
 		}
 	}
+	if s.refResolver != nil && s.refResolver.cache != nil {
+		s.refResolver.cache.clear()
+	}
+}
+
+func sameIPSet(a, b []string) bool {
+	if len(a) == 0 || len(b) == 0 {
+		return false
+	}
+	set := make(map[string]struct{}, len(b))
+	for _, ip := range b {
+		set[ip] = struct{}{}
+	}
+	for _, ip := range a {
+		if _, ok := set[ip]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *AISwitcher) referenceIPv4s(ctx context.Context, host string) []string {
+	if s.refResolver == nil || host == "" {
+		return nil
+	}
+	rCtx, cancel := context.WithTimeout(ctx, 1200*time.Millisecond)
+	defer cancel()
+	ip, err := s.refResolver.LookupIPv4(rCtx, host)
+	if err != nil || ip == "" {
+		return nil
+	}
+	return []string{ip}
 }
 
 // Resolve tries the active provider first, then cycles through remaining smart DNS providers.
-// Never falls back to normal DNS.
+// For A queries, answers identical to reference 1.1.1.1 are treated as passthrough and skipped
+// while another provider can still substitute the host. Never returns the reference IP directly.
 func (s *AISwitcher) Resolve(ctx context.Context, query []byte) ([]byte, error) {
 	s.mu.Lock()
 	start := s.activeIdx
 	n := len(s.providers)
 	s.mu.Unlock()
 
+	q, qErr := parseQuestion(query)
+	var refIPs []string
+	if qErr == nil && q.qtype == typeA {
+		refIPs = s.referenceIPv4s(ctx, q.name)
+	}
+
+	var passthrough []byte
+	passthroughIdx := -1
 	var lastErr error
 	for offset := 0; offset < n; offset++ {
 		idx := (start + offset) % n
@@ -127,15 +187,34 @@ func (s *AISwitcher) Resolve(ctx context.Context, query []byte) ([]byte, error) 
 		qCtx, cancel := context.WithTimeout(ctx, 3500*time.Millisecond)
 		resp, err := r.Resolve(qCtx, query)
 		cancel()
-		if err == nil && len(resp) >= 12 {
-			if offset != 0 {
-				s.mu.Lock()
-				s.activeIdx = idx
-				s.mu.Unlock()
-			}
-			return resp, nil
+		if err != nil || len(resp) < 12 {
+			lastErr = err
+			continue
 		}
-		lastErr = err
+		if len(refIPs) > 0 {
+			got := extractIPv4Answers(resp)
+			if sameIPSet(got, refIPs) {
+				if passthrough == nil {
+					passthrough = resp
+					passthroughIdx = idx
+				}
+				continue
+			}
+		}
+		if offset != 0 {
+			s.mu.Lock()
+			s.activeIdx = idx
+			s.mu.Unlock()
+		}
+		return resp, nil
+	}
+	if passthrough != nil {
+		if passthroughIdx >= 0 && passthroughIdx != start {
+			s.mu.Lock()
+			s.activeIdx = passthroughIdx
+			s.mu.Unlock()
+		}
+		return passthrough, nil
 	}
 	if lastErr == nil {
 		lastErr = errors.New("all AI DNS providers failed")
@@ -149,6 +228,9 @@ func (s *AISwitcher) Stop() {
 		if r != nil {
 			r.Stop()
 		}
+	}
+	if s.refResolver != nil {
+		s.refResolver.Stop()
 	}
 }
 
@@ -173,8 +255,8 @@ func IsExplicitRegionBlock(statusCode int, body string) bool {
 	return false
 }
 
-// SelectBestProvider probes smart DNS providers against testDomain (e.g. "chatgpt.com")
-// verifying both DNS resolution and absence of explicit region block.
+// SelectBestProviderJSON probes smart DNS providers against testDomain (e.g. "chatgpt.com")
+// verifying substitution vs reference 1.1.1.1, DNS resolution, and absence of explicit region block.
 func (s *AISwitcher) SelectBestProviderJSON(ctx context.Context, testDomain string) string {
 	if strings.TrimSpace(testDomain) == "" {
 		testDomain = "chatgpt.com"
@@ -183,11 +265,13 @@ func (s *AISwitcher) SelectBestProviderJSON(ctx context.Context, testDomain stri
 		ID            string `json:"id"`
 		Endpoint      string `json:"endpoint"`
 		OK            bool   `json:"ok"`
+		Substituted   bool   `json:"substituted"`
 		LatencyMs     int64  `json:"latency_ms"`
 		RegionBlocked bool   `json:"region_blocked,omitempty"`
 		Error         string `json:"error,omitempty"`
 	}
 
+	refIPs := s.referenceIPv4s(ctx, testDomain)
 	var results []result
 	selected := ""
 	selectedIdx := -1
@@ -211,6 +295,7 @@ func (s *AISwitcher) SelectBestProviderJSON(ctx context.Context, testDomain stri
 			results = append(results, res)
 			continue
 		}
+		res.Substituted = len(refIPs) == 0 || !sameIPSet([]string{ip}, refIPs)
 		blocked, probeErr := checkRegionBlock(ctx, testDomain, ip, s.protect)
 		if blocked {
 			res.RegionBlocked = true
@@ -221,7 +306,7 @@ func (s *AISwitcher) SelectBestProviderJSON(ctx context.Context, testDomain stri
 		if probeErr != nil {
 			res.Error = probeErr.Error()
 			results = append(results, res)
-			if fallbackID == "" {
+			if fallbackID == "" && res.Substituted {
 				fallbackID = p.ID
 				fallbackIdx = i
 			}
@@ -229,9 +314,12 @@ func (s *AISwitcher) SelectBestProviderJSON(ctx context.Context, testDomain stri
 		}
 		res.OK = true
 		results = append(results, res)
-		if selected == "" {
+		if res.Substituted && selected == "" {
 			selected = p.ID
 			selectedIdx = i
+		} else if fallbackID == "" {
+			fallbackID = p.ID
+			fallbackIdx = i
 		}
 	}
 	if selected == "" && fallbackID != "" {
@@ -252,6 +340,113 @@ func (s *AISwitcher) SelectBestProviderJSON(ctx context.Context, testDomain stri
 		Results: results,
 	}
 	data, _ := json.Marshal(payload)
+	return string(data)
+}
+
+// ProbeAIHostsJSON checks each AI/IDE host: finds the first smart DNS provider that substitutes
+// its IPv4 relative to reference 1.1.1.1, then checks TLS/HTTP response for region blocks.
+func (s *AISwitcher) ProbeAIHostsJSON(ctx context.Context, hosts []string) string {
+	if len(hosts) == 0 {
+		hosts = DefaultAIProbeHosts
+	}
+	type hostResult struct {
+		Host          string `json:"host"`
+		OK            bool   `json:"ok"`
+		Provider      string `json:"provider,omitempty"`
+		IP            string `json:"ip,omitempty"`
+		RefIP         string `json:"ref_ip,omitempty"`
+		Substituted   bool   `json:"substituted"`
+		LatencyMs     int64  `json:"latency_ms"`
+		RegionBlocked bool   `json:"region_blocked,omitempty"`
+		Error         string `json:"error,omitempty"`
+	}
+
+	out := make([]hostResult, len(hosts))
+	var wg sync.WaitGroup
+	for i, rawHost := range hosts {
+		host := strings.TrimSpace(rawHost)
+		if host == "" {
+			continue
+		}
+		wg.Add(1)
+		go func(idx int, h string) {
+			defer wg.Done()
+			res := hostResult{Host: h}
+			t0 := time.Now()
+			refIPs := s.referenceIPv4s(ctx, h)
+			if len(refIPs) > 0 {
+				res.RefIP = refIPs[0]
+			}
+
+			pickedProv := ""
+			pickedIP := ""
+			passthroughProv := ""
+			passthroughIP := ""
+			var lastErr error
+			for pIdx, p := range s.providers {
+				r := s.resolvers[pIdx]
+				if r == nil {
+					continue
+				}
+				lCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+				ip, err := r.LookupIPv4(lCtx, h)
+				cancel()
+				if err != nil || ip == "" {
+					lastErr = err
+					continue
+				}
+				if len(refIPs) > 0 && sameIPSet([]string{ip}, refIPs) {
+					if passthroughIP == "" {
+						passthroughProv = p.ID
+						passthroughIP = ip
+					}
+					continue
+				}
+				pickedProv = p.ID
+				pickedIP = ip
+				res.Substituted = len(refIPs) > 0
+				break
+			}
+			if pickedIP == "" && passthroughIP != "" {
+				pickedProv = passthroughProv
+				pickedIP = passthroughIP
+			}
+			res.LatencyMs = time.Since(t0).Milliseconds()
+			if pickedIP == "" {
+				if lastErr != nil {
+					res.Error = lastErr.Error()
+				} else {
+					res.Error = "no DNS answer"
+				}
+				out[idx] = res
+				return
+			}
+			res.Provider = pickedProv
+			res.IP = pickedIP
+			blocked, probeErr := checkRegionBlock(ctx, h, pickedIP, s.protect)
+			res.LatencyMs = time.Since(t0).Milliseconds()
+			if blocked {
+				res.RegionBlocked = true
+				res.Error = "region blocked"
+			} else if probeErr != nil {
+				res.Error = probeErr.Error()
+			} else {
+				res.OK = true
+			}
+			out[idx] = res
+		}(i, host)
+	}
+	wg.Wait()
+
+	filtered := make([]hostResult, 0, len(out))
+	for _, r := range out {
+		if r.Host != "" {
+			filtered = append(filtered, r)
+		}
+	}
+	data, _ := json.Marshal(struct {
+		Results []hostResult `json:"results"`
+	}{Results: filtered})
 	return string(data)
 }
 

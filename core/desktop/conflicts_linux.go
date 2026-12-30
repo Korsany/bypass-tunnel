@@ -188,3 +188,20 @@ func alive(pid int, names []string) bool {
 	}
 	return matches(normalize(processName(pid)), names)
 }
+
+func isOwnService(low string) bool {
+	return low == "bypass-tunneld" || low == "bypass-tunnel"
+}
+
+func isOwnProcess(pid int) bool {
+	if pid == os.Getpid() {
+		return true
+	}
+	exe, err := os.Readlink("/proc/" + strconv.Itoa(pid) + "/exe")
+	if err != nil {
+		return false
+	}
+	exe = strings.TrimSuffix(exe, " (deleted)")
+	return strings.HasPrefix(exe, "/usr/local/lib/bypass-tunnel/")
+}
+

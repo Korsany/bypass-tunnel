@@ -85,7 +85,7 @@ func Scan() ([]Conflict, error) {
 	}
 	services := listServices()
 	for pid := range processes {
-		if zapret.Owns(pid) {
+		if zapret.Owns(pid) || isOwnProcess(pid) {
 			delete(processes, pid)
 		}
 	}
@@ -93,7 +93,11 @@ func Scan() ([]Conflict, error) {
 	for _, t := range catalog {
 		c := Conflict{ID: t.id, Name: t.name}
 		for _, s := range services {
-			if matches(strings.ToLower(stripScope(s)), t.services) {
+			low := strings.ToLower(stripScope(s))
+			if isOwnService(low) {
+				continue
+			}
+			if matches(low, t.services) {
 				c.services = append(c.services, s)
 				c.Details = append(c.Details, "служба "+s)
 			}

@@ -163,40 +163,141 @@ pub fn ensure_running() -> Result<(), String> {
 
 /// The only binary that is ever run as root. Only root can change it.
 const ROOT_DIR: &str = "/usr/local/lib/bypass-tunnel";
+const SYSTEMD_UNIT: &str = "/etc/systemd/system/bypass-tunneld.service";
 
-/// Installs (if outdated) and starts the daemon in one pkexec call. The new binary goes from
-/// this process's memory through a pipe, so no user-writable file is ever executed as root.
+/// Installs (if outdated) the daemon + persistent systemd service in one pkexec call.
+/// The new binary arrives through stdin from this process's memory, so no user-writable
+/// file is ever executed as root.
 #[cfg_attr(not(feature = "embed-linux"), allow(dead_code))]
-const INSTALL: &str = r#"set -eu
+const INSTALL_AND_ENABLE: &str = r#"set -eu
 umask 022
+uid="$1"
+case "$uid" in ''|*[!0-9]*|0) echo "bad uid" >&2; exit 2;; esac
 d=/usr/local/lib/bypass-tunnel
 mkdir -p "$d"
 t=$(mktemp "$d/.new.XXXXXX")
 cat > "$t"
 chmod 755 "$t"
 mv -f "$t" "$d/bypassd"
+if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+  cat > /etc/systemd/system/bypass-tunneld.service <<EOF
+[Unit]
+Description=Bypass Tunnel Daemon
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=BYPASS_USER_UID=${uid}
+ExecStart=/usr/local/lib/bypass-tunnel/bypassd serve
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload
+  systemctl enable bypass-tunneld.service >/dev/null 2>&1 || true
+  exec systemctl restart bypass-tunneld.service
+fi
 exec "$d/bypassd" serve"#;
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const ENABLE_UNIT_ONLY: &str = r#"set -eu
+umask 022
+uid="$1"
+case "$uid" in ''|*[!0-9]*|0) echo "bad uid" >&2; exit 2;; esac
+if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+  cat > /etc/systemd/system/bypass-tunneld.service <<EOF
+[Unit]
+Description=Bypass Tunnel Daemon
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=BYPASS_USER_UID=${uid}
+ExecStart=/usr/local/lib/bypass-tunnel/bypassd serve
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload
+  systemctl enable bypass-tunneld.service >/dev/null 2>&1 || true
+  exec systemctl restart bypass-tunneld.service
+fi
+exec /usr/local/lib/bypass-tunnel/bypassd serve"#;
+
+#[cfg(target_os = "linux")]
+fn current_uid() -> Option<String> {
+    let out = Command::new("id").arg("-u").output().ok()?;
+    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (!s.is_empty() && s != "0" && s.bytes().all(|b| b.is_ascii_digit())).then_some(s)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn current_uid() -> Option<String> {
+    None
+}
+
+#[cfg(target_os = "linux")]
+pub fn service_installed() -> bool {
+    PathBuf::from(SYSTEMD_UNIT).is_file() && PathBuf::from(ROOT_DIR).join("bypassd").is_file()
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn service_installed() -> bool {
+    false
+}
+
+#[cfg(target_os = "linux")]
+pub fn wait_existing(timeout: Duration) -> bool {
+    wait_ready(timeout)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn wait_existing(_timeout: Duration) -> bool {
+    false
+}
 
 fn root_command() -> Result<(Command, Option<&'static [u8]>), String> {
     let installed = PathBuf::from(ROOT_DIR).join("bypassd");
+    let uid = current_uid().ok_or("Не удалось определить UID пользователя")?;
+    let unit_ok = PathBuf::from(SYSTEMD_UNIT).is_file();
+    let has_systemd = PathBuf::from("/run/systemd/system").is_dir();
+
     #[cfg(all(target_os = "linux", feature = "embed-linux"))]
     {
         const BYPASSD_BYTES: &[u8] = include_bytes!("../../../core/bypassd");
-        if std::fs::read(&installed).map(|have| have != BYPASSD_BYTES).unwrap_or(true) {
+        let binary_stale = std::fs::read(&installed).map(|have| have != BYPASSD_BYTES).unwrap_or(true);
+        if binary_stale {
             let mut cmd = Command::new("pkexec");
-            cmd.args(["/bin/sh", "-c", INSTALL]).stdin(Stdio::piped());
+            cmd.args(["/bin/sh", "-c", INSTALL_AND_ENABLE, "sh", &uid]).stdin(Stdio::piped());
             return Ok((cmd, Some(BYPASSD_BYTES)));
         }
     }
     if !installed.is_file() {
         return Err(format!("Установи демон: sudo install -Dm755 core/bypassd {ROOT_DIR}/bypassd"));
     }
+    if has_systemd && !unit_ok {
+        let mut cmd = Command::new("pkexec");
+        cmd.args(["/bin/sh", "-c", ENABLE_UNIT_ONLY, "sh", &uid]).stdin(Stdio::null());
+        return Ok((cmd, None));
+    }
+    if has_systemd && unit_ok {
+        let mut cmd = Command::new("pkexec");
+        cmd.args(["systemctl", "start", "bypass-tunneld.service"]).stdin(Stdio::null());
+        return Ok((cmd, None));
+    }
     let mut cmd = Command::new("pkexec");
     cmd.arg(installed).arg("serve").stdin(Stdio::null());
     Ok((cmd, None))
 }
 
-/// Restarts the daemon with root privileges via pkexec on Linux so TUN and root service stop work.
+/// Restarts the daemon with root privileges via pkexec on Linux.
+/// On systemd systems the daemon is installed and enabled once, so subsequent launches need no prompt.
 pub fn restart_elevated() -> Result<(), String> {
     if cfg!(windows) {
         return Err("На Windows запусти программу от администратора".into());

@@ -55,8 +55,9 @@ type FlowCaps struct {
 	AWGEnabled         bool
 	DPIEnabled         bool
 	DoHEnabled         bool
-	AIDNSFailed        bool // true if AI DNS resolution failed for this domain
-	SupercellDNSFailed bool // true if Supercell smart DNS resolution failed for this domain
+	AIDNSFailed        bool   // true if AI DNS resolution failed for this domain
+	SupercellDNSFailed bool   // true if Supercell smart DNS resolution failed for this domain
+	GitHubRoute        Action // optional background-probed route override for GitHub (direct/awg)
 }
 
 // Decision captures the final route action and a human-readable reason for logging.
@@ -99,17 +100,33 @@ func DefaultPolicy(mode string) Policy {
 		FilterMode:    FilterBlacklist,
 		AI: ListGroup{
 			Domains: []string{
-				"openai.com", "chatgpt.com", "oaistatic.com", "oaiusercontent.com",
-				"claude.ai", "anthropic.com", "claudeusercontent.com",
-				"gemini.google.com", "bard.google.com", "gemini.google",
-				"aistudio.google.com", "generativelanguage.googleapis.com",
+				"openai.com", "chatgpt.com", "oaistatic.com", "oaiusercontent.com", "oaistatsig.com",
+				"chatgpt.livekit.cloud", "cdn.openaimerge.com",
+				"claude.ai", "anthropic.com", "claudeusercontent.com", "claude.site", "platform.claude.com",
+				"gemini.google.com", "bard.google.com", "gemini.google", "gemini.gstatic.com",
+				"geminiweb-pa.clients6.google.com",
+				"aistudio.google.com", "ai.studio", "generativelanguage.googleapis.com",
 				"ai.google.dev", "makersuite.google.com",
-				"notebooklm.google.com", "jules.google.com", "labs.google",
-				"proactivebackend-pa.googleapis.com",
 				"alkalimakersuite-pa.clients6.google.com",
+				"aisandbox-pa.googleapis.com", "aisandbox-pa-webchannel.clients6.google.com",
+				"waa-pa.clients6.google.com",
+				"notebook.google.com", "notebook.google",
+				"notebooklm.google.com", "notebooklm.google", "notebooklm-pa.googleapis.com",
+				"flow.google.com", "jules.google.com", "labs.google",
+				"flowmusic.app", "flowmusic.google", "producer.ai",
+				"robinfrontend-pa.googleapis.com",
+				"proactivebackend-pa.googleapis.com",
 				"geller-pa.googleapis.com",
 				"perplexity.ai", "x.ai", "grok.com", "z.ai",
-				"kimi.com", "copilot.microsoft.com", "cursor.com",
+				"kimi.com", "copilot.microsoft.com", "openrouter.ai", "huggingface.co", "hf.co",
+				// AI coding apps / IDEs / CLIs
+				"antigravity.google", "antigravity-unleash.goog",
+				"cloudcode-pa.googleapis.com", "daily-cloudcode-pa.googleapis.com",
+				"aicode.googleapis.com", "businessaicode.googleapis.com",
+				"feedback-pa.googleapis.com", "firebaselogging-pa.googleapis.com",
+				"githubcopilot.com",
+				"cursor.com", "cursor.sh", "cursorapi.com",
+				"opencode.ai", "windsurf.com", "codeium.com", "v0.dev",
 			},
 			Apps: []string{
 				"com.openai.chatgpt",
@@ -118,6 +135,9 @@ func DefaultPolicy(mode string) Policy {
 				"ai.perplexity.app.android",
 				"ai.x.grok",
 			},
+		},
+		Blacklist: ListGroup{
+			Domains: []string{"*.ru", "*.su", "*.рф", "donationalerts.com"},
 		},
 		Services: []ServiceRule{
 			{
@@ -245,6 +265,17 @@ var supercellDomains = []string{
 	"clashmini.com",
 }
 
+// githubDomains lists GitHub hosts covered by the background direct-vs-AWG probe.
+var githubDomains = []string{
+	"github.com",
+	"githubusercontent.com",
+	"githubassets.com",
+	"github.io",
+	"githubstatus.com",
+	"ghcr.io",
+	"git.io",
+}
+
 // IsSupercellDomain reports whether domain belongs to Supercell services/games and bypass is enabled.
 func (p Policy) IsSupercellDomain(domain string) bool {
 	if !boolOr(p.SupercellEnabled, false) {
@@ -348,9 +379,14 @@ func (p Policy) DecideFlow(domain, ipStr string, port uint16, proto string, pkg 
 				(hasIP && matchCIDRList(svc.CIDRs, ip)) {
 				targetAction = svc.Action
 				reason = svc.ID
+				matched = true
 				break
 			}
 		}
+	}
+	if !matched && d != "" && (caps.GitHubRoute == ActionDirect || caps.GitHubRoute == ActionAWG) && matchDomainList(githubDomains, d) {
+		targetAction = caps.GitHubRoute
+		reason = "github-auto->" + string(caps.GitHubRoute)
 	}
 
 	// Apply live capability rules & UDP handling.

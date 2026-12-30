@@ -34,6 +34,7 @@ fn collect_settings(app: &App) -> ipc::Settings {
         ai_svc_claude: app.get_ai_svc_claude(),
         ai_svc_gemini: app.get_ai_svc_gemini(),
         ai_svc_others: app.get_ai_svc_others(),
+        ai_svc_apps: app.get_ai_svc_apps(),
         ai_custom_domains: app.get_ai_custom_domains().to_string(),
         ai_dns_mode: app.get_ai_dns_mode().to_string(),
         ai_dns_provider: app.get_ai_dns_provider().to_string(),
@@ -76,6 +77,7 @@ fn apply_settings(app: &App, s: &ipc::Settings) {
     app.set_ai_svc_claude(s.ai_svc_claude);
     app.set_ai_svc_gemini(s.ai_svc_gemini);
     app.set_ai_svc_others(s.ai_svc_others);
+    app.set_ai_svc_apps(s.ai_svc_apps);
     app.set_ai_custom_domains(s.ai_custom_domains.clone().into());
     app.set_ai_dns_mode(s.ai_dns_mode.clone().into());
     app.set_ai_dns_provider(s.ai_dns_provider.clone().into());
@@ -320,11 +322,39 @@ fn format_ai_probe(v: &serde_json::Value) -> String {
             let id = r.get("id").and_then(|x| x.as_str()).unwrap_or("?");
             let ok = r.get("ok").and_then(|x| x.as_bool()).unwrap_or(false);
             let ms = r.get("latency_ms").and_then(|x| x.as_i64()).unwrap_or(0);
+            let sub = r.get("substituted").and_then(|x| x.as_bool()).unwrap_or(false);
+            let tag = if sub { "подмена" } else { "прямо  " };
             let err = r.get("error").and_then(|x| x.as_str()).unwrap_or("");
             if ok {
-                lines.push(format!("OK   {id:<12} {ms:>4}ms"));
+                lines.push(format!("OK   {id:<12} {tag} {ms:>4}ms"));
             } else {
-                lines.push(format!("FAIL {id:<12} {ms:>4}ms  {err}"));
+                lines.push(format!("FAIL {id:<12} {tag} {ms:>4}ms  {err}"));
+            }
+        }
+    }
+    lines.join("\n")
+}
+
+fn format_ai_hosts_probe(v: &serde_json::Value) -> String {
+    let mut lines = Vec::new();
+    if let Some(arr) = v.get("results").and_then(|x| x.as_array()) {
+        for r in arr {
+            let host = r.get("host").and_then(|x| x.as_str()).unwrap_or("?");
+            let short = host
+                .trim_end_matches(".googleapis.com")
+                .trim_end_matches(".clients6.google.com");
+            let ok = r.get("ok").and_then(|x| x.as_bool()).unwrap_or(false);
+            let blocked = r.get("region_blocked").and_then(|x| x.as_bool()).unwrap_or(false);
+            let sub = r.get("substituted").and_then(|x| x.as_bool()).unwrap_or(false);
+            let prov = r.get("provider").and_then(|x| x.as_str()).unwrap_or("-");
+            let ms = r.get("latency_ms").and_then(|x| x.as_i64()).unwrap_or(0);
+            let err = r.get("error").and_then(|x| x.as_str()).unwrap_or("");
+            let mark = if blocked { "GEO " } else if ok { "OK  " } else { "FAIL" };
+            let tag = if sub { "подмена" } else { "прямо  " };
+            if err.is_empty() {
+                lines.push(format!("{mark} {short:<28} {prov:<10} {tag} {ms:>4}ms"));
+            } else {
+                lines.push(format!("{mark} {short:<28} {prov:<10} {tag} {ms:>4}ms  {err}"));
             }
         }
     }
@@ -358,28 +388,36 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let weak = app.as_weak();
         std::thread::spawn(move || {
-            let boot = daemon::ensure_running();
-            #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
-            let mut status_res = boot.and_then(|_| ipc::call(ipc::Request { cmd: "status".into(), ..Default::default() }));
             #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
             let mut elev_note: Option<String> = None;
             #[cfg(target_os = "linux")]
-            if let Ok(ref r) = status_res {
-                if !r.status.elevated {
-                    let _ = weak.upgrade_in_event_loop(|app| {
-                        app.set_status_detail("Запрашиваю права root через pkexec…".into());
-                    });
-                    match daemon::restart_elevated() {
-                        Ok(()) => {
-                            status_res = ipc::call(ipc::Request { cmd: "status".into(), ..Default::default() });
-                        }
-                        Err(e) => {
-                            elev_note = Some(e);
-                            status_res = ipc::call(ipc::Request { cmd: "status".into(), ..Default::default() });
+            let status_res = {
+                let live = ipc::call(ipc::Request { cmd: "status".into(), ..Default::default() });
+                match live {
+                    Ok(r) if r.status.elevated => Ok(r),
+                    _ => {
+                        if daemon::service_installed() && daemon::wait_existing(std::time::Duration::from_millis(1500)) {
+                            ipc::call(ipc::Request { cmd: "status".into(), ..Default::default() })
+                        } else {
+                            let _ = weak.upgrade_in_event_loop(|app| {
+                                app.set_status_detail("Однократная настройка службы bypassd…".into());
+                            });
+                            match daemon::restart_elevated() {
+                                Ok(()) => ipc::call(ipc::Request { cmd: "status".into(), ..Default::default() }),
+                                Err(e) => {
+                                    elev_note = Some(e);
+                                    daemon::ensure_running().and_then(|_| {
+                                        ipc::call(ipc::Request { cmd: "status".into(), ..Default::default() })
+                                    })
+                                }
+                            }
                         }
                     }
                 }
-            }
+            };
+            #[cfg(not(target_os = "linux"))]
+            let status_res = daemon::ensure_running()
+                .and_then(|_| ipc::call(ipc::Request { cmd: "status".into(), ..Default::default() }));
             let presets_res = ipc::call(ipc::Request { cmd: "dpi_presets".into(), ..Default::default() });
             let weak_upd = weak.clone();
             let _ = weak.upgrade_in_event_loop(move |app| {
@@ -759,6 +797,21 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 }
                 apply_response(app, r, true);
+            });
+        });
+    }
+    {
+        let weak = app.as_weak();
+        app.on_ai_probe_hosts(move || {
+            let Some(app) = weak.upgrade() else { return };
+            app.set_ai_probe_log("Проверяю Gemini, Antigravity, ChatGPT, Claude…".into());
+            spawn_call(&app, ipc::Request { cmd: "probe_ai_hosts".into(), ..Default::default() }, |app, r| {
+                if let Ok(ref resp) = r {
+                    if let Some(ref d) = resp.data {
+                        app.set_ai_probe_log(format_ai_hosts_probe(d).into());
+                    }
+                }
+                apply_response(app, r, false);
             });
         });
     }

@@ -54,9 +54,12 @@ var (
 	lastAIDNS      = ""
 	aiPlainFirst   = true
 	aiPreferredDNS = ""
-	extSocksAddr   = ""
-	extSocksMode   = "off"
-	tgwsSrv        *tgws.Proxy
+	extSocksAddr      = ""
+	extSocksMode      = "off"
+	githubRoute       router.Action
+	githubProbeCancel context.CancelFunc
+	githubProbeGen    uint64
+	tgwsSrv           *tgws.Proxy
 	routerEng  *netstack.Engine
 	flowLogger = netstack.NewFlowLogger(250)
 	policy     = router.DefaultPolicy("smart")
@@ -437,6 +440,7 @@ func startAWGNetstackConfig(cfg *config.AwgConfig, resolvedEndpoint string, prot
 	mode = "router"
 	profile = cfg.Name
 	mu.Unlock()
+	startGitHubProbe(protector)
 	return nil
 }
 
@@ -539,11 +543,13 @@ func startRouter(base netstack.Config, protector Protector, appResolver AppResol
 			mu.RLock()
 			dohUp := dohSrv != nil && dohSrv.IsRunning()
 			extAwg := extSocksAddr != "" && extSocksMode == "awg"
+			ghRoute := githubRoute
 			mu.RUnlock()
 			return router.FlowCaps{
-				AWGEnabled: tunnel.HasNetstack() || extAwg,
-				DPIEnabled: dpiEngine.IsRunning(),
-				DoHEnabled: dohUp,
+				AWGEnabled:  tunnel.HasNetstack() || extAwg,
+				DPIEnabled:  dpiEngine.IsRunning(),
+				DoHEnabled:  dohUp,
+				GitHubRoute: ghRoute,
 			}
 		},
 		DialTCPAWG: tunnel.DialTCP,
@@ -722,6 +728,38 @@ func SelectBestAIDNSJSON(testDomain string, protector Protector) string {
 	return sw.SelectBestProviderJSON(ctx, testDomain)
 }
 
+// ProbeAIHostsJSON probes key Gemini/Antigravity/AI hosts (or comma-separated hostsCSV)
+// checking smart DNS substitution against 1.1.1.1 and HTTP/TLS reachability.
+func ProbeAIHostsJSON(hostsCSV string, timeoutMs int, protector Protector) string {
+	mu.RLock()
+	sw := aiDoH
+	mu.RUnlock()
+	if sw == nil {
+		var pFn doh.ProtectFunc
+		if protector != nil {
+			pFn = protector.Protect
+		}
+		var err error
+		sw, err = doh.NewAISwitcher(pFn)
+		if err != nil {
+			return `{"results":[]}`
+		}
+		defer sw.Stop()
+	}
+	if timeoutMs <= 0 {
+		timeoutMs = 10000
+	}
+	var hosts []string
+	for _, h := range strings.Split(hostsCSV, ",") {
+		if t := strings.TrimSpace(h); t != "" {
+			hosts = append(hosts, t)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutMs)*time.Millisecond)
+	defer cancel()
+	return sw.ProbeAIHostsJSON(ctx, hosts)
+}
+
 // ActiveAIDNSProvider returns the label of the currently active smart AI DNS provider.
 func ActiveAIDNSProvider() string {
 	mu.RLock()
@@ -817,6 +855,7 @@ func SetAWGKeepalivePaused(paused bool) {
 
 // Stop shuts down active router, tunnels, DPI proxy, DoH, and tg-ws-proxy services and resets engine state.
 func Stop() error {
+	clearGitHubProbe()
 	StopRouter()
 	tunnel.Stop()
 	StopDPI()

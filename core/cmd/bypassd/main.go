@@ -523,6 +523,9 @@ func (d *daemon) handle(r Request) Response {
 		if len(s.DpiNetworkCache) == 0 && len(d.settings.DpiNetworkCache) > 0 {
 			s.DpiNetworkCache = copyStringMap(d.settings.DpiNetworkCache)
 		}
+		if s.BlacklistMigV == 0 {
+			s.BlacklistMigV = d.settings.BlacklistMigV
+		}
 		normalizeSettings(&s)
 		if s.DpiPresetOrArgs != d.settings.DpiPresetOrArgs {
 			s.DpiNetworkCache[detectNetworkKey()] = s.DpiPresetOrArgs
@@ -681,6 +684,14 @@ func (d *daemon) handle(r Request) Response {
 			res.OK, res.Error = false, err.Error()
 			break
 		}
+		res.Data = json.RawMessage(raw)
+
+	case "probe_ai_hosts":
+		var prot core.Protector
+		if d.tun != nil {
+			prot = d.tun.Protector
+		}
+		raw := core.ProbeAIHostsJSON("", 10000, prot)
 		res.Data = json.RawMessage(raw)
 
 	case "dpi_presets":

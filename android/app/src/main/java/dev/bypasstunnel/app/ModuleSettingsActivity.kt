@@ -251,18 +251,33 @@ class ModuleSettingsActivity : AppCompatActivity() {
                     }
                 })
             }
-            addSvc("ChatGPT (openai.com, chatgpt.com)", s0.aiSvcChatGpt) { on ->
+            addSvc("ChatGPT / Codex (openai.com, chatgpt.com)", s0.aiSvcChatGpt) { on ->
                 settingsStore.save(settingsStore.load().copy(aiSvcChatGpt = on))
             }
-            addSvc("Claude (claude.ai, anthropic.com)", s0.aiSvcClaude) { on ->
+            addSvc("Claude / Claude Code (claude.ai, anthropic.com)", s0.aiSvcClaude) { on ->
                 settingsStore.save(settingsStore.load().copy(aiSvcClaude = on))
             }
-            addSvc("Gemini / AI Studio (Google backends)", s0.aiSvcGemini) { on ->
+            addSvc("Gemini / AI Studio / NotebookLM / Flow", s0.aiSvcGemini) { on ->
                 settingsStore.save(settingsStore.load().copy(aiSvcGemini = on))
             }
-            addSvc("Прочие (Grok, Perplexity, Kimi, Copilot, Cursor)", s0.aiSvcOthers) { on ->
+            addSvc("Прочие (Grok, Perplexity, Kimi, OpenRouter…)", s0.aiSvcOthers) { on ->
                 settingsStore.save(settingsStore.load().copy(aiSvcOthers = on))
             }
+        })
+
+        // 2b. AI desktop/IDE/CLI tools (separate block)
+        c.addView(card().apply {
+            addView(cardTitle("ИИ-программы"))
+            addView(
+                switchRow(
+                    "Antigravity, Cursor, OpenCode, Copilot, Windsurf",
+                    "Включает Antigravity 2.0 / IDE / CLI / VS Code (cloudcode-pa, aicode, antigravity-unleash), Cursor, OpenCode, GitHub Copilot API, Windsurf, Codeium и v0.",
+                    s0.aiSvcApps,
+                ) { on ->
+                    settingsStore.save(settingsStore.load().copy(aiSvcApps = on))
+                    applyLivePolicy()
+                },
+            )
         })
 
         // 3. Custom domains
@@ -357,6 +372,32 @@ class ModuleSettingsActivity : AppCompatActivity() {
                                         else -> "ERR "
                                     }
                                     appendLine("$mark ${r.optString("id").padEnd(11)} ${r.optLong("latency_ms")}ms")
+                                }
+                            }.trim()
+                        }.getOrElse { "Ошибка: ${it.message}" }
+                    }
+                    tvProbeResult.text = summary
+                }
+            })
+            addView(tonalBtn("Проверить ИИ (Gemini / Antigravity)") {
+                tvProbeResult.text = "Проверка Gemini, Antigravity, ChatGPT, Claude…"
+                lifecycleScope.launch {
+                    val summary = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val obj = JSONObject(Core.probeAIHostsJSON("", 10000, null))
+                            val arr = obj.optJSONArray("results") ?: JSONArray()
+                            buildString {
+                                for (i in 0 until arr.length()) {
+                                    val r = arr.getJSONObject(i)
+                                    val mark = when {
+                                        r.optBoolean("region_blocked") -> "GEO "
+                                        r.optBoolean("ok") -> "OK  "
+                                        else -> "ERR "
+                                    }
+                                    val sub = if (r.optBoolean("substituted")) "подмена" else "прямо"
+                                    val prov = r.optString("provider").ifBlank { "-" }
+                                    val host = r.optString("host").removeSuffix(".googleapis.com").removeSuffix(".clients6.google.com")
+                                    appendLine("$mark $host · $prov ($sub) ${r.optLong("latency_ms")}ms")
                                 }
                             }.trim()
                         }.getOrElse { "Ошибка: ${it.message}" }

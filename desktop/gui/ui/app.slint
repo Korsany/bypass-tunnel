@@ -28,7 +28,7 @@ export component App inherits Window {
     in property <bool> running;
     in property <bool> busy;
     in property <bool> elevated;
-    in property <string> app-version: "1.3.9";
+    in property <string> app-version: "1.4.0";
     in property <string> status-text: "Отключено";
     in property <string> status-detail: "Подключение не запущено";
     in property <string> error-text;
@@ -49,7 +49,7 @@ export component App inherits Window {
     // Settings (synced with bypassd settings.json)
     in-out property <string> routing-mode: "smart"; // "smart", "awg_all", "dpi_only"
     in-out property <string> filter-mode: "blacklist"; // "blacklist", "whitelist"
-    in-out property <string> blacklist-domains: "*.ru, *.su, *.рф";
+    in-out property <string> blacklist-domains: "*.ru, *.su, *.рф, donationalerts.com";
     in-out property <string> whitelist-domains;
     in-out property <bool> enable-tun: true;
     in-out property <bool> enable-awg: true;
@@ -64,6 +64,7 @@ export component App inherits Window {
     in-out property <bool> ai-svc-claude: true;
     in-out property <bool> ai-svc-gemini: true;
     in-out property <bool> ai-svc-others: true;
+    in-out property <bool> ai-svc-apps: true;
     in-out property <string> ai-custom-domains;
     in-out property <string> ai-dns-mode: "auto";
     in-out property <string> ai-dns-provider: "bezmezhau";
@@ -142,6 +143,7 @@ export component App inherits Window {
     callback dpi-autoselect(string);
     callback zapret-cmd(string);
     callback ai-best-dns;
+    callback ai-probe-hosts;
     callback ai-clear-cache;
     callback export-backup;
     callback import-backup;
@@ -742,16 +744,22 @@ export component App inherits Window {
                                     toggled(v) => { root.save-settings(); }
                                 }
                                 Card {
-                                    Text { text: "Сервисы"; color: Theme.text; font-size: 14px; font-weight: 700; }
+                                    Text { text: "Сайты ИИ"; color: Theme.text; font-size: 14px; font-weight: 700; }
                                     HorizontalLayout {
                                         spacing: 16px;
-                                        CheckRow { title: "ChatGPT"; checked <=> root.ai-svc-chatgpt; toggled(v) => { root.save-settings(); } }
-                                        CheckRow { title: "Claude"; checked <=> root.ai-svc-claude; toggled(v) => { root.save-settings(); } }
-                                        CheckRow { title: "Gemini / AI Studio"; checked <=> root.ai-svc-gemini; toggled(v) => { root.save-settings(); } }
-                                        CheckRow { title: "Прочие (Grok, Perplexity…)"; checked <=> root.ai-svc-others; toggled(v) => { root.save-settings(); } }
+                                        CheckRow { title: "ChatGPT / Codex"; checked <=> root.ai-svc-chatgpt; toggled(v) => { root.save-settings(); } }
+                                        CheckRow { title: "Claude / Code"; checked <=> root.ai-svc-claude; toggled(v) => { root.save-settings(); } }
+                                        CheckRow { title: "Gemini / Studio / Flow"; checked <=> root.ai-svc-gemini; toggled(v) => { root.save-settings(); } }
+                                        CheckRow { title: "Прочие (Grok, Kimi…)"; checked <=> root.ai-svc-others; toggled(v) => { root.save-settings(); } }
                                     }
                                     Text { text: "Свои домены ИИ (поддомены включаются автоматически)"; color: Theme.text2; font-size: 11px; }
                                     TextField { text <=> root.ai-custom-domains; placeholder: "например: z.ai, kimi.com"; }
+                                }
+                                SwitchRow {
+                                    title: "ИИ-программы";
+                                    subtitle: "Antigravity (2.0 / IDE / CLI / VS Code), Cursor, OpenCode, GitHub Copilot API, Windsurf, Codeium, v0.";
+                                    on <=> root.ai-svc-apps;
+                                    toggled(v) => { root.save-settings(); }
                                 }
                                 Card {
                                     Text { text: "Умный DNS (текущий: " + root.active-ai-dns + ")"; color: Theme.text; font-size: 14px; font-weight: 700; }
@@ -773,6 +781,7 @@ export component App inherits Window {
                                     HorizontalLayout {
                                         spacing: 8px;
                                         Pill { title: "Подобрать лучший DNS"; primary: true; enabled: !root.busy; clicked => { root.ai-best-dns(); } }
+                                        OutlinedPill { title: "Проверить ИИ"; enabled: !root.busy; clicked => { root.ai-probe-hosts(); } }
                                         OutlinedPill { title: "Очистить кэш"; enabled: !root.busy; clicked => { root.ai-clear-cache(); } }
                                     }
                                     if root.ai-probe-log != "": Text {
@@ -901,7 +910,7 @@ export component App inherits Window {
                                         Chip { title: "Белый список (только через VPN)"; selected: root.filter-mode == "whitelist"; clicked => { root.filter-mode = "whitelist"; root.save-settings(); } }
                                     }
                                     Text { text: "Чёрный список доменов (поддержка *.ru):"; color: Theme.text2; font-size: 11px; }
-                                    TextArea { text <=> root.blacklist-domains; min-height: 90px; placeholder: "*.ru, *.su, *.рф"; }
+                                    TextArea { text <=> root.blacklist-domains; min-height: 90px; placeholder: "*.ru, *.su, *.рф, donationalerts.com"; }
                                     Text { text: "Белый список доменов:"; color: Theme.text2; font-size: 11px; }
                                     TextArea { text <=> root.whitelist-domains; min-height: 90px; placeholder: "youtube.com, discord.com, ..."; }
                                     HorizontalLayout {

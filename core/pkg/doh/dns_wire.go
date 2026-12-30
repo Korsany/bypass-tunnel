@@ -157,6 +157,40 @@ func cnameOnlyMiss(resp []byte, qtype uint16) bool {
 	return hasCNAME && !hasTarget
 }
 
+func extractIPv4Answers(resp []byte) []string {
+	if len(resp) < 12 || rcode(resp) != 0 {
+		return nil
+	}
+	qdcount := int(binary.BigEndian.Uint16(resp[4:6]))
+	ancount := int(binary.BigEndian.Uint16(resp[6:8]))
+	off := 12
+	for range qdcount {
+		_, next, err := readName(resp, off)
+		if err != nil || next+4 > len(resp) {
+			return nil
+		}
+		off = next + 4
+	}
+	var out []string
+	for range ancount {
+		_, next, err := readName(resp, off)
+		if err != nil || next+10 > len(resp) {
+			break
+		}
+		rtype := binary.BigEndian.Uint16(resp[next : next+2])
+		rdlen := int(binary.BigEndian.Uint16(resp[next+8 : next+10]))
+		rdataOff := next + 10
+		if rdataOff+rdlen > len(resp) {
+			break
+		}
+		if rtype == typeA && rdlen == 4 {
+			out = append(out, net.IP(resp[rdataOff:rdataOff+4]).String())
+		}
+		off = rdataOff + rdlen
+	}
+	return out
+}
+
 func servfail(query []byte) []byte {
 	if len(query) < 12 {
 		return nil

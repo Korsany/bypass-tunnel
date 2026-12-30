@@ -26,16 +26,17 @@ import (
 var baseAwgZip []byte
 
 const (
-	appVersion = "1.3.9"
+	appVersion = "1.4.0"
 
 	defaultDoHEndpoints = "https://1.1.1.1/dns-query,https://1.0.0.1/dns-query,https://cloudflare-dns.com/dns-query,https://dns.google/dns-query"
-	defaultBlacklist    = "*.ru, *.su, *.рф"
+	defaultBlacklist    = "*.ru, *.su, *.рф, donationalerts.com"
 	defaultDpiYt        = "youtube.com, youtu.be, ytimg.com, googlevideo.com, youtubei.googleapis.com, youtube.googleapis.com, youtube-nocookie.com, ggpht.com"
 	defaultDpiDc        = "discord.com, discordapp.com, discordapp.net, discord.gg, discord.media, discordcdn.com, discord.co, discordstatus.com, dis.gd"
-	aiChatGpt           = "openai.com, chatgpt.com, oaistatic.com, oaiusercontent.com"
-	aiClaude            = "claude.ai, anthropic.com, claudeusercontent.com"
-	aiGemini            = "gemini.google.com, bard.google.com, gemini.google, aistudio.google.com, generativelanguage.googleapis.com, ai.google.dev, makersuite.google.com, notebooklm.google.com, jules.google.com, labs.google, robinfrontend-pa.googleapis.com, proactivebackend-pa.googleapis.com, alkalimakersuite-pa.clients6.google.com, geller-pa.googleapis.com"
-	aiOthers            = "perplexity.ai, x.ai, grok.com, z.ai, kimi.com, copilot.microsoft.com, cursor.com"
+	aiChatGpt           = "openai.com, chatgpt.com, oaistatic.com, oaiusercontent.com, oaistatsig.com, chatgpt.livekit.cloud, cdn.openaimerge.com"
+	aiClaude            = "claude.ai, anthropic.com, claudeusercontent.com, claude.site, platform.claude.com"
+	aiGemini            = "gemini.google.com, bard.google.com, gemini.google, gemini.gstatic.com, geminiweb-pa.clients6.google.com, aistudio.google.com, ai.studio, generativelanguage.googleapis.com, ai.google.dev, makersuite.google.com, alkalimakersuite-pa.clients6.google.com, aisandbox-pa.googleapis.com, aisandbox-pa-webchannel.clients6.google.com, waa-pa.clients6.google.com, notebook.google.com, notebook.google, notebooklm.google.com, notebooklm.google, notebooklm-pa.googleapis.com, flow.google.com, labs.google, jules.google.com, robinfrontend-pa.googleapis.com, proactivebackend-pa.googleapis.com, geller-pa.googleapis.com, flowmusic.app, flowmusic.google, producer.ai"
+	aiOthers            = "perplexity.ai, x.ai, grok.com, z.ai, kimi.com, copilot.microsoft.com, openrouter.ai, huggingface.co, hf.co"
+	aiAppDomains        = "antigravity.google, antigravity-unleash.goog, cloudcode-pa.googleapis.com, daily-cloudcode-pa.googleapis.com, aicode.googleapis.com, businessaicode.googleapis.com, feedback-pa.googleapis.com, firebaselogging-pa.googleapis.com, githubcopilot.com, cursor.com, cursor.sh, cursorapi.com, opencode.ai, windsurf.com, codeium.com, v0.dev"
 	defaultAiApps       = "com.openai.chatgpt, com.anthropic.claude, com.google.android.apps.bard, ai.perplexity.app.android, ai.x.grok"
 )
 
@@ -44,6 +45,7 @@ type Settings struct {
 	RoutingMode        string            `json:"routing_mode"` // "smart", "awg_all", "dpi_only"
 	FilterMode         string            `json:"filter_mode"`  // "blacklist", "whitelist"
 	BlacklistDomains   string            `json:"blacklist_domains"`
+	BlacklistMigV      int               `json:"blacklist_mig_v,omitempty"`
 	WhitelistDomains   string            `json:"whitelist_domains"`
 	EnableTun          bool              `json:"enable_tun"`
 	EnableAwg          bool              `json:"enable_awg"`
@@ -58,6 +60,7 @@ type Settings struct {
 	AiSvcClaude        bool              `json:"ai_svc_claude"`
 	AiSvcGemini        bool              `json:"ai_svc_gemini"`
 	AiSvcOthers        bool              `json:"ai_svc_others"`
+	AiSvcApps          bool              `json:"ai_svc_apps"`
 	AiCustomDomains    string            `json:"ai_custom_domains"`
 	AiDnsMode          string            `json:"ai_dns_mode"` // "auto", "manual"
 	AiDnsProvider      string            `json:"ai_dns_provider"`
@@ -86,6 +89,7 @@ func defaultSettings() Settings {
 		RoutingMode:        "smart",
 		FilterMode:         "blacklist",
 		BlacklistDomains:   defaultBlacklist,
+		BlacklistMigV:      1,
 		EnableTun:          true,
 		EnableAwg:          true,
 		AwgAutoSelect:      true,
@@ -99,6 +103,7 @@ func defaultSettings() Settings {
 		AiSvcClaude:        true,
 		AiSvcGemini:        true,
 		AiSvcOthers:        true,
+		AiSvcApps:          true,
 		AiDnsMode:          "auto",
 		AiDnsProvider:      "bezmezhau",
 		AiPlainFirst:       false,
@@ -124,6 +129,12 @@ func normalizeSettings(s *Settings) {
 	}
 	if s.FilterMode != "whitelist" {
 		s.FilterMode = "blacklist"
+	}
+	if s.BlacklistMigV < 1 {
+		if strings.TrimSpace(s.BlacklistDomains) == "*.ru, *.su, *.рф" {
+			s.BlacklistDomains = defaultBlacklist
+		}
+		s.BlacklistMigV = 1
 	}
 	if strings.TrimSpace(s.DohEndpoints) == "" {
 		s.DohEndpoints = defaultDoHEndpoints
@@ -712,6 +723,9 @@ func (s Settings) effectiveAiDomains() []string {
 	}
 	if s.AiSvcOthers {
 		parts = append(parts, aiOthers)
+	}
+	if s.AiSvcApps {
+		parts = append(parts, aiAppDomains)
 	}
 	if s.AiCustomDomains != "" {
 		parts = append(parts, s.AiCustomDomains)

@@ -21,7 +21,7 @@ func invoker() *user.User {
 	if os.Geteuid() != 0 {
 		return nil
 	}
-	for _, key := range []string{"PKEXEC_UID", "SUDO_UID"} {
+	for _, key := range []string{"BYPASS_USER_UID", "PKEXEC_UID", "SUDO_UID"} {
 		if id := strings.TrimSpace(os.Getenv(key)); id != "" && id != "0" {
 			if u, err := user.LookupId(id); err == nil {
 				return u

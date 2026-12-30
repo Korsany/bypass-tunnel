@@ -3,6 +3,7 @@ package desktop
 import (
 	"fmt"
 	"os"
+	"strings"
 	"time"
 	"unsafe"
 
@@ -134,3 +135,27 @@ func startService(name string) error {
 }
 
 func cleanupZapretResiduals() {}
+
+func isOwnService(low string) bool {
+	return low == "bypass-tunneld" || low == "bypass-tunnel" || low == "bypasstunnel"
+}
+
+func isOwnProcess(pid int) bool {
+	if pid == os.Getpid() {
+		return true
+	}
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(h)
+	buf := make([]uint16, 1024)
+	n := uint32(len(buf))
+	if err := windows.QueryFullProcessImageName(h, 0, &buf[0], &n); err != nil {
+		return false
+	}
+	exe := strings.ToLower(windows.UTF16ToString(buf[:n]))
+	pf := strings.ToLower(strings.TrimRight(os.Getenv("ProgramFiles"), `\`))
+	return pf != "" && strings.HasPrefix(exe, pf+`\bypasstunnel\`)
+}
+

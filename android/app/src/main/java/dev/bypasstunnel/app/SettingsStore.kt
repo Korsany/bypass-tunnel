@@ -16,6 +16,7 @@ data class AppSettings(
     val aiSvcClaude: Boolean = true,
     val aiSvcGemini: Boolean = true,
     val aiSvcOthers: Boolean = true,
+    val aiSvcApps: Boolean = true,
     val aiDomains: String = DEFAULT_AI_DOMAINS,
     val aiCustomDomains: String = "",
     val aiApps: String = DEFAULT_AI_APPS,
@@ -54,6 +55,7 @@ data class AppSettings(
         if (aiSvcClaude) result.addAll(splitEntries(AI_CLAUDE_DOMAINS))
         if (aiSvcGemini) result.addAll(splitEntries(AI_GEMINI_DOMAINS))
         if (aiSvcOthers) result.addAll(splitEntries(AI_OTHERS_DOMAINS))
+        if (aiSvcApps) result.addAll(splitEntries(AI_APP_DOMAINS))
         // Preserve any extra domains users previously added via the legacy aiDomains field.
         val knownBuiltins = ALL_BUILTIN_AI_DOMAINS
         for (d in splitEntries(aiDomains)) {
@@ -122,30 +124,45 @@ data class AppSettings(
         const val GOOGLE_DOH = "https://dns.google/dns-query"
         const val QUAD9_DOH = "https://dns.quad9.net/dns-query"
 
-        const val DEFAULT_BLACKLIST_DOMAINS = "*.ru, *.su, *.рф"
+        const val DEFAULT_BLACKLIST_DOMAINS = "*.ru, *.su, *.рф, donationalerts.com"
         const val DEFAULT_DPI_YT_DOMAINS =
             "youtube.com, youtu.be, ytimg.com, googlevideo.com, youtubei.googleapis.com, youtube.googleapis.com, youtube-nocookie.com, ggpht.com"
         const val DEFAULT_DPI_DC_DOMAINS =
             "discord.com, discordapp.com, discordapp.net, discord.gg, discord.media, discordcdn.com, discord.co, discordstatus.com, dis.gd"
 
         const val AI_CHATGPT_DOMAINS =
-            "openai.com, chatgpt.com, oaistatic.com, oaiusercontent.com"
+            "openai.com, chatgpt.com, oaistatic.com, oaiusercontent.com, oaistatsig.com, " +
+                "chatgpt.livekit.cloud, cdn.openaimerge.com"
         const val AI_CLAUDE_DOMAINS =
-            "claude.ai, anthropic.com, claudeusercontent.com"
+            "claude.ai, anthropic.com, claudeusercontent.com, claude.site, platform.claude.com"
         const val AI_GEMINI_DOMAINS =
-            "gemini.google.com, bard.google.com, gemini.google, " +
-                "aistudio.google.com, generativelanguage.googleapis.com, " +
+            "gemini.google.com, bard.google.com, gemini.google, gemini.gstatic.com, " +
+                "geminiweb-pa.clients6.google.com, " +
+                "aistudio.google.com, ai.studio, generativelanguage.googleapis.com, " +
                 "ai.google.dev, makersuite.google.com, " +
-                "notebooklm.google.com, jules.google.com, labs.google, " +
+                "alkalimakersuite-pa.clients6.google.com, " +
+                "aisandbox-pa.googleapis.com, aisandbox-pa-webchannel.clients6.google.com, " +
+                "waa-pa.clients6.google.com, " +
+                "notebook.google.com, notebook.google, " +
+                "notebooklm.google.com, notebooklm.google, notebooklm-pa.googleapis.com, " +
+                "flow.google.com, jules.google.com, labs.google, " +
+                "flowmusic.app, flowmusic.google, producer.ai, " +
                 "robinfrontend-pa.googleapis.com, " +
                 "proactivebackend-pa.googleapis.com, " +
-                "alkalimakersuite-pa.clients6.google.com, " +
                 "geller-pa.googleapis.com"
         const val AI_OTHERS_DOMAINS =
-            "perplexity.ai, x.ai, grok.com, z.ai, kimi.com, copilot.microsoft.com, cursor.com"
+            "perplexity.ai, x.ai, grok.com, z.ai, kimi.com, " +
+                "copilot.microsoft.com, openrouter.ai, huggingface.co, hf.co"
+        const val AI_APP_DOMAINS =
+            "antigravity.google, antigravity-unleash.goog, " +
+                "cloudcode-pa.googleapis.com, daily-cloudcode-pa.googleapis.com, " +
+                "aicode.googleapis.com, businessaicode.googleapis.com, " +
+                "feedback-pa.googleapis.com, firebaselogging-pa.googleapis.com, " +
+                "githubcopilot.com, cursor.com, cursor.sh, cursorapi.com, " +
+                "opencode.ai, windsurf.com, codeium.com, v0.dev"
 
         const val DEFAULT_AI_DOMAINS =
-            "$AI_CHATGPT_DOMAINS, $AI_CLAUDE_DOMAINS, $AI_GEMINI_DOMAINS, $AI_OTHERS_DOMAINS"
+            "$AI_CHATGPT_DOMAINS, $AI_CLAUDE_DOMAINS, $AI_GEMINI_DOMAINS, $AI_OTHERS_DOMAINS, $AI_APP_DOMAINS"
 
         private val ALL_BUILTIN_AI_DOMAINS: Set<String> by lazy {
             splitEntries(DEFAULT_AI_DOMAINS).toSet()
@@ -183,11 +200,27 @@ data class AppSettings(
 class SettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences("bypass_tunnel_settings", Context.MODE_PRIVATE)
 
-    fun load(): AppSettings = AppSettings(
+    fun load(): AppSettings {
+        val rawBlacklist = prefs.getString("blacklist_domains", AppSettings.DEFAULT_BLACKLIST_DOMAINS)
+            ?: AppSettings.DEFAULT_BLACKLIST_DOMAINS
+        val blacklistDomains = if (!prefs.getBoolean("bl_da_added", false)) {
+            val migrated = if (rawBlacklist.trim() == "*.ru, *.su, *.рф") {
+                AppSettings.DEFAULT_BLACKLIST_DOMAINS
+            } else {
+                rawBlacklist
+            }
+            prefs.edit()
+                .putString("blacklist_domains", migrated)
+                .putBoolean("bl_da_added", true)
+                .apply()
+            migrated
+        } else {
+            rawBlacklist
+        }
+        return AppSettings(
         routingMode = prefs.getString("routing_mode", "smart") ?: "smart",
         filterMode = prefs.getString("filter_mode", "blacklist") ?: "blacklist",
-        blacklistDomains = prefs.getString("blacklist_domains", AppSettings.DEFAULT_BLACKLIST_DOMAINS)
-            ?: AppSettings.DEFAULT_BLACKLIST_DOMAINS,
+        blacklistDomains = blacklistDomains,
         blacklistApps = prefs.getString("blacklist_apps", "").orEmpty(),
         whitelistDomains = prefs.getString("whitelist_domains", "").orEmpty(),
         whitelistApps = prefs.getString("whitelist_apps", "").orEmpty(),
@@ -196,6 +229,7 @@ class SettingsStore(context: Context) {
         aiSvcClaude = prefs.getBoolean("ai_svc_claude", true),
         aiSvcGemini = prefs.getBoolean("ai_svc_gemini", true),
         aiSvcOthers = prefs.getBoolean("ai_svc_others", true),
+        aiSvcApps = prefs.getBoolean("ai_svc_apps", true),
         aiDomains = prefs.getString("ai_domains", AppSettings.DEFAULT_AI_DOMAINS)
             ?: AppSettings.DEFAULT_AI_DOMAINS,
         aiCustomDomains = prefs.getString("ai_custom_domains", "").orEmpty(),
@@ -237,6 +271,7 @@ class SettingsStore(context: Context) {
         extSocksMode = prefs.getString("ext_socks_mode", "off") ?: "off",
         autoStart = prefs.getBoolean("auto_start", false),
     )
+    }
 
     fun getOrCreateTgwsSecret(): String {
         val existing = prefs.getString("tgws_secret", "").orEmpty().trim()
@@ -269,6 +304,7 @@ class SettingsStore(context: Context) {
             .putBoolean("ai_svc_claude", settings.aiSvcClaude)
             .putBoolean("ai_svc_gemini", settings.aiSvcGemini)
             .putBoolean("ai_svc_others", settings.aiSvcOthers)
+            .putBoolean("ai_svc_apps", settings.aiSvcApps)
             .putString("ai_domains", settings.aiDomains)
             .putString("ai_custom_domains", settings.aiCustomDomains)
             .putString("ai_apps", settings.aiApps)
