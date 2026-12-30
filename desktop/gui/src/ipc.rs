@@ -8,7 +8,8 @@ use std::time::Duration;
 
 const ADDR: &str = "127.0.0.1:47811";
 
-#[derive(Serialize, Default, Clone)]
+#[derive(Serialize, Deserialize, Default, Clone)]
+#[serde(default)]
 pub struct Request {
     pub token: String,
     pub cmd: String,
@@ -88,7 +89,7 @@ pub struct Settings {
     pub flow_log_enabled: bool,
 }
 
-#[derive(Deserialize, Default, Clone)]
+#[derive(Serialize, Deserialize, Default, Clone)]
 #[serde(default)]
 pub struct ProfileMeta {
     pub name: String,
@@ -98,7 +99,7 @@ pub struct ProfileMeta {
     pub ping_ms: i32,
 }
 
-#[derive(Deserialize, Default, Clone)]
+#[derive(Serialize, Deserialize, Default, Clone)]
 #[serde(default)]
 pub struct Status {
     pub running: bool,
@@ -121,7 +122,7 @@ pub struct Status {
     pub engine_info: String,
 }
 
-#[derive(Deserialize, Default, Clone)]
+#[derive(Serialize, Deserialize, Default, Clone)]
 #[serde(default)]
 pub struct Conflict {
     pub id: String,
@@ -129,7 +130,7 @@ pub struct Conflict {
     pub details: Vec<String>,
 }
 
-#[derive(Deserialize, Default, Clone)]
+#[derive(Serialize, Deserialize, Default, Clone)]
 #[serde(default)]
 pub struct DpiPreset {
     pub id: String,
@@ -138,7 +139,7 @@ pub struct DpiPreset {
     pub args: String,
 }
 
-#[derive(Deserialize, Default, Clone)]
+#[derive(Serialize, Deserialize, Default, Clone)]
 #[serde(default)]
 pub struct Response {
     pub ok: bool,

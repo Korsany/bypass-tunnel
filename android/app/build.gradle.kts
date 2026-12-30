@@ -29,8 +29,8 @@ android {
         applicationId = "dev.bypasstunnel.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 24
-        versionName = "1.4.0"
+        versionCode = 25
+        versionName = "1.5.0"
 
         buildConfigField("String", "STATS_BASE", statsProp("url"))
         buildConfigField("String", "STATS_F", statsProp("feedbackPath"))
@@ -84,7 +84,7 @@ android {
 
     packaging {
         jniLibs {
-            useLegacyPackaging = false
+            useLegacyPackaging = true
         }
         resources {
             excludes += setOf(

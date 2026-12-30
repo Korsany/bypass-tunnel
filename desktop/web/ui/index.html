@@ -1,0 +1,912 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bypass Tunnel</title>
+<style>
+:root{
+  --bg:#0c1212;
+  --side:#111919;
+  --card:rgba(24,34,34,.82);
+  --card-solid:#172121;
+  --border:rgba(120,198,190,.12);
+  --border-hi:rgba(120,198,190,.36);
+  --text:#eef3f2;
+  --text2:#8ea19e;
+  --accent:#78c6be;
+  --accent-dim:#245a55;
+  --ok:#55d69a;
+  --warn:#e5b961;
+  --err:#e56b6f;
+  --radius:12px;
+  font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  color-scheme:dark;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:radial-gradient(circle at 18% 0%,rgba(52,115,108,.18),transparent 42%),var(--bg);color:var(--text);font-size:13px;overflow:hidden;user-select:none}
+button,input,textarea,select{font:inherit;color:inherit}
+input,textarea,select{user-select:text}
+.app{display:flex;height:100vh}
+.sidebar{width:210px;min-width:210px;background:var(--side);border-right:1px solid var(--border);display:flex;flex-direction:column;padding:16px 10px;gap:4px}
+.brand{padding:2px 10px 14px;border-bottom:1px solid var(--border);margin-bottom:8px}
+.brand h1{font-size:15px;font-weight:700;letter-spacing:.2px;display:flex;align-items:center;gap:8px}
+.brand .dot{width:9px;height:9px;border-radius:50%;background:var(--text2);transition:.2s}
+.brand .dot.on{background:var(--ok);box-shadow:0 0 10px var(--ok)}
+.brand .sub{font-size:11px;color:var(--text2);margin-top:4px}
+.nav{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:9px;border:1px solid transparent;background:transparent;color:var(--text2);cursor:pointer;text-align:left;transition:.15s}
+.nav:hover{background:rgba(120,198,190,.07);color:var(--text)}
+.nav.active{background:rgba(120,198,190,.14);border-color:var(--border-hi);color:var(--text);font-weight:600}
+.nav svg{width:16px;height:16px;flex:none;opacity:.9}
+.spacer{flex:1}
+.main{flex:1;overflow-y:auto;padding:22px 24px 36px;display:flex;flex-direction:column;gap:14px}
+.page{display:none;flex-direction:column;gap:14px;max-width:960px;width:100%}
+.page.active{display:flex}
+.page h2{font-size:20px;font-weight:700;letter-spacing:-.2px}
+.card{background:var(--card);backdrop-filter:blur(10px);border:1px solid var(--border);border-radius:var(--radius);padding:15px 16px;display:flex;flex-direction:column;gap:10px}
+.card-title{font-size:14px;font-weight:700}
+.hint{font-size:11.5px;color:var(--text2);line-height:1.45}
+.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.row-between{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.grid-3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.hero{align-items:center;justify-content:space-between;flex-direction:row;padding:22px 24px;border-color:var(--border-hi);background:linear-gradient(135deg,rgba(36,90,85,.35),rgba(20,28,28,.85))}
+.power{width:76px;height:76px;border-radius:50%;border:2px solid var(--border-hi);background:var(--card-solid);color:var(--text2);cursor:pointer;display:flex;align-items:center;justify-content:center;transition:.2s;flex:none}
+.power:hover{transform:scale(1.04);border-color:var(--accent);color:var(--text)}
+.power.on{background:rgba(85,214,154,.16);border-color:var(--ok);color:var(--ok);box-shadow:0 0 26px rgba(85,214,154,.24)}
+.power.busy{opacity:.65;cursor:wait}
+.power svg{width:30px;height:30px}
+.btn{padding:7px 14px;border-radius:999px;border:1px solid var(--border-hi);background:rgba(120,198,190,.12);color:var(--text);cursor:pointer;font-weight:500;transition:.15s;white-space:nowrap}
+.btn:hover{background:rgba(120,198,190,.22)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn.primary{background:var(--accent);color:#0b1514;border-color:var(--accent);font-weight:700}
+.btn.primary:hover{filter:brightness(1.08)}
+.btn.ghost{background:transparent;border-color:var(--border)}
+.btn.danger{border-color:rgba(229,107,111,.45);color:var(--err);background:rgba(229,107,111,.08)}
+.chip{padding:5px 12px;border-radius:999px;border:1px solid var(--border);background:rgba(255,255,255,.03);color:var(--text2);cursor:pointer;font-size:12px;transition:.15s}
+.chip.on{background:rgba(120,198,190,.2);border-color:var(--accent);color:var(--text);font-weight:600}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid var(--border);padding-bottom:10px}
+.switch-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:6px 0}
+.switch-row .lbl{display:flex;flex-direction:column;gap:2px}
+.switch-row .lbl strong{font-size:13px;font-weight:600}
+.switch-row .lbl span{font-size:11.5px;color:var(--text2)}
+.sw{position:relative;width:40px;height:22px;border-radius:999px;background:#263332;border:1px solid var(--border);cursor:pointer;flex:none;transition:.18s}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#b9c9c6;transition:.18s}
+.sw.on{background:var(--accent);border-color:var(--accent)}
+.sw.on::after{left:20px;background:#0b1514}
+.field{display:flex;flex-direction:column;gap:5px}
+.field label{font-size:11.5px;color:var(--text2)}
+input[type=text],textarea{width:100%;background:#0e1515;border:1px solid var(--border);border-radius:9px;padding:8px 10px;outline:none;font-size:12.5px}
+input[type=text]:focus,textarea:focus{border-color:var(--accent)}
+textarea{resize:vertical;min-height:80px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px}
+pre.log{background:#0b1111;border:1px solid var(--border);border-radius:9px;padding:10px 12px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11.5px;line-height:1.45;color:#cfe0dd;white-space:pre-wrap;word-break:break-word;max-height:420px;overflow-y:auto;user-select:text}
+.item{background:#121b1b;border:1px solid var(--border);border-radius:9px;padding:10px 12px;display:flex;align-items:center;justify-content:space-between;gap:10px}
+.item.sel{border-color:var(--accent);background:rgba(120,198,190,.09)}
+.item .meta{font-size:11px;color:var(--text2);margin-top:2px;white-space:pre-line}
+.badge{font-size:11px;padding:2px 8px;border-radius:999px;background:rgba(120,198,190,.12);color:var(--accent);border:1px solid var(--border)}
+.badge.ok{color:var(--ok);border-color:rgba(85,214,154,.35);background:rgba(85,214,154,.1)}
+.badge.err{color:var(--err);border-color:rgba(229,107,111,.35);background:rgba(229,107,111,.1)}
+.toast{position:fixed;right:18px;bottom:16px;background:#162322;border:1px solid var(--border-hi);color:var(--text);padding:9px 14px;border-radius:10px;font-size:12px;max-width:440px;opacity:0;pointer-events:none;transform:translateY(8px);transition:.2s;z-index:50}
+.toast.show{opacity:1;transform:translateY(0)}
+.err-banner{background:rgba(229,107,111,.12);border:1px solid rgba(229,107,111,.45);color:#ffd2d4;padding:8px 12px;border-radius:9px;font-size:12px}
+.puzzle-grid{display:grid;gap:6px;width:fit-content}
+.tile{width:54px;height:54px;background:#121b1b;border:1px solid var(--border);border-radius:10px;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;transition:.12s}
+.tile:hover{border-color:var(--accent)}
+.tile.lit{background:rgba(85,214,154,.14);border-color:var(--ok)}
+.tile svg{width:100%;height:100%}
+.subtab{display:none;flex-direction:column;gap:12px}
+.subtab.active{display:flex}
+.check-lbl{display:flex;align-items:center;gap:7px;cursor:pointer;font-size:12.5px}
+.check-lbl input{accent-color:var(--accent);width:15px;height:15px}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <h1><span id="sideDot" class="dot"></span>Bypass Tunnel</h1>
+      <div id="sideSub" class="sub">Загрузка…</div>
+    </div>
+    <button class="nav active" data-page="home">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+      Главная
+    </button>
+    <button class="nav" data-page="modules">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+      Модули
+    </button>
+    <button class="nav" data-page="tools">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94z"/></svg>
+      Инструменты
+    </button>
+    <div class="spacer"></div>
+    <button class="nav" data-page="logs">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+      Лог маршрутов
+    </button>
+    <button class="nav" data-page="faq">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 5 0c0 2-2.5 2-2.5 4M12 17h.01"/></svg>
+      Справка
+    </button>
+    <button class="nav" data-page="about">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
+      О приложении
+    </button>
+  </aside>
+
+  <main class="main">
+    <div id="errBanner" class="err-banner" style="display:none"></div>
+
+    <!-- HOME -->
+    <section id="page-home" class="page active">
+      <div class="card hero">
+        <div>
+          <h2 id="statusText">Отключено</h2>
+          <div id="statusDetail" class="hint" style="margin-top:4px;font-size:12.5px">Подключение не запущено</div>
+          <div class="row" style="margin-top:12px">
+            <span class="chip on" data-mode="smart">Умный</span>
+            <span class="chip" data-mode="awg_all">Всё через AWG</span>
+            <span class="chip" data-mode="dpi_only">Только DPI</span>
+          </div>
+        </div>
+        <button id="powerBtn" class="power" title="Включить / Выключить">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v9"/><path d="M6.34 6.34a8 8 0 1 0 11.32 0"/></svg>
+        </button>
+      </div>
+
+      <div class="grid-3">
+        <div class="card" style="cursor:pointer" data-jump="modules:awg">
+          <div class="card-title">AmneziaWG</div>
+          <div id="cardAwg" class="hint">Выкл</div>
+        </div>
+        <div class="card" style="cursor:pointer" data-jump="modules:dpi">
+          <div class="card-title">DPI / zapret2</div>
+          <div id="cardDpi" class="hint">Выкл</div>
+        </div>
+        <div class="card" style="cursor:pointer" data-jump="modules:ai">
+          <div class="card-title">ИИ и код</div>
+          <div id="cardAi" class="hint">Вкл</div>
+        </div>
+        <div class="card" style="cursor:pointer" data-jump="modules:tg">
+          <div class="card-title">Telegram</div>
+          <div id="cardTg" class="hint">Выкл</div>
+        </div>
+        <div class="card" style="cursor:pointer" data-jump="modules:doh">
+          <div class="card-title">DoH / Supercell</div>
+          <div id="cardDoh" class="hint">Вкл</div>
+        </div>
+        <div class="card" style="cursor:pointer" data-jump="modules:lists">
+          <div class="card-title">Списки сайтов</div>
+          <div id="cardLists" class="hint">Чёрный список</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row-between">
+          <div>
+            <div class="card-title">Проверка сервисов</div>
+            <div class="hint">YouTube, Telegram, Claude, Gemini, Roblox через текущий маршрут.</div>
+          </div>
+          <button id="btnProbe" class="btn">Проверить</button>
+        </div>
+        <pre id="probeOut" class="log" style="display:none"></pre>
+      </div>
+    </section>
+
+    <!-- MODULES -->
+    <section id="page-modules" class="page">
+      <h2>Модули</h2>
+      <div class="tabs">
+        <button class="chip on" data-mod="awg">AmneziaWG</button>
+        <button class="chip" data-mod="dpi">DPI / zapret2</button>
+        <button class="chip" data-mod="ai">ИИ и программы</button>
+        <button class="chip" data-mod="tg">Telegram</button>
+        <button class="chip" data-mod="doh">DoH / Supercell</button>
+        <button class="chip" data-mod="lists">Списки сайтов</button>
+      </div>
+
+      <!-- AWG -->
+      <div id="mod-awg" class="subtab active">
+        <div class="card">
+          <div id="sw-enable_tun"></div>
+          <div id="sw-enable_awg"></div>
+          <div id="sw-awg_auto_select"></div>
+          <div id="sw-awg_check_loc"></div>
+        </div>
+        <div class="card">
+          <div class="card-title">Внешний SOCKS5 (Aether / Xray / Throne)</div>
+          <div class="row">
+            <input id="in-ext_socks_addr" type="text" placeholder="127.0.0.1:1819" style="max-width:240px">
+            <span class="chip" data-ext="off">Выкл</span>
+            <span class="chip" data-ext="ai">Только ИИ</span>
+            <span class="chip" data-ext="awg">Вместо AWG</span>
+          </div>
+        </div>
+        <div class="card">
+          <div class="row-between">
+            <div class="card-title">Профили</div>
+            <div class="row">
+              <button id="btnImportProf" class="btn">Импорт</button>
+              <button id="btnBaseAwg" class="btn">Базовый ZIP</button>
+              <button id="btnPingProf" class="btn">Пинг</button>
+            </div>
+          </div>
+          <div id="profileList" style="display:flex;flex-direction:column;gap:6px"></div>
+        </div>
+        <div class="card">
+          <div class="card-title">Редактор профиля</div>
+          <div class="field"><label>Имя</label><input id="edProfName" type="text" placeholder="profile.conf"></div>
+          <div class="field"><label>Конфигурация (.conf)</label><textarea id="edProfConf" placeholder="[Interface]"></textarea></div>
+          <div class="row"><button id="btnSaveProf" class="btn primary">Сохранить профиль</button></div>
+        </div>
+      </div>
+
+      <!-- DPI -->
+      <div id="mod-dpi" class="subtab">
+        <div class="card">
+          <div id="sw-enable_dpi"></div>
+          <div class="grid-2">
+            <div class="field"><label>SOCKS5 адрес ciadpi</label><input id="in-dpi_addr" type="text"></div>
+            <div class="field"><label>Стратегия / аргументы</label><input id="in-dpi_preset_or_args" type="text"></div>
+          </div>
+          <div class="row">
+            <button id="btnDpiAuto" class="btn primary">Автоподбор (YT + DC)</button>
+            <button id="btnDpiYt" class="btn">Только YouTube</button>
+            <button id="btnDpiDc" class="btn">Только Discord</button>
+          </div>
+          <div id="presetChips" class="row"></div>
+          <pre id="dpiLog" class="log">Нажми «Автоподбор», чтобы проверить реальные потоки YT и Discord.</pre>
+        </div>
+        <div class="card">
+          <div class="card-title">zapret2 (системный обход)</div>
+          <div id="zapStatus" class="hint">Нажми «Статус» для проверки.</div>
+          <div class="row">
+            <button class="btn" data-zap="status">Статус</button>
+            <button class="btn" data-zap="install">Установить</button>
+            <button class="btn" data-zap="pick">Подобрать</button>
+            <button class="btn primary" data-zap="start">Запустить</button>
+            <button class="btn danger" data-zap="stop">Стоп</button>
+          </div>
+          <pre id="zapLog" class="log" style="display:none"></pre>
+        </div>
+        <div class="card">
+          <div class="field"><label>Домены YouTube</label><textarea id="in-dpi_yt_domains"></textarea></div>
+          <div class="field"><label>Домены Discord</label><textarea id="in-dpi_dc_domains"></textarea></div>
+          <div class="field"><label>Доп. домены DPI</label><input id="in-dpi_extra_domains" type="text"></div>
+          <div class="row"><button class="btn primary" data-save="1">Сохранить</button></div>
+        </div>
+      </div>
+
+      <!-- AI -->
+      <div id="mod-ai" class="subtab">
+        <div class="card"><div id="sw-enable_ai"></div></div>
+        <div class="card">
+          <div class="card-title">Сайты ИИ</div>
+          <div class="row" style="gap:16px">
+            <label class="check-lbl"><input id="chk-ai_svc_chatgpt" type="checkbox">ChatGPT / Codex</label>
+            <label class="check-lbl"><input id="chk-ai_svc_claude" type="checkbox">Claude / Code</label>
+            <label class="check-lbl"><input id="chk-ai_svc_gemini" type="checkbox">Gemini / Studio / Flow</label>
+            <label class="check-lbl"><input id="chk-ai_svc_others" type="checkbox">Прочие (Grok, Kimi…)</label>
+          </div>
+          <div class="field"><label>Свои домены ИИ</label><input id="in-ai_custom_domains" type="text" placeholder="z.ai, kimi.com"></div>
+        </div>
+        <div class="card"><div id="sw-ai_svc_apps"></div></div>
+        <div class="card">
+          <div class="card-title">Умный DNS (текущий: <span id="activeAiDns">авто</span>)</div>
+          <div class="row">
+            <span class="chip" data-aidnsmode="auto">Авто</span>
+            <span class="chip" data-aidnsmode="manual">Вручную</span>
+          </div>
+          <div id="aiProvRow" class="row" style="display:none">
+            <span class="chip" data-aiprov="geohide">GeoHide</span>
+            <span class="chip" data-aiprov="bezmezhau">Bezmezhau</span>
+            <span class="chip" data-aiprov="geodema">Geodema</span>
+            <span class="chip" data-aiprov="malw">Malw</span>
+            <span class="chip" data-aiprov="comss">Comss</span>
+          </div>
+          <div class="row">
+            <button id="btnAiBest" class="btn primary">Подобрать лучший DNS</button>
+            <button id="btnAiProbe" class="btn">Проверить ИИ</button>
+            <button id="btnAiClear" class="btn ghost">Очистить кэш</button>
+          </div>
+          <pre id="aiProbeLog" class="log" style="display:none"></pre>
+        </div>
+        <div class="card">
+          <div id="sw-ai_plain_first"></div>
+          <div id="sw-ai_quic_drop"></div>
+          <div id="sw-ai_fallback_awg"></div>
+          <div id="sw-ai_route_awg"></div>
+        </div>
+      </div>
+
+      <!-- TG -->
+      <div id="mod-tg" class="subtab">
+        <div class="card">
+          <div id="sw-enable_tgws"></div>
+          <div class="field"><label>Локальный адрес</label><input id="in-tgws_addr" type="text"></div>
+          <div class="field"><label>Cloudflare Workers (необязательно)</label><input id="in-tgws_cf_workers" type="text" placeholder="worker.example.workers.dev"></div>
+          <div class="row">
+            <button class="btn primary" data-save="1">Сохранить</button>
+            <button id="btnCopyTg" class="btn">Копировать tg:// ссылку</button>
+          </div>
+          <div id="tgLinkText" class="hint" style="user-select:text;word-break:break-all"></div>
+        </div>
+      </div>
+
+      <!-- DOH -->
+      <div id="mod-doh" class="subtab">
+        <div class="card">
+          <div id="sw-enable_doh"></div>
+          <div class="field"><label>DoH серверы (через запятую)</label><textarea id="in-doh_endpoints"></textarea></div>
+          <div id="sw-enable_supercell_dns"></div>
+          <div class="row"><button class="btn primary" data-save="1">Сохранить</button></div>
+        </div>
+      </div>
+
+      <!-- LISTS -->
+      <div id="mod-lists" class="subtab">
+        <div class="card">
+          <div class="row">
+            <span class="chip" data-filter="blacklist">Чёрный список (мимо VPN)</span>
+            <span class="chip" data-filter="whitelist">Белый список (только через VPN)</span>
+          </div>
+          <div class="field"><label>Чёрный список доменов (*.ru)</label><textarea id="in-blacklist_domains"></textarea></div>
+          <div class="field"><label>Белый список доменов</label><textarea id="in-whitelist_domains"></textarea></div>
+          <div class="row"><button class="btn primary" data-save="1">Сохранить</button></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TOOLS -->
+    <section id="page-tools" class="page">
+      <h2>Инструменты</h2>
+      <div class="card">
+        <div class="card-title">Генератор Cloudflare WARP</div>
+        <div class="row">
+          <span class="chip" data-wt="awg2">AWG 2.0</span>
+          <span class="chip" data-wt="awg1">AWG 1.0</span>
+          <span class="chip" data-wt="wg">WG</span>
+          <span style="width:12px"></span>
+          <span class="chip" data-wd="1111">1.1.1.1</span>
+          <span class="chip" data-wd="adguard">AdGuard</span>
+          <span class="chip" data-wd="google">Google</span>
+          <label class="check-lbl" style="margin-left:8px"><input id="chkWarpV6" type="checkbox">IPv6</label>
+        </div>
+        <div class="row">
+          <button id="btnGenWarp" class="btn primary">Создать WARP</button>
+          <button id="btnBaseAwg2" class="btn">Базовый ZIP</button>
+        </div>
+        <pre id="warpLog" class="log" style="display:none"></pre>
+      </div>
+
+      <div class="card">
+        <div class="row-between">
+          <div>
+            <div class="card-title">Что уже запущено (конфликты)</div>
+            <div id="scanText" class="hint">Сторонние программы и службы (внутренние модули скрыты).</div>
+          </div>
+          <div class="row">
+            <button id="btnScan" class="btn">Проверить</button>
+            <button id="btnStopAll" class="btn danger" style="display:none">Остановить все</button>
+            <button id="btnRestore" class="btn" style="display:none">Вернуть</button>
+          </div>
+        </div>
+        <div id="sw-auto_pause_conflicts"></div>
+        <div id="conflictList" style="display:flex;flex-direction:column;gap:6px"></div>
+      </div>
+
+      <div class="card">
+        <div class="row-between">
+          <div>
+            <div class="card-title">Обновления</div>
+            <div id="updText" class="hint">Проверка обновлений с GitHub Releases.</div>
+          </div>
+          <div class="row">
+            <button id="btnCheckUpd" class="btn">Проверить</button>
+            <button id="btnApplyUpd" class="btn primary" style="display:none">Обновить</button>
+            <button id="btnOpenRel" class="btn ghost" style="display:none">Релиз</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-title">Резервная копия</div>
+          <div class="row">
+            <button id="btnExpBackup" class="btn">Экспорт</button>
+            <button id="btnImpBackup" class="btn">Импорт</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title">Демон bypassd</div>
+          <div id="elevText" class="hint">Проверка…</div>
+          <div class="row"><button id="btnElevate" class="btn">Запросить права root</button></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- LOGS -->
+    <section id="page-logs" class="page">
+      <div class="row-between">
+        <h2>Лог маршрутов</h2>
+        <div class="row">
+          <button id="btnLogRefresh" class="btn">Обновить</button>
+          <button id="btnLogClear" class="btn ghost">Очистить</button>
+        </div>
+      </div>
+      <div class="card"><div id="sw-flow_log_enabled"></div></div>
+      <pre id="flowLog" class="log" style="max-height:calc(100vh - 210px)">Лог пуст.</pre>
+    </section>
+
+    <!-- FAQ -->
+    <section id="page-faq" class="page">
+      <h2>Справка</h2>
+      <div class="card"><div class="card-title">Режимы работы</div><div class="hint">Умный режим использует правила для ИИ, чёрного/белого списка, GitHub (автовыбор direct/AWG) и AWG/DPI.</div></div>
+      <div class="card"><div class="card-title">ИИ и программы</div><div class="hint">Smart DNS проверяет подмену относительно 1.1.1.1 и пропускает passthrough-провайдеров. Отдельный переключатель «ИИ-программы» включает Antigravity, Cursor, OpenCode, Copilot, Windsurf.</div></div>
+      <div class="card"><div class="card-title">Права root на Linux</div><div class="hint">При первом запуске ставится системная служба bypass-tunneld.service через один запрос pkexec — дальше пароли не нужны.</div></div>
+      <div class="card"><div class="card-title">Обновления</div><div class="hint">Обновление проверяет SHA-256 и на Linux умеет обновлять бинарник даже в /usr/local/bin.</div></div>
+    </section>
+
+    <!-- ABOUT -->
+    <section id="page-about" class="page">
+      <h2>О приложении</h2>
+      <div class="card">
+        <div class="card-title">Bypass Tunnel <span id="aboutVer" class="badge">v1.5.0</span></div>
+        <div class="hint">Лёгкий desktop-клиент на системном WebView (wry + tao) и встроенном Go-демоне (deflate).</div>
+        <div class="row">
+          <button class="btn primary" data-url="https://www.donationalerts.com/r/korsanys">Поддержать (DonationAlerts)</button>
+          <button class="btn" data-url="https://github.com/Korsany/bypass-tunnel">GitHub</button>
+          <button id="btnFruitNinja" class="btn">Fruit Ninja</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="row-between">
+          <div>
+            <div class="card-title">Трубы</div>
+            <div id="puzMeta" class="hint">Уровень 1 • Баллы: 0</div>
+          </div>
+          <div class="row">
+            <button id="btnPuzReset" class="btn ghost">Заново</button>
+            <button id="btnPuzNext" class="btn primary" style="display:none">Дальше</button>
+          </div>
+        </div>
+        <div id="puzzleGrid" class="puzzle-grid"></div>
+      </div>
+    </section>
+  </main>
+</div>
+<div id="toast" class="toast"></div>
+
+<script>
+let seq = 1;
+const pending = new Map();
+function call(cmd, args = {}) {
+  return new Promise((resolve, reject) => {
+    const id = seq++;
+    pending.set(id, { resolve, reject });
+    window.ipc.postMessage(JSON.stringify({ id, cmd, args }));
+  });
+}
+window.__reply = (id, res) => {
+  const p = pending.get(id);
+  if (!p) return;
+  pending.delete(id);
+  if (res && res.ok) p.resolve(res.data);
+  else p.reject(new Error((res && res.error) || "Ошибка"));
+};
+window.__push = (kind, data) => {
+  if (kind === "status" && data) applyResponse(data);
+  if (kind === "update" && data) applyUpdate(data);
+};
+
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => [...document.querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+let state = { settings: {}, status: {}, profiles: [], presets: [], conflicts: [], paused: [], warpType: "awg2", warpDns: "1111", updUrl: "", updAsset: "", busy: false };
+
+function toast(msg) {
+  const el = $("#toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.remove("show"), 3200);
+}
+function showErr(msg) {
+  const el = $("#errBanner");
+  if (!msg) { el.style.display = "none"; return; }
+  el.textContent = msg;
+  el.style.display = "block";
+}
+
+function makeSwitch(id, title, subtitle) {
+  const host = $(`#sw-${id}`);
+  if (!host) return;
+  host.className = "switch-row";
+  host.innerHTML = `<div class="lbl"><strong>${esc(title)}</strong><span>${esc(subtitle)}</span></div><button class="sw" type="button" data-sw="${id}"></button>`;
+  host.querySelector("button").onclick = () => {
+    state.settings[id] = !state.settings[id];
+    renderSettings();
+    saveSettings();
+  };
+}
+
+makeSwitch("enable_tun", "Весь трафик TUN", "Запускает системный TUN для маршрутизации.");
+makeSwitch("enable_awg", "Включить AmneziaWG", "Шифрованный туннель (встроенный amneziawg-go).");
+makeSwitch("awg_auto_select", "Автовыбор по пингу", "При запуске выбирает профиль с минимальным пингом.");
+makeSwitch("awg_check_loc", "Отсекать RU-выход (trace)", "Проверяет /cdn-cgi/trace (может замедлить старт).");
+makeSwitch("enable_dpi", "Включить ciadpi", "Локальный SOCKS5-прокси обхода DPI.");
+makeSwitch("enable_ai", "Включить обход ИИ", "Умный DNS назначается строго доменам ИИ.");
+makeSwitch("ai_svc_apps", "ИИ-программы", "Antigravity (2.0 / IDE / CLI / VS Code), Cursor, OpenCode, Copilot API, Windsurf, Codeium, v0.");
+makeSwitch("ai_plain_first", "Plain DNS сначала (GeoHide)", "Быстрее в авто-режиме, при сбое переходит на DoH.");
+makeSwitch("ai_quic_drop", "Блокировать QUIC (UDP 443)", "Переводит ИИ-сервисы на TCP.");
+makeSwitch("ai_fallback_awg", "Fallback на AWG при сбое Smart DNS", "Не оставляет без доступа, если Smart DNS упал.");
+makeSwitch("ai_route_awg", "Трафик ИИ через AWG", "Проксировать домены ИИ через AWG-туннель.");
+makeSwitch("enable_tgws", "Включить Telegram WS", "Локальный прокси для Telegram.");
+makeSwitch("enable_doh", "Включить DoH", "Защищённый DNS через HTTPS.");
+makeSwitch("enable_supercell_dns", "Supercell (dns.nullsproxy.com)", "Для Brawl Stars / Clash.");
+makeSwitch("auto_pause_conflicts", "Автопауза конфликтов при TUN", "Останавливает сторонние службы (кроме Tailscale) и возвращает при выключении.");
+makeSwitch("flow_log_enabled", "Запись лога маршрутов", "Показывать домены, маршруты и ошибки.");
+
+// Navigation
+$$(".nav").forEach(b => b.onclick = () => switchPage(b.dataset.page));
+function switchPage(name) {
+  $$(".nav").forEach(b => b.classList.toggle("active", b.dataset.page === name));
+  $$(".page").forEach(p => p.classList.toggle("active", p.id === `page-${name}`));
+  if (name === "logs") refreshLog();
+  if (name === "about") call("puzzle_load").then(renderPuzzle).catch(() => {});
+}
+$$("[data-mod]").forEach(b => b.onclick = () => switchMod(b.dataset.mod));
+function switchMod(name) {
+  $$("[data-mod]").forEach(b => b.classList.toggle("on", b.dataset.mod === name));
+  $$(".subtab").forEach(t => t.classList.toggle("active", t.id === `mod-${name}`));
+}
+$$("[data-jump]").forEach(el => el.onclick = () => {
+  const [p, m] = el.dataset.jump.split(":");
+  switchPage(p);
+  if (m) switchMod(m);
+});
+
+const textFields = [
+  "ext_socks_addr", "dpi_addr", "dpi_preset_or_args", "dpi_yt_domains", "dpi_dc_domains",
+  "dpi_extra_domains", "ai_custom_domains", "tgws_addr", "tgws_cf_workers",
+  "doh_endpoints", "blacklist_domains", "whitelist_domains"
+];
+const chkFields = ["ai_svc_chatgpt", "ai_svc_claude", "ai_svc_gemini", "ai_svc_others"];
+
+function renderSettings() {
+  const s = state.settings;
+  $$("[data-sw]").forEach(el => el.classList.toggle("on", !!s[el.dataset.sw]));
+  textFields.forEach(k => { const el = $(`#in-${k}`); if (el && document.activeElement !== el) el.value = s[k] ?? ""; });
+  chkFields.forEach(k => { const el = $(`#chk-${k}`); if (el) el.checked = !!s[k]; });
+  $$("[data-mode]").forEach(c => c.classList.toggle("on", c.dataset.mode === (s.routing_mode || "smart")));
+  $$("[data-ext]").forEach(c => c.classList.toggle("on", c.dataset.ext === (s.ext_socks_mode || "off")));
+  $$("[data-aidnsmode]").forEach(c => c.classList.toggle("on", c.dataset.aidnsmode === (s.ai_dns_mode || "auto")));
+  $$("[data-aiprov]").forEach(c => c.classList.toggle("on", c.dataset.aiprov === (s.ai_dns_provider || "geohide")));
+  $("#aiProvRow").style.display = s.ai_dns_mode === "manual" ? "flex" : "none";
+  $$("[data-filter]").forEach(c => c.classList.toggle("on", c.dataset.filter === (s.filter_mode || "blacklist")));
+  $("#cardAwg").textContent = s.enable_awg ? (s.selected_profile || "Вкл") : "Выкл";
+  $("#cardDpi").textContent = s.enable_dpi ? (s.dpi_preset_or_args || "Вкл") : "Выкл";
+  $("#cardAi").textContent = s.enable_ai ? `Smart DNS: ${state.status.active_ai_dns || "авто"}` : "Выкл";
+  $("#cardTg").textContent = s.enable_tgws ? (s.tgws_addr || "Вкл") : "Выкл";
+  $("#cardDoh").textContent = s.enable_doh ? "Вкл" : "Выкл";
+  $("#cardLists").textContent = s.filter_mode === "whitelist" ? "Белый список" : "Чёрный список";
+}
+
+function collectSettings() {
+  const s = { ...state.settings };
+  textFields.forEach(k => { const el = $(`#in-${k}`); if (el) s[k] = el.value; });
+  chkFields.forEach(k => { const el = $(`#chk-${k}`); if (el) s[k] = el.checked; });
+  return s;
+}
+
+async function saveSettings() {
+  state.settings = collectSettings();
+  try {
+    const r = await call("ipc", { cmd: "save_settings", settings: state.settings });
+    applyResponse(r);
+    toast("Настройки сохранены");
+  } catch (e) { toast(e.message); }
+}
+
+function applyResponse(r) {
+  if (!r) return;
+  if (r.status) state.status = r.status;
+  if (r.settings) state.settings = r.settings;
+  if (r.profiles) state.profiles = r.profiles;
+  if (r.conflicts) state.conflicts = r.conflicts;
+  if (r.paused_services) state.paused = r.paused_services;
+  if (!r.ok && r.error) showErr(r.error);
+  else if (r.ok) showErr("");
+
+  const st = state.status;
+  const on = !!st.running;
+  $("#sideDot").classList.toggle("on", on);
+  $("#powerBtn").classList.toggle("on", on);
+  $("#sideSub").textContent = `v${st.version || "1.5.0"} • ${st.elevated ? "root" : "user"}`;
+  $("#aboutVer").textContent = `v${st.version || "1.5.0"}`;
+  $("#statusText").textContent = on ? "Подключено" : "Отключено";
+  $("#statusDetail").textContent = on
+    ? `${st.profile_name || "туннель"}${st.exit_loc ? " [" + st.exit_loc + "]" : ""}${st.endpoint ? " • " + st.endpoint : ""}`
+    : (st.elevated ? "Готов к запуску" : "Нет прав root для TUN");
+  $("#activeAiDns").textContent = st.active_ai_dns || "авто";
+  $("#tgLinkText").textContent = st.tgws_link || "";
+  $("#elevText").textContent = st.elevated ? "Работает с правами root/admin — TUN доступен." : "Без прав root — TUN и автопауза недоступны.";
+  $("#btnElevate").disabled = !!st.elevated;
+
+  renderSettings();
+  renderProfiles();
+  renderConflicts();
+}
+
+function renderProfiles() {
+  const box = $("#profileList");
+  const sel = state.settings.selected_profile || "";
+  box.innerHTML = (state.profiles || []).map(p => {
+    const ping = p.ping_ms > 0 ? `${p.ping_ms} мс` : (p.ping_ms < 0 ? "оффлайн" : "—");
+    return `<div class="item ${p.name === sel ? "sel" : ""}">
+      <div><strong>${esc(p.name)}</strong><div class="meta">${esc(p.endpoint || "")} • AWG ${esc(p.awg_version || "?")} • ${ping}</div></div>
+      <div class="row">
+        <button class="btn" data-psel="${esc(p.name)}">${p.name === sel ? "Выбран" : "Выбрать"}</button>
+        <button class="btn ghost" data-pedit="${esc(p.name)}">Изм.</button>
+        <button class="btn danger" data-pdel="${esc(p.name)}">Удал.</button>
+      </div>
+    </div>`;
+  }).join("") || `<div class="hint">Нет профилей. Нажми «Базовый ZIP» или «Импорт».</div>`;
+
+  $$("[data-psel]").forEach(b => b.onclick = async () => {
+    state.settings.selected_profile = b.dataset.psel;
+    await saveSettings();
+  });
+  $$("[data-pedit]").forEach(b => b.onclick = async () => {
+    try {
+      const r = await call("ipc", { cmd: "read_profile", name: b.dataset.pedit });
+      $("#edProfName").value = b.dataset.pedit;
+      $("#edProfConf").value = (r.data && r.data.content) || "";
+    } catch (e) { toast(e.message); }
+  });
+  $$("[data-pdel]").forEach(b => b.onclick = async () => {
+    try {
+      const r = await call("ipc", { cmd: "delete_profile", name: b.dataset.pdel });
+      applyResponse(r);
+      toast("Профиль удалён");
+    } catch (e) { toast(e.message); }
+  });
+}
+
+function renderConflicts() {
+  const list = $("#conflictList");
+  const arr = state.conflicts || [];
+  $("#btnStopAll").style.display = arr.length ? "inline-flex" : "none";
+  $("#btnRestore").style.display = (state.paused || []).length ? "inline-flex" : "none";
+  $("#btnRestore").textContent = `Вернуть (${(state.paused || []).length})`;
+  list.innerHTML = arr.map(c => `<div class="item">
+    <div><strong>${esc(c.name)}</strong><div class="meta">${esc((c.details || []).join("\n"))}</div></div>
+    <button class="btn" data-cstop="${esc(c.id)}">Остановить</button>
+  </div>`).join("");
+  $$("[data-cstop]").forEach(b => b.onclick = async () => {
+    try {
+      const r = await call("ipc", { cmd: "stop_conflict", name: b.dataset.cstop });
+      applyResponse(r);
+      toast(r.message || "Остановлено");
+    } catch (e) { toast(e.message); }
+  });
+}
+
+function applyUpdate(d) {
+  if (!d) return;
+  if (d.available) {
+    state.updUrl = d.url || "";
+    state.updAsset = d.asset_url || "";
+    $("#updText").textContent = `Доступна версия v${d.latest} (текущая v${d.current}).`;
+    $("#btnApplyUpd").style.display = d.asset_url ? "inline-flex" : "none";
+    $("#btnOpenRel").style.display = d.url ? "inline-flex" : "none";
+  } else {
+    $("#updText").textContent = `Установлена актуальная версия v${d.current || "1.5.0"}.`;
+  }
+}
+
+async function refreshLog() {
+  try {
+    const r = await call("ipc", { cmd: "flow_log" });
+    const arr = r.log || [];
+    $("#flowLog").textContent = arr.length
+      ? arr.map(x => `${x.time || ""}  [${(x.proto || "").padEnd(4)}] ${(x.route || "").padEnd(10)} ${x.host || x.dst || ""}  (${x.reason || ""})`).join("\n")
+      : "Лог пуст.";
+  } catch (e) { toast(e.message); }
+}
+
+function renderPuzzle(p) {
+  if (!p) return;
+  $("#puzMeta").textContent = `Уровень ${p.level} • Баллы: ${p.tokens}${p.solved ? " • Решено!" : ""}`;
+  $("#btnPuzNext").style.display = p.solved ? "inline-flex" : "none";
+  const g = $("#puzzleGrid");
+  g.style.gridTemplateColumns = `repeat(${p.size}, 54px)`;
+  g.innerHTML = p.tiles.map((t, i) => {
+    const m = t.mask;
+    const stroke = t.lit ? "#55d69a" : "#78c6be";
+    let segs = "";
+    if (m & 1) segs += `<line x1="24" y1="24" x2="24" y2="0"/>`;
+    if (m & 2) segs += `<line x1="24" y1="24" x2="48" y2="24"/>`;
+    if (m & 4) segs += `<line x1="24" y1="24" x2="24" y2="48"/>`;
+    if (m & 8) segs += `<line x1="24" y1="24" x2="0" y2="24"/>`;
+    if (m) segs += `<circle cx="24" cy="24" r="4" fill="${stroke}" stroke="none"/>`;
+    return `<button class="tile ${t.lit ? "lit" : ""}" data-pi="${i}"><svg viewBox="0 0 48 48" stroke="${stroke}" stroke-width="6" stroke-linecap="round">${segs}</svg></button>`;
+  }).join("");
+  $$("[data-pi]").forEach(b => b.onclick = () => call("puzzle_tap", { index: +b.dataset.pi }).then(renderPuzzle));
+}
+
+// Event bindings
+$("#powerBtn").onclick = async () => {
+  const btn = $("#powerBtn");
+  btn.classList.add("busy");
+  try {
+    const cmd = state.status.running ? "down" : "up";
+    const r = await call("ipc", { cmd });
+    applyResponse(r);
+  } catch (e) { showErr(e.message); toast(e.message); }
+  finally { btn.classList.remove("busy"); }
+};
+$$("[data-mode]").forEach(c => c.onclick = () => { state.settings.routing_mode = c.dataset.mode; saveSettings(); });
+$$("[data-ext]").forEach(c => c.onclick = () => { state.settings.ext_socks_mode = c.dataset.ext; saveSettings(); });
+$$("[data-aidnsmode]").forEach(c => c.onclick = () => { state.settings.ai_dns_mode = c.dataset.aidnsmode; saveSettings(); });
+$$("[data-aiprov]").forEach(c => c.onclick = () => { state.settings.ai_dns_provider = c.dataset.aiprov; saveSettings(); });
+$$("[data-filter]").forEach(c => c.onclick = () => { state.settings.filter_mode = c.dataset.filter; saveSettings(); });
+$$("[data-wt]").forEach(c => c.onclick = () => { state.warpType = c.dataset.wt; $$("[data-wt]").forEach(x => x.classList.toggle("on", x === c)); });
+$$("[data-wd]").forEach(c => c.onclick = () => { state.warpDns = c.dataset.wd; $$("[data-wd]").forEach(x => x.classList.toggle("on", x === c)); });
+$$("[data-wt='awg2'],[data-wd='1111']").forEach(c => c.classList.add("on"));
+$$("[data-save]").forEach(b => b.onclick = saveSettings);
+chkFields.forEach(k => { const el = $(`#chk-${k}`); if (el) el.onchange = saveSettings; });
+$$("[data-url]").forEach(b => b.onclick = () => call("open_url", { url: b.dataset.url }));
+
+$("#btnProbe").onclick = async () => {
+  const out = $("#probeOut");
+  out.style.display = "block";
+  out.textContent = "Проверка…";
+  try {
+    const r = await call("ipc", { cmd: "probe" });
+    out.textContent = (r.data || []).map(x => `${x.ok ? "OK  " : "ERR "} ${String(x.name || x.host).padEnd(16)} ${x.latency_ms || 0}ms ${x.error || ""}`).join("\n");
+  } catch (e) { out.textContent = e.message; }
+};
+$("#btnImportProf").onclick = async () => {
+  const p = await call("pick_open", { title: "Импорт профиля AWG", filter: "conf" });
+  if (!p.path) return;
+  try {
+    const r = await call("ipc", { cmd: "import_profile", path: p.path });
+    applyResponse(r);
+    toast("Профиль импортирован");
+  } catch (e) { toast(e.message); }
+};
+const doBaseAwg = async () => {
+  try {
+    const r = await call("ipc", { cmd: "import_base_awg" });
+    applyResponse(r);
+    toast(r.message || "Базовый ZIP импортирован");
+  } catch (e) { toast(e.message); }
+};
+$("#btnBaseAwg").onclick = doBaseAwg;
+$("#btnBaseAwg2").onclick = doBaseAwg;
+$("#btnPingProf").onclick = async () => {
+  toast("Измеряю пинг профилей…");
+  try { applyResponse(await call("ipc", { cmd: "ping_profiles" })); toast("Пинг обновлён"); }
+  catch (e) { toast(e.message); }
+};
+$("#btnSaveProf").onclick = async () => {
+  try {
+    const r = await call("ipc", { cmd: "save_profile", name: $("#edProfName").value, content: $("#edProfConf").value });
+    applyResponse(r);
+    toast("Профиль сохранён");
+  } catch (e) { toast(e.message); }
+};
+
+async function runDpiAuto(service) {
+  $("#dpiLog").textContent = "Идёт подбор стратегий…";
+  try {
+    const r = await call("ipc", { cmd: "dpi_autoselect", service });
+    applyResponse(r);
+    $("#dpiLog").textContent = JSON.stringify(r.data, null, 2);
+  } catch (e) { $("#dpiLog").textContent = e.message; }
+}
+$("#btnDpiAuto").onclick = () => runDpiAuto("all");
+$("#btnDpiYt").onclick = () => runDpiAuto("youtube");
+$("#btnDpiDc").onclick = () => runDpiAuto("discord");
+
+$$("[data-zap]").forEach(b => b.onclick = async () => {
+  const out = $("#zapLog");
+  out.style.display = "block";
+  out.textContent = "Выполняю…";
+  try {
+    const r = await call("ipc", { cmd: `zapret_${b.dataset.zap}` });
+    $("#zapStatus").textContent = r.message || b.dataset.zap;
+    out.textContent = r.data ? JSON.stringify(r.data, null, 2) : (r.message || "OK");
+  } catch (e) { out.textContent = e.message; }
+});
+
+$("#btnAiBest").onclick = async () => {
+  const out = $("#aiProbeLog"); out.style.display = "block"; out.textContent = "Проверяю Smart DNS…";
+  try {
+    const r = await call("ipc", { cmd: "ai_best_dns" });
+    const d = r.data || {};
+    out.textContent = `Активный: ${d.active || "—"}\n` + (d.results || []).map(x => `${x.ok ? "OK  " : "ERR "} ${x.id.padEnd(11)} ${x.substituted ? "подмена" : "прямо  "} ${x.latency_ms}ms ${x.error || ""}`).join("\n");
+    applyResponse(r);
+  } catch (e) { out.textContent = e.message; }
+};
+$("#btnAiProbe").onclick = async () => {
+  const out = $("#aiProbeLog"); out.style.display = "block"; out.textContent = "Проверяю Gemini, Antigravity, ChatGPT, Claude…";
+  try {
+    const r = await call("ipc", { cmd: "probe_ai_hosts" });
+    const d = r.data || {};
+    out.textContent = (d.results || []).map(x => {
+      const h = (x.host || "").replace(/\.googleapis\.com$|\.clients6\.google\.com$/, "");
+      return `${x.region_blocked ? "GEO " : (x.ok ? "OK  " : "ERR ")} ${h.padEnd(26)} ${(x.provider || "-").padEnd(10)} ${x.substituted ? "подмена" : "прямо  "} ${x.latency_ms}ms ${x.error || ""}`;
+    }).join("\n");
+  } catch (e) { out.textContent = e.message; }
+};
+$("#btnAiClear").onclick = async () => {
+  try { await call("ipc", { cmd: "ai_clear_cache" }); toast("Кэш AI DNS очищен"); } catch (e) { toast(e.message); }
+};
+$("#btnCopyTg").onclick = () => {
+  const link = state.status.tgws_link || "";
+  if (link) call("copy", { text: link }).then(() => toast("Ссылка скопирована"));
+};
+
+$("#btnGenWarp").onclick = async () => {
+  const out = $("#warpLog"); out.style.display = "block"; out.textContent = "Генерирую WARP…";
+  try {
+    const r = await call("ipc", { cmd: "generate_warp", warp_type: state.warpType, warp_dns: state.warpDns, warp_ipv6: $("#chkWarpV6").checked });
+    applyResponse(r);
+    out.textContent = r.message || "Готово";
+  } catch (e) { out.textContent = e.message; }
+};
+$("#btnScan").onclick = async () => {
+  try { applyResponse(await call("ipc", { cmd: "scan_conflicts" })); $("#scanText").textContent = state.conflicts.length ? `Найдено: ${state.conflicts.length}` : "Конфликтов нет."; }
+  catch (e) { toast(e.message); }
+};
+$("#btnStopAll").onclick = async () => {
+  try { applyResponse(await call("ipc", { cmd: "stop_all_conflicts" })); toast("Остановлено"); } catch (e) { toast(e.message); }
+};
+$("#btnRestore").onclick = async () => {
+  try { applyResponse(await call("ipc", { cmd: "restore_conflicts" })); toast("Службы возвращены"); } catch (e) { toast(e.message); }
+};
+$("#btnCheckUpd").onclick = async () => {
+  try { const r = await call("ipc", { cmd: "check_update" }); applyUpdate(r.data); } catch (e) { toast(e.message); }
+};
+$("#btnApplyUpd").onclick = async () => {
+  toast("Загружаю обновление…");
+  try { await call("apply_update", { url: state.updAsset }); } catch (e) { toast(e.message); }
+};
+$("#btnOpenRel").onclick = () => call("open_url", { url: state.updUrl });
+$("#btnExpBackup").onclick = async () => {
+  const p = await call("pick_save", { title: "Экспорт бэкапа", name: "bypass-tunnel-backup.zip" });
+  if (!p.path) return;
+  try { await call("ipc", { cmd: "export_backup", path: p.path }); toast("Бэкап сохранён"); } catch (e) { toast(e.message); }
+};
+$("#btnImpBackup").onclick = async () => {
+  const p = await call("pick_open", { title: "Импорт бэкапа", filter: "zip" });
+  if (!p.path) return;
+  try { applyResponse(await call("ipc", { cmd: "import_backup", path: p.path })); toast("Бэкап загружен"); } catch (e) { toast(e.message); }
+};
+$("#btnElevate").onclick = async () => {
+  try { applyResponse(await call("elevate")); toast("Права root получены"); } catch (e) { toast(e.message); }
+};
+$("#btnLogRefresh").onclick = refreshLog;
+$("#btnLogClear").onclick = async () => { await call("ipc", { cmd: "clear_flow_log" }); refreshLog(); };
+$("#btnFruitNinja").onclick = () => call("open_game").then(r => toast(r.message)).catch(e => toast(e.message));
+$("#btnPuzReset").onclick = () => call("puzzle_reset").then(renderPuzzle);
+$("#btnPuzNext").onclick = () => call("puzzle_next").then(renderPuzzle);
+
+// Boot
+call("boot").then(d => {
+  if (d.response) applyResponse(d.response);
+  if (Array.isArray(d.presets)) {
+    state.presets = d.presets;
+    $("#presetChips").innerHTML = d.presets.map(p => `<span class="chip" data-preset="${esc(p.id)}" title="${esc(p.description || "")}">${esc(p.title)}</span>`).join("");
+    $$("[data-preset]").forEach(c => c.onclick = () => {
+      $("#in-dpi_preset_or_args").value = c.dataset.preset;
+      saveSettings();
+    });
+  }
+}).catch(e => showErr(e.message));
+</script>
+</body>
+</html>

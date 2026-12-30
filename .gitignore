@@ -9,6 +9,7 @@ build/
 dist/
 core/bypassd
 desktop/gui/target/
+desktop/web/target/
 .gradle/
 .kotlin/
 local.properties

@@ -10,43 +10,70 @@ use crate::ipc;
 
 static OWNED_CHILD: Mutex<Option<Child>> = Mutex::new(None);
 
+#[cfg(any(all(windows, feature = "embed-windows"), all(target_os = "linux", feature = "embed-linux")))]
+fn fnv1a64(bytes: &[u8]) -> String {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for byte in bytes {
+        h ^= *byte as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    format!("{h:016x}")
+}
+
+#[cfg(any(all(windows, feature = "embed-windows"), all(target_os = "linux", feature = "embed-linux")))]
+fn inflate(packed: &[u8]) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut dec = flate2::read::DeflateDecoder::new(packed);
+    let mut out = Vec::new();
+    dec.read_to_end(&mut out).ok()?;
+    Some(out)
+}
+
 // The GUI runs elevated on Windows, so the daemon it starts lives in Program Files, where
 // unprivileged programs cannot replace it. There is deliberately no user-folder fallback.
 #[cfg(all(windows, feature = "embed-windows"))]
 fn extract_embedded_windows_daemon() -> Option<PathBuf> {
-    const BYPASSD_BYTES: &[u8] = include_bytes!("../../../dist/windows/bypassd.exe");
-    const WINTUN_BYTES: &[u8] = include_bytes!("../../../dist/windows/wintun.dll");
+    const BYPASSD_PACKED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/bypassd.exe.deflate"));
+    const WINTUN_PACKED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wintun.dll.deflate"));
 
+    let expected = format!("{}-{}", fnv1a64(BYPASSD_PACKED), fnv1a64(WINTUN_PACKED));
     let dir = PathBuf::from(env::var_os("ProgramFiles")?).join("BypassTunnel").join("bin");
     std::fs::create_dir_all(&dir).ok()?;
     let daemon_path = dir.join("bypassd.exe");
-    let files = [(dir.join("wintun.dll"), WINTUN_BYTES), (daemon_path.clone(), BYPASSD_BYTES)];
-    let current = |p: &PathBuf, b: &[u8]| std::fs::read(p).map(|have| have == b).unwrap_or(false);
-    if !files.iter().all(|(p, b)| current(p, b)) {
+    let wintun_path = dir.join("wintun.dll");
+    let stamp_path = dir.join("bundle.id");
+
+    let up_to_date = std::fs::read_to_string(&stamp_path)
+        .map(|s| s.trim() == expected)
+        .unwrap_or(false)
+        && daemon_path.is_file()
+        && wintun_path.is_file();
+
+    if !up_to_date {
+        let wintun_bytes = inflate(WINTUN_PACKED)?;
+        let bypassd_bytes = inflate(BYPASSD_PACKED)?;
         // A running old daemon holds the file open.
         let _ = ipc::call(ipc::Request { cmd: "quit".into(), ..Default::default() });
         thread::sleep(Duration::from_millis(200));
-        for (p, b) in &files {
-            if !current(p, b) {
-                std::fs::write(p, b).ok()?;
-            }
-        }
+        std::fs::write(&wintun_path, &wintun_bytes).ok()?;
+        std::fs::write(&daemon_path, &bypassd_bytes).ok()?;
+        let _ = std::fs::write(&stamp_path, &expected);
     }
     Some(daemon_path)
 }
 
 #[cfg(all(target_os = "linux", feature = "embed-linux"))]
+fn linux_embedded_bytes() -> Option<Vec<u8>> {
+    const BYPASSD_PACKED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/bypassd.deflate"));
+    inflate(BYPASSD_PACKED)
+}
+
+#[cfg(all(target_os = "linux", feature = "embed-linux"))]
 fn extract_embedded_linux_daemon() -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
-    const BYPASSD_BYTES: &[u8] = include_bytes!("../../../core/bypassd");
+    const BYPASSD_PACKED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/bypassd.deflate"));
 
-    let mut h: u64 = 0xcbf29ce484222325;
-    for byte in BYPASSD_BYTES {
-        h ^= *byte as u64;
-        h = h.wrapping_mul(0x100000001b3);
-    }
-    let expected = format!("{h:016x}");
-
+    let expected = fnv1a64(BYPASSD_PACKED);
     let base = env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))?;
@@ -61,10 +88,11 @@ fn extract_embedded_linux_daemon() -> Option<PathBuf> {
         && daemon_path.is_file();
 
     if !up_to_date {
+        let bypassd_bytes = inflate(BYPASSD_PACKED)?;
         let _ = ipc::call(ipc::Request { cmd: "quit".into(), ..Default::default() });
         thread::sleep(Duration::from_millis(200));
         let stage = dir.join(".bypassd.new");
-        if std::fs::write(&stage, BYPASSD_BYTES).is_ok() {
+        if std::fs::write(&stage, &bypassd_bytes).is_ok() {
             let _ = std::fs::set_permissions(&stage, std::fs::Permissions::from_mode(0o755));
             let _ = std::fs::rename(&stage, &daemon_path);
             let _ = std::fs::write(&stamp_path, &expected);
@@ -76,30 +104,35 @@ fn extract_embedded_linux_daemon() -> Option<PathBuf> {
 
 fn find_bypassd() -> Option<PathBuf> {
     #[cfg(all(windows, feature = "embed-windows"))]
-    return extract_embedded_windows_daemon();
-
-    #[cfg(all(target_os = "linux", feature = "embed-linux"))]
-    if let Some(p) = extract_embedded_linux_daemon() {
-        return Some(p);
+    {
+        return extract_embedded_windows_daemon();
     }
 
-    let bin = if cfg!(windows) { "bypassd.exe" } else { "bypassd" };
-    if let Ok(exe) = env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let candidates = [
-                dir.join(bin),
-                dir.join("../core").join(bin),
-                dir.join("../../../core").join(bin),
-                dir.join("../../../../core").join(bin),
-            ];
-            for c in candidates {
-                if c.is_file() {
-                    return Some(c.canonicalize().unwrap_or(c));
+    #[cfg(not(all(windows, feature = "embed-windows")))]
+    {
+        #[cfg(all(target_os = "linux", feature = "embed-linux"))]
+        if let Some(p) = extract_embedded_linux_daemon() {
+            return Some(p);
+        }
+
+        let bin = if cfg!(windows) { "bypassd.exe" } else { "bypassd" };
+        if let Ok(exe) = env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                let candidates = [
+                    dir.join(bin),
+                    dir.join("../core").join(bin),
+                    dir.join("../../../core").join(bin),
+                    dir.join("../../../../core").join(bin),
+                ];
+                for c in candidates {
+                    if c.is_file() {
+                        return Some(c.canonicalize().unwrap_or(c));
+                    }
                 }
             }
         }
+        None
     }
-    None
 }
 
 fn config_dir_string() -> Option<String> {
@@ -242,27 +275,31 @@ fn current_uid() -> Option<String> {
     None
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[cfg(target_os = "linux")]
 pub fn service_installed() -> bool {
     PathBuf::from(SYSTEMD_UNIT).is_file() && PathBuf::from(ROOT_DIR).join("bypassd").is_file()
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[cfg(not(target_os = "linux"))]
 pub fn service_installed() -> bool {
     false
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[cfg(target_os = "linux")]
 pub fn wait_existing(timeout: Duration) -> bool {
     wait_ready(timeout)
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[cfg(not(target_os = "linux"))]
 pub fn wait_existing(_timeout: Duration) -> bool {
     false
 }
 
-fn root_command() -> Result<(Command, Option<&'static [u8]>), String> {
+fn root_command() -> Result<(Command, Option<Vec<u8>>), String> {
     let installed = PathBuf::from(ROOT_DIR).join("bypassd");
     let uid = current_uid().ok_or("Не удалось определить UID пользователя")?;
     let unit_ok = PathBuf::from(SYSTEMD_UNIT).is_file();
@@ -270,12 +307,13 @@ fn root_command() -> Result<(Command, Option<&'static [u8]>), String> {
 
     #[cfg(all(target_os = "linux", feature = "embed-linux"))]
     {
-        const BYPASSD_BYTES: &[u8] = include_bytes!("../../../core/bypassd");
-        let binary_stale = std::fs::read(&installed).map(|have| have != BYPASSD_BYTES).unwrap_or(true);
-        if binary_stale {
-            let mut cmd = Command::new("pkexec");
-            cmd.args(["/bin/sh", "-c", INSTALL_AND_ENABLE, "sh", &uid]).stdin(Stdio::piped());
-            return Ok((cmd, Some(BYPASSD_BYTES)));
+        if let Some(bytes) = linux_embedded_bytes() {
+            let binary_stale = std::fs::read(&installed).map(|have| have != bytes).unwrap_or(true);
+            if binary_stale {
+                let mut cmd = Command::new("pkexec");
+                cmd.args(["/bin/sh", "-c", INSTALL_AND_ENABLE, "sh", &uid]).stdin(Stdio::piped());
+                return Ok((cmd, Some(bytes)));
+            }
         }
     }
     if !installed.is_file() {
@@ -321,7 +359,7 @@ pub fn restart_elevated() -> Result<(), String> {
     if let (Some(bytes), Some(mut pipe)) = (payload, child.stdin.take()) {
         // A thread, because the pipe fills up while the password prompt is open.
         thread::spawn(move || {
-            let _ = std::io::Write::write_all(&mut pipe, bytes);
+            let _ = std::io::Write::write_all(&mut pipe, &bytes);
         });
     }
     // Not stored in OWNED_CHILD: closing the GUI must not kill the tunnel.
