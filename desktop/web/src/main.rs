@@ -277,12 +277,25 @@ fn main() {
     let proxy = event_loop.create_proxy();
     let has_tray = tray::init(proxy.clone());
 
-    let window = WindowBuilder::new()
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+    let mut win_builder = WindowBuilder::new()
         .with_title("Bypass Tunnel")
         .with_inner_size(tao::dpi::LogicalSize::new(1080.0, 720.0))
-        .with_min_inner_size(tao::dpi::LogicalSize::new(820.0, 560.0))
-        .build(&event_loop)
-        .expect("create window");
+        .with_min_inner_size(tao::dpi::LogicalSize::new(820.0, 560.0));
+
+    #[cfg(target_os = "linux")]
+    {
+        // GTK3 on Wayland always draws a CSD HeaderBar when decorated=true;
+        // tiling WMs (Hyprland/Sway/i3/Niri) manage windows without it.
+        let is_tiling = ["HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK", "I3SOCK", "NIRI_SOCKET"]
+            .iter()
+            .any(|k| std::env::var_os(k).is_some());
+        if is_tiling {
+            win_builder = win_builder.with_decorations(false);
+        }
+    }
+
+    let window = win_builder.build(&event_loop).expect("create window");
 
     let puz = Arc::new(Mutex::new(PuzzleState::new()));
     let ipc_proxy = proxy.clone();
@@ -290,7 +303,7 @@ fn main() {
 
     let builder = WebViewBuilder::new()
         .with_html(HTML)
-        .with_background_color((14, 20, 20, 255))
+        .with_background_color((18, 18, 18, 255))
         .with_ipc_handler(move |msg| {
             let Ok(req) = serde_json::from_str::<BridgeReq>(msg.body()) else {
                 return;
