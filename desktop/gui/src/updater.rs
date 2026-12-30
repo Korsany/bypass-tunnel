@@ -109,29 +109,64 @@ pub fn download_and_apply(asset_url: &str) -> Result<(), String> {
 
 #[cfg(target_os = "linux")]
 pub fn download_and_apply(asset_url: &str) -> Result<(), String> {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+
     if asset_url.trim().is_empty() {
         return Err("Нет ссылки на Linux-обновление в релизе".into());
     }
     let exe = env::current_exe().map_err(|e| e.to_string())?;
     let exe_dir = exe.parent().ok_or("Не найден каталог программы")?.to_path_buf();
-    let stage = exe_dir.join(".bypass-gui.new");
+    let tmp = env::temp_dir().join(format!("bypass-tunnel-update-{}.bin", std::process::id()));
 
-    let bytes = fetch_verified(asset_url, &stage)?;
-    fs::write(&stage, &bytes).map_err(|e| e.to_string())?;
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&stage, fs::Permissions::from_mode(0o755))
-            .map_err(|e| format!("Не удалось выставить права на запуск: {e}"))?;
-    }
+    let bytes = fetch_verified(asset_url, &tmp)?;
+    let _ = fs::remove_file(&tmp);
 
-    // Stop daemon so embedded bypassd is updated on next launch by bundle.id hash.
+    // Stop daemon so embedded bypassd is refreshed on next launch.
     let _ = ipc::call(ipc::Request { cmd: "quit".into(), ..Default::default() });
     thread::sleep(Duration::from_millis(250));
 
-    fs::rename(&stage, &exe).map_err(|e| {
+    // Try unprivileged atomic replace first (portable / ~/.local/bin).
+    let stage = exe_dir.join(".bypass-gui.new");
+    let direct_res = fs::write(&stage, &bytes)
+        .and_then(|()| fs::set_permissions(&stage, fs::Permissions::from_mode(0o755)))
+        .and_then(|()| fs::rename(&stage, &exe));
+
+    if let Err(direct_err) = direct_res {
         let _ = fs::remove_file(&stage);
-        format!("Не удалось заменить бинарник: {e}")
-    })?;
+        if direct_err.kind() != std::io::ErrorKind::PermissionDenied {
+            return Err(format!("Не удалось заменить бинарник: {direct_err}"));
+        }
+        // System install (/usr/local/bin, /usr/bin): stream verified bytes from memory via stdin.
+        const INSTALL_BIN: &str = r#"set -eu
+umask 022
+dst="$1"
+dir=$(dirname "$dst")
+t=$(mktemp "$dir/.bypass-gui.XXXXXX")
+trap 'rm -f "$t"' EXIT
+cat > "$t"
+chmod 755 "$t"
+mv -f "$t" "$dst"
+trap - EXIT"#;
+        let mut child = Command::new("pkexec")
+            .args(["/bin/sh", "-c", INSTALL_BIN, "sh"])
+            .arg(&exe)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("Нет прав на запись и не удалось запустить pkexec: {e}"))?;
+        if let Some(mut pipe) = child.stdin.take() {
+            thread::spawn(move || {
+                let _ = pipe.write_all(&bytes);
+            });
+        }
+        let out = child.wait_with_output().map_err(|e| format!("Ошибка ожидания pkexec: {e}"))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            return Err(format!("Не удалось обновить системный бинарник: {}", err.trim()));
+        }
+    }
 
     let mut spawn = Command::new(&exe);
     spawn.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
