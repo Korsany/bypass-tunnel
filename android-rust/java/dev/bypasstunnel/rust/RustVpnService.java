@@ -23,6 +23,7 @@ import java.net.InetSocketAddress;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -31,6 +32,11 @@ public class RustVpnService extends VpnService {
     public static final String ACTION_STOP = "dev.bypasstunnel.rust.STOP";
     private static final String CH_ID = "bypass_rust_vpn";
     private static final int NOTIF_ID = 71;
+
+    // Shared across service instances because Go core is process-global.
+    private static final Object sCoreLock = new Object();
+    private static final Object sStateLock = new Object();
+    private static final AtomicInteger sGen = new AtomicInteger(0);
 
     private static volatile boolean sRunning = false;
     private static volatile boolean sConnecting = false;
@@ -45,7 +51,6 @@ public class RustVpnService extends VpnService {
     private static volatile Context sAppCtx = null;
     private static volatile Runnable sOnStateChanged = null;
 
-    private final Object coreLock = new Object();
     private final ExecutorService exec = Executors.newSingleThreadExecutor();
     private final ExecutorService stopExec = Executors.newSingleThreadExecutor();
     private final ConcurrentHashMap<Integer, String> uidPkgCache = new ConcurrentHashMap<>();
@@ -57,7 +62,6 @@ public class RustVpnService extends VpnService {
     private Runnable pendingNetReconnect = null;
     private Runnable pendingRetry = null;
     private Thread healthThread = null;
-    private volatile int gen = 0;
 
     public static void setOnStateChanged(Runnable r) {
         sOnStateChanged = r;
@@ -218,36 +222,41 @@ public class RustVpnService extends VpnService {
         if (pendingNetReconnect != null) mainHandler.removeCallbacks(pendingNetReconnect);
         pendingNetReconnect = () -> {
             if (!sDesiredOn) return;
-            triggerReconnect("Смена сети (" + key + ")…", 0);
+            triggerReconnect("Смена сети (" + key + ") — трафик напрямую…", 0);
         };
         mainHandler.postDelayed(pendingNetReconnect, 1500L);
     }
 
     private void triggerReconnect(String notifText, int attempt) {
-        if (!sDesiredOn) return;
         if (pendingRetry != null) {
             mainHandler.removeCallbacks(pendingRetry);
             pendingRetry = null;
         }
         final int myGen;
-        synchronized (coreLock) {
-            myGen = ++gen;
+        synchronized (sStateLock) {
+            if (!sDesiredOn) return;
+            myGen = sGen.incrementAndGet();
+            sRunning = false;
+            sConnecting = true;
         }
-        sConnecting = true;
         notifyState();
         updateNotif(notifText);
         exec.execute(() -> runConnect(myGen, attempt));
     }
 
     private void scheduleRetry(final int failedGen, final int nextAttempt) {
-        if (!sDesiredOn || failedGen != gen) return;
+        synchronized (sStateLock) {
+            if (!sDesiredOn || failedGen != sGen.get()) return;
+            sRunning = false;
+            sConnecting = true;
+        }
         long[] delaysMs = {5000L, 10000L, 20000L, 30000L};
         long delay = delaysMs[Math.min(nextAttempt, delaysMs.length - 1)];
-        updateNotif("Ошибка — повтор через " + (delay / 1000L) + " с…");
+        updateNotif("Повтор через " + (delay / 1000L) + " с (трафик напрямую)…");
         if (pendingRetry != null) mainHandler.removeCallbacks(pendingRetry);
         pendingRetry = () -> {
-            if (!sDesiredOn || failedGen != gen) return;
-            triggerReconnect("Повторное подключение…", nextAttempt);
+            if (!sDesiredOn || failedGen != sGen.get()) return;
+            triggerReconnect("Повторное подключение (трафик напрямую)…", nextAttempt);
         };
         mainHandler.postDelayed(pendingRetry, delay);
     }
@@ -260,18 +269,18 @@ public class RustVpnService extends VpnService {
             stopTunnel();
             return START_NOT_STICKY;
         }
-        sDesiredOn = true;
         if (pendingRetry != null) {
             mainHandler.removeCallbacks(pendingRetry);
             pendingRetry = null;
         }
         startForeground(NOTIF_ID, buildNotif("Подключение…"));
         final int myGen;
-        synchronized (coreLock) {
-            myGen = ++gen;
+        synchronized (sStateLock) {
+            sDesiredOn = true;
+            myGen = sGen.incrementAndGet();
+            sConnecting = true;
+            sError = "";
         }
-        sConnecting = true;
-        sError = "";
         notifyState();
         exec.execute(() -> runConnect(myGen, 0));
         return START_STICKY;
@@ -302,7 +311,6 @@ public class RustVpnService extends VpnService {
     }
 
     private void stopTunnel() {
-        sDesiredOn = false;
         if (pendingNetReconnect != null) {
             mainHandler.removeCallbacks(pendingNetReconnect);
             pendingNetReconnect = null;
@@ -311,21 +319,22 @@ public class RustVpnService extends VpnService {
             mainHandler.removeCallbacks(pendingRetry);
             pendingRetry = null;
         }
-        synchronized (coreLock) {
-            gen++;
+        synchronized (sStateLock) {
+            sDesiredOn = false;
+            sGen.incrementAndGet();
+            sConnecting = false;
+            sRunning = false;
+            sLabel = "";
+            sEndpoint = "";
+            sTgwsLink = "";
+            sDpiPreset = "";
         }
         Thread ht = healthThread;
         healthThread = null;
         if (ht != null) ht.interrupt();
-        sConnecting = false;
-        sRunning = false;
-        sLabel = "";
-        sEndpoint = "";
-        sTgwsLink = "";
-        sDpiPreset = "";
         notifyState();
         stopExec.execute(() -> {
-            synchronized (coreLock) {
+            synchronized (sCoreLock) {
                 try { Core.stop(); } catch (Throwable ignored) {}
             }
             notifyState();
@@ -363,13 +372,13 @@ public class RustVpnService extends VpnService {
         Thread prev = healthThread;
         if (prev != null) prev.interrupt();
         Thread t = new Thread(() -> {
-            while (myGen == gen && sRunning && sDesiredOn) {
+            while (myGen == sGen.get() && sRunning && sDesiredOn) {
                 try {
                     Thread.sleep(25000L);
                 } catch (InterruptedException e) {
                     return;
                 }
-                if (myGen != gen || !sRunning || !sDesiredOn || !Core.isRouterRunning()) return;
+                if (myGen != sGen.get() || !sRunning || !sDesiredOn || !Core.isRouterRunning()) return;
                 if (!sScreenOn || !Core.isAWGRunning()) continue;
                 try {
                     long age = Core.awgHandshakeAgeSec();
@@ -377,8 +386,8 @@ public class RustVpnService extends VpnService {
                         Core.checkAWGHealth(6000);
                     }
                 } catch (Throwable e) {
-                    if (myGen == gen && sDesiredOn) {
-                        triggerReconnect("Переподключение (обрыв AWG)…", 0);
+                    if (myGen == sGen.get() && sDesiredOn) {
+                        triggerReconnect("Переподключение после обрыва AWG (трафик напрямую)…", 0);
                     }
                     return;
                 }
@@ -390,8 +399,8 @@ public class RustVpnService extends VpnService {
     }
 
     private void stopCoreIfStaleOrFailed(int myGen) {
-        synchronized (coreLock) {
-            if (myGen == gen || !sDesiredOn) {
+        synchronized (sCoreLock) {
+            if (myGen == sGen.get() || !sDesiredOn) {
                 try { Core.stop(); } catch (Throwable ignored) {}
             }
         }
@@ -404,11 +413,11 @@ public class RustVpnService extends VpnService {
             JSONObject s = new JSONObject(RustCore.nativeGetSettingsJson());
             Protector protector = fd -> protect((int) fd);
 
-            synchronized (coreLock) {
-                if (myGen != gen) return;
+            synchronized (sCoreLock) {
+                if (myGen != sGen.get()) return;
                 try { Core.stop(); } catch (Throwable ignored) {}
             }
-            if (myGen != gen) return;
+            if (myGen != sGen.get()) return;
 
             String routingMode = s.optString("routing_mode", "smart");
             String basePolicy = Core.getPolicyJSON(routingMode);
@@ -427,7 +436,7 @@ public class RustVpnService extends VpnService {
                     warnings.add("DoH: " + shortErr(e));
                 }
             }
-            if (myGen != gen) { stopCoreIfStaleOrFailed(myGen); return; }
+            if (myGen != sGen.get()) { stopCoreIfStaleOrFailed(myGen); return; }
 
             sTgwsLink = "";
             if (s.optBoolean("enable_tgws", false)) {
@@ -444,7 +453,7 @@ public class RustVpnService extends VpnService {
                     warnings.add("TG: " + shortErr(e));
                 }
             }
-            if (myGen != gen) { stopCoreIfStaleOrFailed(myGen); return; }
+            if (myGen != sGen.get()) { stopCoreIfStaleOrFailed(myGen); return; }
 
             sDpiPreset = "";
             if (s.optBoolean("enable_dpi", false)) {
@@ -469,7 +478,7 @@ public class RustVpnService extends VpnService {
                     warnings.add("DPI: " + shortErr(e));
                 }
             }
-            if (myGen != gen) { stopCoreIfStaleOrFailed(myGen); return; }
+            if (myGen != sGen.get()) { stopCoreIfStaleOrFailed(myGen); return; }
 
             int mtu = 1280;
             String label = routingMode;
@@ -500,7 +509,7 @@ public class RustVpnService extends VpnService {
                 boolean checkLoc = s.optBoolean("awg_check_loc", false);
                 for (int ci = 0; ci < candidates.size(); ci++) {
                     String cand = candidates.get(ci);
-                    if (myGen != gen) { stopCoreIfStaleOrFailed(myGen); return; }
+                    if (myGen != sGen.get()) { stopCoreIfStaleOrFailed(myGen); return; }
                     try {
                         String conf = RustCore.nativeGetProfileConf(cand);
                         if (conf == null || conf.isEmpty()) continue;
@@ -591,8 +600,8 @@ public class RustVpnService extends VpnService {
             }
 
             // Atomic check + establish + startRouter so stopTunnel() cannot race with TUN creation.
-            synchronized (coreLock) {
-                if (myGen != gen || !sDesiredOn) {
+            synchronized (sCoreLock) {
+                if (myGen != sGen.get() || !sDesiredOn) {
                     try { Core.stop(); } catch (Throwable ignored) {}
                     return;
                 }
@@ -606,27 +615,41 @@ public class RustVpnService extends VpnService {
                 }
             }
 
-            sLabel = label;
-            sEndpoint = ep;
-            sAiDns = Core.activeAIDNSProvider();
-            sError = warnings.isEmpty() ? "" : joinStr(warnings, " · ");
-            sRunning = true;
-            sConnecting = false;
+            String warnText = warnings.isEmpty() ? "" : joinStr(warnings, " · ");
+            synchronized (sStateLock) {
+                if (myGen != sGen.get() || !sDesiredOn) {
+                    return;
+                }
+                sLabel = label;
+                sEndpoint = ep;
+                sAiDns = Core.activeAIDNSProvider();
+                sError = warnText;
+                sRunning = true;
+                sConnecting = false;
+            }
             notifyState();
-            updateNotif(warnings.isEmpty() ? ("Подключено: " + label) : ("Подключено (⚠ " + sError + ")"));
+            updateNotif(warnText.isEmpty() ? ("Подключено: " + label) : ("Подключено (⚠ " + warnText + ")"));
             startHealthLoop(myGen, awgActive);
         } catch (Throwable e) {
             stopCoreIfStaleOrFailed(myGen);
-            if (myGen == gen) {
-                sError = shortErr(e);
+            boolean doRetry = false;
+            String errText = shortErr(e);
+            synchronized (sStateLock) {
+                if (myGen != sGen.get()) return;
+                sError = errText;
                 sRunning = false;
-                sConnecting = false;
-                notifyState();
                 if (sDesiredOn) {
-                    scheduleRetry(myGen, attempt + 1);
+                    sConnecting = true;
+                    doRetry = true;
                 } else {
-                    updateNotif("Ошибка: " + sError);
+                    sConnecting = false;
                 }
+            }
+            notifyState();
+            if (doRetry) {
+                scheduleRetry(myGen, attempt + 1);
+            } else {
+                updateNotif("Ошибка: " + errText);
             }
         }
     }
