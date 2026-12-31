@@ -1,0 +1,311 @@
+package dev.bypasstunnel.rust;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Intent;
+import android.net.VpnService;
+import android.os.Build;
+import android.os.ParcelFileDescriptor;
+import core.Core;
+import core.Protector;
+import java.io.File;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+public class RustVpnService extends VpnService {
+    public static final String ACTION_START = "dev.bypasstunnel.rust.START";
+    public static final String ACTION_STOP = "dev.bypasstunnel.rust.STOP";
+    private static final String CH_ID = "bypass_rust_vpn";
+    private static final int NOTIF_ID = 71;
+
+    private static volatile boolean sRunning = false;
+    private static volatile boolean sConnecting = false;
+    private static volatile String sLabel = "";
+    private static volatile String sEndpoint = "";
+    private static volatile String sError = "";
+    private static volatile String sTgwsLink = "";
+    private static volatile String sDpiPreset = "";
+    private static volatile String sAiDns = "";
+
+    private final ExecutorService exec = Executors.newSingleThreadExecutor();
+    private volatile int gen = 0;
+
+    private static final long[][] LAN_EXCLUDED = {
+        {ip(0,0,0,0), ip(0,255,255,255)},
+        {ip(10,0,0,0), ip(10,255,255,255)},
+        {ip(100,64,0,0), ip(100,127,255,255)},
+        {ip(127,0,0,0), ip(127,255,255,255)},
+        {ip(169,254,0,0), ip(169,254,255,255)},
+        {ip(172,16,0,0), ip(172,31,255,255)},
+        {ip(192,168,0,0), ip(192,168,255,255)},
+        {ip(224,0,0,0), ip(255,255,255,255)}
+    };
+
+    private static long ip(int a, int b, int c, int d) {
+        return ((long) a << 24) | ((long) b << 16) | ((long) c << 8) | d;
+    }
+
+    public static JSONObject statusJson() {
+        JSONObject o = new JSONObject();
+        try {
+            boolean running = sRunning && Core.isRouterRunning();
+            o.put("running", running);
+            o.put("connecting", sConnecting);
+            o.put("label", sLabel);
+            o.put("endpoint", sEndpoint);
+            o.put("error", sError);
+            o.put("tgws_link", sTgwsLink);
+            o.put("dpi_preset", sDpiPreset);
+            o.put("ai_dns", running ? Core.activeAIDNSProvider() : sAiDns);
+            if (running) {
+                try {
+                    JSONObject tr = new JSONObject(Core.trafficJSON());
+                    o.put("tx_bytes", tr.optLong("tx_bytes", tr.optLong("tx", 0)));
+                    o.put("rx_bytes", tr.optLong("rx_bytes", tr.optLong("rx", 0)));
+                } catch (Throwable ignored) {}
+            }
+        } catch (Throwable ignored) {}
+        return o;
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        String action = intent != null ? intent.getAction() : ACTION_START;
+        if (ACTION_STOP.equals(action)) {
+            stopTunnel();
+            return START_NOT_STICKY;
+        }
+        startForeground(NOTIF_ID, buildNotif("Подключение…"));
+        final int myGen = ++gen;
+        sConnecting = true;
+        sError = "";
+        exec.execute(() -> runConnect(myGen));
+        return START_STICKY;
+    }
+
+    @Override
+    public void onRevoke() {
+        stopTunnel();
+    }
+
+    @Override
+    public void onDestroy() {
+        stopTunnel();
+        exec.shutdownNow();
+        super.onDestroy();
+    }
+
+    private void stopTunnel() {
+        gen++;
+        sConnecting = false;
+        sRunning = false;
+        sLabel = "";
+        sEndpoint = "";
+        sTgwsLink = "";
+        sDpiPreset = "";
+        exec.execute(() -> {
+            try { Core.stop(); } catch (Throwable ignored) {}
+        });
+        try { stopForeground(STOP_FOREGROUND_REMOVE); } catch (Throwable ignored) {}
+        stopSelf();
+    }
+
+    private void runConnect(int myGen) {
+        try {
+            RustCore.nativeInit(getFilesDir().getAbsolutePath());
+            JSONObject s = new JSONObject(RustCore.nativeGetSettingsJson());
+            Protector protector = fd -> protect((int) fd);
+
+            try { Core.stop(); } catch (Throwable ignored) {}
+            if (myGen != gen) return;
+
+            String routingMode = s.optString("routing_mode", "smart");
+            String basePolicy = Core.getPolicyJSON(routingMode);
+            String finalPolicy = RustCore.nativeBuildPolicyJson(basePolicy);
+            Core.setPolicyJSON(finalPolicy);
+            Core.setExternalSOCKS(s.optString("ext_socks_addr", ""), s.optString("ext_socks_mode", "off"));
+            Core.setFlowLogEnabled(s.optBoolean("flow_log_enabled", true));
+
+            String upstreamDns = "1.1.1.1:53";
+            if (s.optBoolean("enable_doh", true)) {
+                try {
+                    String eps = s.optString("doh_endpoints", "");
+                    upstreamDns = Core.startDoH("127.0.0.1:5335", eps, protector);
+                    if (upstreamDns == null || upstreamDns.isEmpty()) upstreamDns = "127.0.0.1:5335";
+                } catch (Throwable ignored) {}
+            }
+
+            if (s.optBoolean("enable_tgws", false)) {
+                try {
+                    String link = Core.startTGWS(
+                        s.optString("tgws_addr", "127.0.0.1:1443"),
+                        getOrCreateTgSecret(),
+                        s.optString("tgws_cf_workers", ""),
+                        protector
+                    );
+                    sTgwsLink = link != null ? link : "";
+                } catch (Throwable ignored) {}
+            }
+
+            if (s.optBoolean("enable_dpi", false)) {
+                try {
+                    Core.startDPI(
+                        s.optString("dpi_addr", "127.0.0.1:1080"),
+                        s.optString("dpi_preset_or_args", "auto_chain"),
+                        getCacheDir().getAbsolutePath(),
+                        null
+                    );
+                    sDpiPreset = Core.dpiActivePreset();
+                } catch (Throwable ignored) {}
+            }
+
+            int mtu = 1280;
+            String label = routingMode;
+            String ep = "";
+            if (s.optBoolean("enable_awg", true)) {
+                String selName = s.optString("selected_profile", "");
+                String conf = selName.isEmpty() ? "" : RustCore.nativeGetProfileConf(selName);
+                if (conf.isEmpty()) {
+                    String raw = Core.generateWarpConfigJSON("awg2", "1111", false, protector);
+                    JSONObject w = new JSONObject(raw);
+                    conf = w.optString("config", w.optString("conf", ""));
+                    selName = w.optString("name", "warp_awg2_1111.conf");
+                    if (!conf.isEmpty()) {
+                        RustCore.nativeSaveProfile(selName, conf);
+                    }
+                }
+                if (conf.isEmpty()) throw new RuntimeException("Не удалось получить профиль AmneziaWG");
+
+                JSONObject meta = new JSONObject(Core.parseAwgConfigJSON(selName, conf));
+                String rawEp = meta.optString("endpoint", "");
+                mtu = meta.optInt("mtu", 1280);
+                if (mtu < 1200 || mtu > 1500) mtu = 1280;
+                ep = rawEp;
+                try { ep = Core.resolveEndpoint(rawEp); } catch (Throwable ignored) {}
+                Core.startAWGNetstack(selName, conf, ep, protector);
+                if (!Core.isRunning()) throw new RuntimeException("AWG не запустился");
+                label = selName.replace(".conf", "");
+            }
+
+            if (myGen != gen) {
+                try { Core.stop(); } catch (Throwable ignored) {}
+                return;
+            }
+
+            String prefAi = "manual".equals(s.optString("ai_dns_mode", "auto"))
+                ? s.optString("ai_dns_provider", "") : "";
+            Core.setAIConfig(s.optBoolean("ai_plain_first", true), prefAi);
+
+            Builder b = new Builder()
+                .setSession("Bypass Tunnel Rust")
+                .setMtu(mtu)
+                .setBlocking(true)
+                .addAddress("10.0.0.2", 24)
+                .addDnsServer("10.0.0.1");
+            applyRoutes(b, s.optBoolean("bypass_lan", true));
+            try { b.addDisallowedApplication(getPackageName()); } catch (Throwable ignored) {}
+
+            ParcelFileDescriptor pfd = b.establish();
+            if (pfd == null) throw new RuntimeException("Не удалось создать TUN-интерфейс");
+            Core.startRouter(pfd.detachFd(), mtu, upstreamDns, protector, null);
+
+            sLabel = label;
+            sEndpoint = ep;
+            sAiDns = Core.activeAIDNSProvider();
+            sRunning = true;
+            sConnecting = false;
+            updateNotif("Подключено: " + label);
+        } catch (Throwable e) {
+            if (myGen == gen) {
+                sError = e.getMessage() != null ? e.getMessage() : e.toString();
+                sRunning = false;
+                sConnecting = false;
+                updateNotif("Ошибка: " + sError);
+            }
+        }
+    }
+
+    private static void applyRoutes(Builder b, boolean bypassLan) {
+        if (!bypassLan) {
+            b.addRoute("0.0.0.0", 0);
+            return;
+        }
+        long next = 0L;
+        for (long[] ex : LAN_EXCLUDED) {
+            if (next < ex[0]) addRange(b, next, ex[0] - 1L);
+            if (ex[1] + 1L > next) next = ex[1] + 1L;
+        }
+        if (next <= 0xFFFFFFFFL) addRange(b, next, 0xFFFFFFFFL);
+    }
+
+    private static void addRange(Builder b, long start, long end) {
+        long cur = start;
+        while (cur <= end) {
+            int lowBit = cur == 0L ? 32 : Long.numberOfTrailingZeros(cur);
+            int prefix = 32 - lowBit;
+            while (prefix < 32) {
+                long size = 1L << (32 - prefix);
+                if (cur + size - 1L <= end) break;
+                prefix++;
+            }
+            String ip = ((cur >>> 24) & 0xFF) + "." + ((cur >>> 16) & 0xFF) + "." +
+                        ((cur >>> 8) & 0xFF) + "." + (cur & 0xFF);
+            b.addRoute(ip, prefix);
+            cur += 1L << (32 - prefix);
+        }
+    }
+
+    private void ensureChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            if (nm != null && nm.getNotificationChannel(CH_ID) == null) {
+                NotificationChannel ch = new NotificationChannel(CH_ID, "Bypass Tunnel Rust", NotificationManager.IMPORTANCE_LOW);
+                nm.createNotificationChannel(ch);
+            }
+        }
+    }
+
+    private Notification buildNotif(String text) {
+        ensureChannel();
+        PendingIntent openPi = PendingIntent.getActivity(
+            this, 0, new Intent(this, MainActivity.class),
+            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
+        );
+        PendingIntent stopPi = PendingIntent.getService(
+            this, 1, new Intent(this, RustVpnService.class).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
+        );
+        Notification.Builder nb = Build.VERSION.SDK_INT >= 26
+            ? new Notification.Builder(this, CH_ID)
+            : new Notification.Builder(this);
+        return nb.setContentTitle("Bypass Tunnel Rust")
+            .setContentText(text)
+            .setSmallIcon(android.R.drawable.stat_sys_warning)
+            .setContentIntent(openPi)
+            .addAction(0, "Отключить", stopPi)
+            .setOngoing(true)
+            .build();
+    }
+
+    private void updateNotif(String text) {
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (nm != null) nm.notify(NOTIF_ID, buildNotif(text));
+    }
+
+    private String getOrCreateTgSecret() {
+        android.content.SharedPreferences p = getSharedPreferences("rust_vpn", MODE_PRIVATE);
+        String sec = p.getString("tg_secret", "");
+        if (sec != null && sec.length() == 32) return sec;
+        byte[] buf = new byte[16];
+        new java.security.SecureRandom().nextBytes(buf);
+        StringBuilder sb = new StringBuilder(32);
+        for (byte b : buf) sb.append(String.format("%02x", b));
+        sec = sb.toString();
+        p.edit().putString("tg_secret", sec).apply();
+        return sec;
+    }
+}
