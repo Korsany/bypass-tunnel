@@ -31,164 +31,199 @@ button,input,textarea{font:inherit;color:inherit}
 
 .shell{display:flex;flex-direction:column;height:100vh;background:var(--surface)}
 
-/* Top header — matches fragment_home.xml */
+/* Top header — matches fragment_home.xml 1:1 */
 .topbar{
   display:flex;align-items:center;gap:10px;
-  padding:14px 16px 10px;flex:none;background:var(--surface);
+  padding:14px 18px 10px;flex:none;background:var(--surface);
 }
-.topbar-title{flex:1;font-size:22px;font-weight:700;letter-spacing:-.2px;color:var(--text)}
+.topbar-title{flex:1;font-size:24px;font-weight:700;letter-spacing:-.25px;color:var(--text)}
 .ver-pill{
-  height:34px;padding:0 13px;border-radius:17px;
-  background:var(--elevated);border:1px solid var(--border);
+  height:36px;padding:0 14px;border-radius:18px;
+  background:#222222;border:1px solid #303030;
   color:var(--text);font-size:12px;font-weight:700;
-  display:inline-flex;align-items:center;gap:6px;cursor:pointer;
+  display:inline-flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap;
 }
 .ver-pill.upd{background:var(--light);border-color:var(--light);color:var(--ink)}
 .ver-pill .dot{width:6px;height:6px;border-radius:3px;background:var(--ok-dot);display:none}
 .ver-pill.upd .dot{display:inline-block}
 .icon-btn{
-  width:38px;height:38px;border-radius:19px;border:1px solid var(--border);
-  background:var(--elevated);color:var(--text);
-  display:inline-flex;align-items:center;justify-content:center;cursor:pointer;font-size:17px;
+  width:40px;height:40px;border-radius:20px;border:1px solid #303030;
+  background:#222222;color:var(--text);flex:none;
+  display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;
 }
+.icon-btn svg{width:20px;height:20px;fill:var(--text);display:block}
 
-/* Scrollable content */
-.content{flex:1;overflow-y:auto;padding:4px 16px 20px;display:flex;flex-direction:column;gap:12px;-webkit-overflow-scrolling:touch}
+/* Scrollable body */
+.content{flex:1;overflow-y:auto;padding:4px 18px 20px;display:flex;flex-direction:column;gap:12px;-webkit-overflow-scrolling:touch}
 .page{display:none;flex-direction:column;gap:12px}
 .page.active{display:flex}
 
 .toast{
-  position:fixed;left:16px;right:16px;bottom:78px;z-index:40;
+  position:fixed;left:18px;right:18px;bottom:84px;z-index:45;
   background:var(--elevated);border:1px solid var(--border);color:var(--text);
-  padding:10px 14px;border-radius:14px;font-size:13px;display:none;text-align:center;
+  padding:11px 14px;border-radius:14px;font-size:13px;display:none;text-align:center;
 }
 .toast.show{display:block}
 
-/* Light matte Hero card */
+/* Light matte Hero card — matches Kotlin 1:1 */
 .hero{
-  background:var(--light);border-radius:22px;padding:20px;
+  background:var(--light);border-radius:24px;padding:22px 20px 20px;
   display:flex;flex-direction:column;gap:10px;
 }
-.hero-top{display:flex;align-items:center;gap:9px}
+.hero-top{display:flex;align-items:center;gap:10px}
 .hdot{width:10px;height:10px;border-radius:5px;background:var(--off-dot);flex:none}
 .hdot.on{background:var(--ok-dot)}
-.hstatus{flex:1;font-size:21px;font-weight:700;color:var(--ink)}
+.hstatus{flex:1;font-size:23px;font-weight:700;color:var(--ink);letter-spacing:-.2px}
 .hmode{
-  height:28px;padding:0 13px;border-radius:14px;border:none;
-  background:var(--ink);color:var(--text);font-size:11px;font-weight:700;cursor:pointer;
+  height:30px;padding:0 14px;border-radius:15px;border:none;
+  background:var(--ink);color:var(--text);font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;
 }
-.hdetail{font-size:12.5px;color:var(--light-muted);line-height:1.35;word-break:break-word}
-.hstats{font-size:11.5px;color:var(--light-muted);font-family:monospace}
+.hdetail{font-size:13.5px;color:var(--light-muted);line-height:1.35;word-break:break-word}
+.hstats{font-size:12px;color:var(--light-muted);font-family:ui-monospace,monospace}
 .hbtn{
-  width:100%;height:50px;border-radius:15px;border:none;
-  background:var(--ink);color:var(--text);font-size:15px;font-weight:700;cursor:pointer;
+  width:100%;height:52px;border-radius:16px;border:none;margin-top:6px;
+  background:var(--ink);color:var(--text);font-size:15.5px;font-weight:700;cursor:pointer;
 }
 .hbtn:disabled{opacity:.55}
 
-/* Cards & Controls */
-.section-lbl{color:var(--text2);font-size:11px;font-weight:700;letter-spacing:.5px;margin-top:2px;padding-left:2px}
-.card{background:var(--card);border-radius:16px;padding:15px;display:flex;flex-direction:column;gap:10px}
-.ctitle{font-size:14px;font-weight:700;color:var(--text)}
-.hint{font-size:12px;color:var(--text2);line-height:1.4}
+/* Home profile card + 2 equal quick buttons */
+.prof-card{
+  background:var(--card);border-radius:20px;padding:16px 18px;
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  cursor:pointer;
+}
+.prof-k{font-size:12px;color:var(--text2)}
+.prof-v{font-size:16px;font-weight:700;color:var(--text);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prof-chip{
+  height:32px;padding:0 14px;border-radius:16px;border:none;flex:none;
+  background:var(--light);color:var(--ink);font-size:12.5px;font-weight:700;cursor:pointer;
+}
+
+.quick-2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.quick-btn{
+  height:48px;border-radius:16px;border:1px solid var(--divider);
+  background:var(--card);color:var(--text);font-size:14.5px;font-weight:600;
+  display:flex;align-items:center;justify-content:center;cursor:pointer;
+}
+.quick-btn:active{background:var(--elevated)}
+
+/* Section label & full-width module rows — matches Kotlin 1:1 */
+.section-lbl{color:var(--text2);font-size:13px;font-weight:500;margin-top:6px;padding-left:2px}
+.mod-list{display:flex;flex-direction:column;gap:10px}
+.mod-row{
+  width:100%;background:var(--card);border:none;border-radius:20px;
+  padding:16px 18px;display:flex;align-items:center;justify-content:space-between;gap:12px;
+  text-align:left;cursor:pointer;
+}
+.mod-row:active{background:var(--elevated)}
+.mod-row .meta{flex:1;min-width:0}
+.mod-row .t{font-size:15.5px;font-weight:700;color:var(--text);line-height:1.25}
+.mod-row .s{font-size:12.5px;color:var(--text2);margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+.badge{
+  height:28px;padding:0 13px;border-radius:14px;flex:none;
+  background:var(--elevated);color:var(--text2);font-size:12px;font-weight:700;
+  display:inline-flex;align-items:center;justify-content:center;white-space:nowrap;
+}
+.badge.on{background:var(--light);color:var(--ink)}
+
+/* Generic cards & controls */
+.card{background:var(--card);border-radius:18px;padding:16px;display:flex;flex-direction:column;gap:10px}
+.ctitle{font-size:15px;font-weight:700;color:var(--text)}
+.hint{font-size:12.5px;color:var(--text2);line-height:1.4}
 .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .row-bw{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .grow{flex:1;min-width:0}
 
-.bento-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.mod-tile{
-  background:var(--card);border:1px solid var(--divider);border-radius:16px;
-  padding:13px;display:flex;flex-direction:column;gap:6px;text-align:left;cursor:pointer;
-}
-.mod-tile .t{font-size:13px;font-weight:700;color:var(--text)}
-.mod-tile .s{font-size:11px;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-
-.badge{
-  align-self:flex-start;height:22px;padding:0 9px;border-radius:11px;
-  background:var(--elevated);color:var(--text2);font-size:10.5px;font-weight:700;
-  display:inline-flex;align-items:center;
-}
-.badge.on{background:var(--light);color:var(--ink)}
-
 .pill{
   height:36px;padding:0 14px;border-radius:12px;border:none;
   background:var(--elevated);color:var(--text);font-size:13px;font-weight:600;
-  display:inline-flex;align-items:center;justify-content:center;cursor:pointer;
+  display:inline-flex;align-items:center;justify-content:center;cursor:pointer;white-space:nowrap;
 }
 .pill.primary{background:var(--light);color:var(--ink)}
 .pill.danger{color:var(--error);border:1px solid #4a2a2a;background:#261a1a}
 .opill{
   height:36px;padding:0 14px;border-radius:12px;border:1px solid var(--border);
   background:transparent;color:var(--text);font-size:13px;font-weight:500;
-  display:inline-flex;align-items:center;justify-content:center;cursor:pointer;
+  display:inline-flex;align-items:center;justify-content:center;cursor:pointer;white-space:nowrap;
 }
 
 .chip{
   height:32px;padding:0 13px;border-radius:16px;border:none;
-  background:var(--elevated);color:var(--text2);font-size:12px;font-weight:600;cursor:pointer;
+  background:var(--elevated);color:var(--text2);font-size:12.5px;font-weight:600;
+  cursor:pointer;white-space:nowrap;
 }
 .chip.on{background:var(--light);color:var(--ink)}
 
 .sw-row{
-  background:var(--card);border-radius:14px;padding:13px 14px;
+  background:var(--card);border-radius:16px;padding:14px 16px;
   display:flex;align-items:center;gap:12px;
 }
 .sw-row .lbl{flex:1;min-width:0}
-.sw-row .lbl strong{display:block;font-size:13.5px;font-weight:600;color:var(--text)}
-.sw-row .lbl span{display:block;font-size:11.5px;color:var(--text2);line-height:1.35;margin-top:2px}
+.sw-row .lbl strong{display:block;font-size:14px;font-weight:600;color:var(--text)}
+.sw-row .lbl span{display:block;font-size:12px;color:var(--text2);line-height:1.35;margin-top:2px}
 .sw{
-  position:relative;width:46px;height:26px;border-radius:13px;border:none;
+  position:relative;width:48px;height:28px;border-radius:14px;border:none;
   background:var(--divider);flex:none;cursor:pointer;
 }
 .sw::after{
-  content:"";position:absolute;top:4px;left:4px;width:18px;height:18px;
-  border-radius:9px;background:var(--muted);transition:left .12s;
+  content:"";position:absolute;top:4px;left:4px;width:20px;height:20px;
+  border-radius:10px;background:var(--muted);transition:left .12s;
 }
 .sw.on{background:var(--light)}
 .sw.on::after{left:24px;background:var(--ink)}
 
-.check-row{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;color:var(--text)}
+.check-row{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--text)}
 .check-row input{accent-color:#e2e2e2;width:16px;height:16px}
 
 input[type=text],textarea{
   width:100%;background:var(--elevated);border:1px solid var(--divider);
-  border-radius:10px;padding:9px 11px;color:var(--text);font-size:13px;outline:none;
+  border-radius:12px;padding:10px 12px;color:var(--text);font-size:13.5px;outline:none;
 }
-textarea{min-height:74px;resize:vertical;font-size:12px;font-family:monospace}
-.field{display:flex;flex-direction:column;gap:4px}
-.field label{font-size:11px;color:var(--text2)}
+textarea{min-height:76px;resize:vertical;font-size:12px;font-family:ui-monospace,monospace}
+.field{display:flex;flex-direction:column;gap:5px}
+.field label{font-size:11.5px;color:var(--text2)}
 
 pre.mono{
-  background:var(--elevated);border-radius:10px;padding:10px;
-  font-family:monospace;font-size:11px;line-height:1.45;color:var(--text2);
+  background:var(--elevated);border-radius:12px;padding:11px 12px;
+  font-family:ui-monospace,monospace;font-size:11px;line-height:1.45;color:var(--text2);
   white-space:pre-wrap;word-break:break-word;max-height:280px;overflow-y:auto;
 }
 
 .item{
-  background:var(--elevated);border:1px solid var(--divider);border-radius:12px;
-  padding:10px 12px;display:flex;align-items:center;gap:8px;
+  background:var(--elevated);border:1px solid var(--divider);border-radius:14px;
+  padding:11px 12px;display:flex;align-items:center;gap:8px;
 }
 .item.sel{border-color:var(--light-muted)}
-.item .t{font-size:13px;font-weight:600;color:var(--text)}
-.item .s{font-size:11px;color:var(--text2);margin-top:2px;word-break:break-all}
+.item .t{font-size:13.5px;font-weight:600;color:var(--text)}
+.item .s{font-size:11.5px;color:var(--text2);margin-top:2px;word-break:break-all}
 
-.subtabs{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px}
+.subtabs{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;scrollbar-width:none}
+.subtabs::-webkit-scrollbar{display:none}
 .subtab{display:none;flex-direction:column;gap:10px}
 .subtab.active{display:flex}
 
-/* Bottom Navigation */
+/* Bottom Navigation — Material 3 pill + crisp SVG icons */
 .bnav{
-  display:flex;height:62px;background:var(--card);border-top:1px solid var(--divider);
-  flex:none;padding-bottom:env(safe-area-inset-bottom,0);
+  display:flex;height:72px;background:var(--card);border-top:1px solid var(--divider);
+  flex:none;padding:6px 4px env(safe-area-inset-bottom,4px);
 }
 .bnav button{
-  flex:1;background:transparent;border:none;color:var(--text2);
-  font-size:11.5px;font-weight:600;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;cursor:pointer;
+  flex:1;min-width:0;background:transparent;border:none;color:var(--text2);
+  font-size:11px;font-weight:600;display:flex;flex-direction:column;
+  align-items:center;justify-content:center;gap:4px;cursor:pointer;
 }
+.bnav .cap{
+  width:56px;height:30px;border-radius:15px;
+  display:flex;align-items:center;justify-content:center;background:transparent;
+  transition:background .12s;
+}
+.bnav svg{width:22px;height:22px;fill:var(--text2);display:block}
 .bnav button.active{color:var(--text)}
-.bnav .ind{width:28px;height:3px;border-radius:2px;background:transparent;margin-bottom:2px}
-.bnav button.active .ind{background:var(--light)}
+.bnav button.active .cap{background:var(--light)}
+.bnav button.active svg{fill:var(--ink)}
 
-/* Modal & Sheet */
+/* Modal & Game overlay */
 .modal-bg{
   position:fixed;inset:0;background:rgba(0,0,0,.65);
   display:none;align-items:center;justify-content:center;padding:18px;z-index:50;
@@ -196,14 +231,14 @@ pre.mono{
 .modal-bg.show{display:flex}
 .modal{
   width:100%;max-width:400px;background:var(--card);border:1px solid var(--border);
-  border-radius:18px;padding:18px;display:flex;flex-direction:column;gap:12px;
+  border-radius:20px;padding:20px;display:flex;flex-direction:column;gap:12px;
 }
-.modal-t{font-size:16px;font-weight:700;color:var(--text)}
+.modal-t{font-size:17px;font-weight:700;color:var(--text)}
 
 .game-bg{position:fixed;inset:0;background:var(--surface);display:none;flex-direction:column;z-index:70}
 .game-bg.show{display:flex}
 .game-bar{
-  height:48px;padding:0 14px;background:var(--card);border-bottom:1px solid var(--divider);
+  height:50px;padding:0 16px;background:var(--card);border-bottom:1px solid var(--divider);
   display:flex;align-items:center;justify-content:space-between;flex:none;
 }
 .game-frame{flex:1;width:100%;border:none;background:#1a0b05}
@@ -223,7 +258,9 @@ pre.mono{
   <header class="topbar">
     <div id="topTitle" class="topbar-title">Bypass Tunnel</div>
     <button id="btnVer" class="ver-pill" type="button"><span class="dot"></span><span id="verText">v1.5.0-rust</span></button>
-    <button id="btnMenu" class="icon-btn" type="button" aria-label="Меню">≡</button>
+    <button id="btnMenu" class="icon-btn" type="button" aria-label="Меню">
+      <svg viewBox="0 0 24 24"><path d="M3,6h18v2H3V6zM3,11h18v2H3v-2zM3,16h18v2H3v-2z"/></svg>
+    </button>
   </header>
 
   <main class="content">
@@ -235,25 +272,22 @@ pre.mono{
           <span id="hStatus" class="hstatus">Отключено</span>
           <button id="hMode" class="hmode" type="button">Smart</button>
         </div>
-        <div id="hDetail" class="hdetail">Ядро Rust Beta · нажмите «Подключить»</div>
+        <div id="hDetail" class="hdetail">Будет запущено: VPN + ИИ + DoH</div>
         <div id="hStats" class="hstats" style="display:none"></div>
-        <button id="btnPower" class="hbtn" type="button">Подключить</button>
+        <button id="btnPower" class="hbtn" type="button">Включить</button>
       </div>
 
-      <div class="card">
-        <div class="row-bw">
-          <div class="grow">
-            <div class="hint">Профиль AmneziaWG</div>
-            <div id="homeProf" style="font-size:15px;font-weight:700;margin-top:2px">Авто (WARP)</div>
-            <div id="homeProfSub" class="hint" style="margin-top:2px">Профилей: 0 · Rust store</div>
-          </div>
-          <button class="pill primary" data-jump="modules:awg" type="button">Сменить</button>
+      <div id="profCard" class="prof-card">
+        <div class="grow">
+          <div class="prof-k">Профиль AmneziaWG (VPN)</div>
+          <div id="homeProf" class="prof-v">Авто</div>
         </div>
-        <div class="row">
-          <button id="btnImportQuick" class="opill" type="button">Импорт .conf</button>
-          <button id="btnWarpQuick" class="pill" type="button">Создать WARP</button>
-          <button id="btnProbeQuick" class="opill" type="button">Проверка</button>
-        </div>
+        <button id="homeProfBtn" class="prof-chip" type="button">Авто</button>
+      </div>
+
+      <div class="quick-2">
+        <button id="btnImportQuick" class="quick-btn" type="button">Импорт</button>
+        <button id="btnProbeQuick" class="quick-btn" type="button">Проверить</button>
       </div>
 
       <div id="tgHomeCard" class="card" style="display:none">
@@ -266,45 +300,50 @@ pre.mono{
         </div>
       </div>
 
-      <div class="section-lbl">АКТИВНЫЕ МОДУЛИ</div>
-      <div class="bento-2">
-        <button class="mod-tile" data-jump="modules:lists" type="button">
-          <span id="bLists" class="badge on">Чёрный</span>
-          <div class="t">Списки сайтов</div>
-          <div id="sLists" class="s">*.ru, *.su, donationalerts</div>
-        </button>
-        <button class="mod-tile" data-jump="modules:awg" type="button">
-          <span id="bAwg" class="badge on">Вкл</span>
-          <div class="t">AmneziaWG + DoH</div>
-          <div id="sAwg" class="s">Supercell DNS</div>
-        </button>
-        <button class="mod-tile" data-jump="modules:ai" type="button">
-          <span id="bAi" class="badge on">Вкл</span>
-          <div class="t">ИИ (Smart DNS)</div>
-          <div id="sAi" class="s">Авто-подбор</div>
-        </button>
-        <button class="mod-tile" data-jump="modules:dpi" type="button">
-          <span id="bDpi" class="badge">Выкл</span>
-          <div class="t">YouTube / Discord</div>
-          <div id="sDpi" class="s">ciadpi: auto_chain</div>
-        </button>
-        <button class="mod-tile" data-jump="modules:tg" type="button">
-          <span id="bTg" class="badge">Выкл</span>
-          <div class="t">Telegram WS</div>
-          <div id="sTg" class="s">127.0.0.1:1443</div>
-        </button>
-        <button class="mod-tile" data-jump="tools:log" type="button">
-          <span class="badge">Лог</span>
-          <div class="t">Лог маршрутов</div>
-          <div class="s">Домены и ответы</div>
-        </button>
-      </div>
-
       <div id="probeCard" class="card" style="display:none">
         <div class="ctitle">Проверка связи</div>
         <pre id="probeOut" class="mono"></pre>
       </div>
       <div id="errCard" class="card" style="display:none"><div id="errText" class="err"></div></div>
+
+      <div class="section-lbl">Активные модули</div>
+      <div class="mod-list">
+        <button class="mod-row" data-jump="modules:lists" type="button">
+          <div class="meta">
+            <div class="t">Чёрный / белый список</div>
+            <div id="sLists" class="s">Чёрный список (*.ru)</div>
+          </div>
+          <span id="bLists" class="badge on">Чёрный</span>
+        </button>
+        <button class="mod-row" data-jump="modules:awg" type="button">
+          <div class="meta">
+            <div class="t">AmneziaWG + DoH</div>
+            <div id="sAwg" class="s">AmneziaWG + DoH DNS</div>
+          </div>
+          <span id="bAwg" class="badge on">Готов</span>
+        </button>
+        <button class="mod-row" data-jump="modules:ai" type="button">
+          <div class="meta">
+            <div class="t">ИИ (ChatGPT / Claude / Gemini)</div>
+            <div id="sAi" class="s">Умный DNS (GeoHide / DoH)</div>
+          </div>
+          <span id="bAi" class="badge on">Готов</span>
+        </button>
+        <button class="mod-row" data-jump="modules:dpi" type="button">
+          <div class="meta">
+            <div class="t">YouTube и Discord (ciadpi)</div>
+            <div id="sDpi" class="s">Быстрее VPN; если тормозит — AWG</div>
+          </div>
+          <span id="bDpi" class="badge">Выкл</span>
+        </button>
+        <button class="mod-row" data-jump="modules:tg" type="button">
+          <div class="meta">
+            <div class="t">Telegram (tg-ws-proxy)</div>
+            <div id="sTg" class="s">WS + Cloudflare Workers</div>
+          </div>
+          <span id="bTg" class="badge">Выкл</span>
+        </button>
+      </div>
     </section>
 
     <!-- MODULES -->
@@ -324,6 +363,16 @@ pre.mono{
         <div id="sw-awg_check_loc"></div>
         <div id="sw-bypass_lan"></div>
         <div class="card">
+          <div class="row-bw">
+            <div class="ctitle">Профили (<span id="profCount">0</span>)</div>
+            <div class="row">
+              <button id="btnBaseAwg" class="opill" type="button">Базовый ZIP</button>
+              <button id="btnImportProf" class="pill primary" type="button">Импорт</button>
+            </div>
+          </div>
+          <div id="profList" style="display:flex;flex-direction:column;gap:6px"></div>
+        </div>
+        <div class="card">
           <div class="ctitle">Внешний SOCKS5</div>
           <input id="in-ext_socks_addr" type="text" placeholder="127.0.0.1:1819">
           <div class="row">
@@ -332,13 +381,6 @@ pre.mono{
             <button class="chip" data-ext="awg" type="button">Вместо AWG</button>
             <button class="pill primary" data-save="1" type="button">Сохранить</button>
           </div>
-        </div>
-        <div class="card">
-          <div class="row-bw">
-            <div class="ctitle">Профили</div>
-            <button id="btnImportProf" class="opill" type="button">Импорт .conf</button>
-          </div>
-          <div id="profList" style="display:flex;flex-direction:column;gap:6px"></div>
         </div>
         <div class="card">
           <div class="ctitle">Добавить / изменить</div>
@@ -457,7 +499,10 @@ pre.mono{
           <button class="chip" data-wd="google" type="button">Google</button>
           <label class="check-row"><input id="chkV6" type="checkbox">IPv6</label>
         </div>
-        <button id="btnGenWarp" class="pill primary" type="button">Сгенерировать</button>
+        <div class="row">
+          <button id="btnGenWarp" class="pill primary" type="button">Сгенерировать</button>
+          <button id="btnBaseAwg2" class="opill" type="button">Базовый ZIP</button>
+        </div>
         <pre id="warpOut" class="mono" style="display:none"></pre>
       </div>
 
@@ -481,7 +526,7 @@ pre.mono{
           <div class="ctitle">Bypass Tunnel · Rust Beta</div>
           <span class="badge on">v1.5.0-rust</span>
         </div>
-        <div class="hint">Логика приложения, профили, policy JSON и игра «Трубы» написаны на Rust (JNI + zero-AndroidX оболочка). Сетевое ядро: общее core.aar (Go). Ставится отдельно от основной версии.</div>
+        <div class="hint">Логика приложения, хранилище профилей, policy JSON и игра «Трубы» написаны на Rust (JNI + zero-AndroidX оболочка). Сетевое ядро: общее core.aar (Go). Ставится рядом с основной версией.</div>
         <div class="row">
           <button id="btnFruit" class="pill primary" type="button">Fruit Ninja</button>
           <button class="opill" data-url="https://github.com/Korsany/bypass-tunnel" type="button">GitHub</button>
@@ -506,10 +551,22 @@ pre.mono{
   </main>
 
   <nav class="bnav">
-    <button class="active" data-page="home" type="button"><span class="ind"></span>Главная</button>
-    <button data-page="modules" type="button"><span class="ind"></span>Модули</button>
-    <button data-page="tools" type="button"><span class="ind"></span>Инструм.</button>
-    <button data-page="more" type="button"><span class="ind"></span>Ещё</button>
+    <button class="active" data-page="home" type="button">
+      <span class="cap"><svg viewBox="0 0 24 24"><path d="M10,20v-6h4v6h5v-8h3L12,3 2,12h3v8z"/></svg></span>
+      <span>Главная</span>
+    </button>
+    <button data-page="modules" type="button">
+      <span class="cap"><svg viewBox="0 0 24 24"><path d="M17.65,6.35A7.95,7.95 0,0 0,12 4c-4.42,0 -7.99,3.58 -7.99,8s3.57,8 7.99,8c3.73,0 6.84,-2.55 7.73,-6h-2.08A5.99,5.99 0,0 1,12 18c-3.31,0 -6,-2.69 -6,-6s2.69,-6 6,-6c1.66,0 3.14,0.69 4.22,1.78L13,11h7V4l-2.35,2.35z"/></svg></span>
+      <span>Модули</span>
+    </button>
+    <button data-page="tools" type="button">
+      <span class="cap"><svg viewBox="0 0 24 24"><path d="M3,17v2h6v-2H3zM3,5v2h10V5H3zM13,21v-2h8v-2h-8v-2h-2v6h2zM7,9v2H3v2h4v2h2V9H7zM21,13v-2H11v2h10zM15,9h2V7h4V5h-4V3h-2v6z"/></svg></span>
+      <span>Инструменты</span>
+    </button>
+    <button data-page="more" type="button">
+      <span class="cap"><svg viewBox="0 0 24 24"><path d="M4,4h7v7H4V4zm9,0h7v7h-7V4zM4,13h7v7H4v-7zm9,0h7v7h-7v-7z"/></svg></span>
+      <span>Ещё</span>
+    </button>
   </nav>
 </div>
 
@@ -562,8 +619,11 @@ window.__reply = (id, res) => {
 };
 window.__push = (kind, data) => {
   if (kind === "vpn" && data) applyVpn(data);
-  if (kind === "imported" && data) { applySnap(data); toast("Профиль импортирован"); }
-  if (kind === "error" && data) { toast(data.message || "Ошибка"); }
+  if (kind === "imported" && data) {
+    applySnap(data);
+    toast(data.imported_count > 1 ? `Импортировано профилей: ${data.imported_count}` : "Профиль импортирован");
+  }
+  if (kind === "error" && data) toast(data.message || "Ошибка");
 };
 
 let S = { settings: {}, profiles: [], vpn: { running: false }, warpType: "awg2", warpDns: "1111", updUrl: "", updAvail: false };
@@ -604,6 +664,16 @@ const chkKeys = ["ai_svc_chatgpt","ai_svc_claude","ai_svc_gemini","ai_svc_others
 
 function modeLabel(m) { return m === "awg_all" ? "AWG All" : m === "dpi_only" ? "DPI Only" : "Smart"; }
 
+function willLaunchText(s) {
+  const parts = [];
+  if (s.enable_awg) parts.push("VPN");
+  if (s.enable_ai) parts.push("ИИ");
+  if (s.enable_doh) parts.push("DoH");
+  if (s.enable_dpi) parts.push("ciadpi");
+  if (s.enable_tgws) parts.push("TG");
+  return parts.length ? `Будет запущено: ${parts.join(" + ")}` : "Включи хотя бы один модуль";
+}
+
 function switchPage(name) {
   $$(".page").forEach(p => p.classList.toggle("active", p.id === `page-${name}`));
   $$(".bnav button").forEach(b => b.classList.toggle("active", b.dataset.page === name));
@@ -621,7 +691,6 @@ $$("[data-jump]").forEach(el => el.onclick = () => {
   const [p, m] = el.dataset.jump.split(":");
   switchPage(p);
   if (p === "modules" && m) switchMtab(m);
-  if (p === "tools" && m === "log") refreshLog();
 });
 
 function renderSettings() {
@@ -636,21 +705,26 @@ function renderSettings() {
   $$("[data-filter]").forEach(c => c.classList.toggle("on", c.dataset.filter === (s.filter_mode || "blacklist")));
 
   $("#hMode").textContent = modeLabel(s.routing_mode);
-  $("#homeProf").textContent = s.selected_profile || "Авто (WARP)";
-  $("#homeProfSub").textContent = `Профилей: ${(S.profiles || []).length} · Rust store`;
+  if (!S.vpn.running && !S.vpn.connecting && !S.vpn.error) {
+    $("#hDetail").textContent = willLaunchText(s);
+  }
+  const cleanName = (s.selected_profile || "").replace(/\.conf$/i, "");
+  $("#homeProf").textContent = cleanName || ((S.profiles || []).length ? S.profiles[0].name.replace(/\.conf$/i, "") : "Нет профилей");
+  $("#homeProfBtn").textContent = s.awg_auto_select ? "Авто" : "Сменить";
+  $("#profCount").textContent = (S.profiles || []).length;
 
   const wl = s.filter_mode === "whitelist";
   $("#bLists").textContent = wl ? "Белый" : "Чёрный";
-  $("#sLists").textContent = wl ? (s.whitelist_domains || "пусто") : (s.blacklist_domains || "*.ru");
+  $("#sLists").textContent = wl ? (s.whitelist_domains || "Только выбранные сайты") : "Чёрный список (*.ru)";
   const awgOn = !!(s.enable_awg || s.enable_doh);
-  $("#bAwg").textContent = awgOn ? "Вкл" : "Выкл"; $("#bAwg").classList.toggle("on", awgOn);
-  $("#sAwg").textContent = s.enable_supercell_dns ? "Supercell DNS" : "DoH";
-  $("#bAi").textContent = s.enable_ai ? "Вкл" : "Выкл"; $("#bAi").classList.toggle("on", !!s.enable_ai);
-  $("#sAi").textContent = S.vpn.ai_dns || (s.ai_dns_mode === "manual" ? s.ai_dns_provider : "авто");
+  $("#bAwg").textContent = awgOn ? "Готов" : "Выкл"; $("#bAwg").classList.toggle("on", awgOn);
+  $("#sAwg").textContent = s.enable_supercell_dns ? "AmneziaWG + DoH DNS" : "AmneziaWG + DoH";
+  $("#bAi").textContent = s.enable_ai ? "Готов" : "Выкл"; $("#bAi").classList.toggle("on", !!s.enable_ai);
+  $("#sAi").textContent = S.vpn.ai_dns ? `Умный DNS: ${S.vpn.ai_dns}` : "Умный DNS (GeoHide / DoH)";
   $("#bDpi").textContent = s.enable_dpi ? "Вкл" : "Выкл"; $("#bDpi").classList.toggle("on", !!s.enable_dpi);
-  $("#sDpi").textContent = `ciadpi: ${S.vpn.dpi_preset || s.dpi_preset_or_args || "auto_chain"}`;
+  $("#sDpi").textContent = s.enable_dpi ? `Стратегия: ${S.vpn.dpi_preset || s.dpi_preset_or_args || "auto_chain"}` : "Быстрее VPN; если тормозит — AWG";
   $("#bTg").textContent = s.enable_tgws ? "Вкл" : "Выкл"; $("#bTg").classList.toggle("on", !!s.enable_tgws);
-  $("#sTg").textContent = s.tgws_addr || "127.0.0.1:1443";
+  $("#sTg").textContent = s.enable_tgws ? (s.tgws_addr || "127.0.0.1:1443") : "WS + Cloudflare Workers";
 }
 
 function renderProfiles() {
@@ -658,12 +732,12 @@ function renderProfiles() {
   $("#profList").innerHTML = (S.profiles || []).map(p => `
     <div class="item ${p.name === sel ? "sel" : ""}">
       <div class="grow">
-        <div class="t">${esc(p.name)}</div>
+        <div class="t">${esc(p.name.replace(/\.conf$/i, ""))}</div>
         <div class="s">${esc(p.endpoint || "")} · AWG ${esc(p.awg_version)}</div>
       </div>
       <button class="pill ${p.name === sel ? "primary" : ""}" data-psel="${esc(p.name)}" type="button">${p.name === sel ? "✓" : "Выбр."}</button>
       <button class="pill danger" data-pdel="${esc(p.name)}" type="button">×</button>
-    </div>`).join("") || `<div class="hint">Нет профилей — создай WARP или импортируй .conf.</div>`;
+    </div>`).join("") || `<div class="hint">Нет профилей — нажми «Базовый ZIP» или «Импорт».</div>`;
   $$("[data-psel]").forEach(b => b.onclick = async () => { applySnap(await call("select_profile", { name: b.dataset.psel })); toast("Профиль выбран"); });
   $$("[data-pdel]").forEach(b => b.onclick = async () => { applySnap(await call("delete_profile", { name: b.dataset.pdel })); toast("Удалено"); });
 }
@@ -689,10 +763,10 @@ function applyVpn(v) {
   const conn = !!v.connecting;
   $("#hDot").classList.toggle("on", on);
   $("#hStatus").textContent = conn ? "Подключение…" : (on ? "Подключено" : "Отключено");
-  $("#btnPower").textContent = conn ? "Отмена" : (on ? "Отключить" : "Подключить");
+  $("#btnPower").textContent = conn ? "Отмена" : (on ? "Выключить" : "Включить");
   $("#hDetail").textContent = on
     ? `${v.label || "туннель"}${v.endpoint ? " · " + v.endpoint : ""}`
-    : (v.error || "Ядро Rust Beta · нажмите «Подключить»");
+    : (v.error || willLaunchText(S.settings || {}));
   if (on && (v.tx_bytes || v.rx_bytes)) {
     $("#hStats").style.display = "block";
     $("#hStats").textContent = `↑ ${fmtBytes(v.tx_bytes)}   ↓ ${fmtBytes(v.rx_bytes)}`;
@@ -775,6 +849,7 @@ $("#hMode").onclick = () => {
   S.settings.routing_mode = order[(order.indexOf(S.settings.routing_mode || "smart") + 1) % order.length];
   saveSettings();
 };
+$("#profCard").onclick = () => { switchPage("modules"); switchMtab("awg"); };
 $("#btnMenu").onclick = () => switchPage("more");
 $("#btnVer").onclick = () => { $("#updModal").classList.add("show"); checkUpdate(); };
 $("#btnUpdClose").onclick = () => $("#updModal").classList.remove("show");
@@ -794,11 +869,20 @@ $$("[data-url]").forEach(b => b.onclick = () => call("open_url", { url: b.datase
 
 $("#btnImportQuick").onclick = () => call("pick_conf");
 $("#btnImportProf").onclick = () => call("pick_conf");
+const doBase = async () => {
+  try {
+    const r = await call("import_base_awg");
+    if (r.snapshot) applySnap(r.snapshot);
+    toast(`Загружено профилей: ${r.count || 0}`);
+  } catch (e) { toast(e.message); }
+};
+$("#btnBaseAwg").onclick = doBase;
+$("#btnBaseAwg2").onclick = doBase;
 $("#btnSaveProf").onclick = async () => {
   try { applySnap(await call("save_profile", { name: $("#edName").value, content: $("#edConf").value })); toast("Профиль сохранён"); }
   catch (e) { toast(e.message); }
 };
-const doWarp = async () => {
+$("#btnGenWarp").onclick = async () => {
   const o = $("#warpOut"); o.style.display = "block"; o.textContent = "Генерирую WARP…";
   try {
     const r = await call("generate_warp", { type: S.warpType, dns: S.warpDns, ipv6: $("#chkV6").checked });
@@ -807,8 +891,6 @@ const doWarp = async () => {
     toast(`WARP создан: ${r.name || ""}`);
   } catch (e) { o.textContent = e.message; toast(e.message); }
 };
-$("#btnGenWarp").onclick = doWarp;
-$("#btnWarpQuick").onclick = doWarp;
 
 $("#btnProbeQuick").onclick = async () => {
   $("#probeCard").style.display = "flex"; $("#probeOut").textContent = "Проверяю…";

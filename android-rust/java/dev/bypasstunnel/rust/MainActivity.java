@@ -58,6 +58,7 @@ public class MainActivity extends Activity {
         getWindow().setNavigationBarColor(Color.parseColor("#1E1E1E"));
 
         RustCore.nativeInit(getFilesDir().getAbsolutePath());
+        RustVpnService.ensureBaseProfiles(this);
 
         if (Build.VERSION.SDK_INT >= 33) {
             try {
@@ -130,20 +131,36 @@ public class MainActivity extends Activity {
             Uri uri = data.getData();
             bg.execute(() -> {
                 try {
-                    String content = readUri(uri);
-                    String name = uri.getLastPathSegment();
-                    if (name == null || name.isEmpty()) name = "imported.conf";
-                    int slash = name.lastIndexOf('/');
-                    if (slash >= 0) name = name.substring(slash + 1);
-                    JSONObject args = new JSONObject();
-                    args.put("name", name);
-                    args.put("content", content);
-                    String out = RustCore.nativeHandleCmd("save_profile", args.toString());
-                    JSONObject resp = new JSONObject(out);
-                    if (resp.optBoolean("ok", false)) {
-                        push("imported", resp.optJSONObject("data").toString());
+                    String name = queryDisplayName(uri);
+                    byte[] raw = readUriBytes(uri);
+                    boolean isZip = name.toLowerCase(java.util.Locale.ROOT).endsWith(".zip")
+                        || (raw.length >= 2 && raw[0] == 'P' && raw[1] == 'K');
+                    if (isZip) {
+                        int count = RustVpnService.importZipStream(new java.io.ByteArrayInputStream(raw), false);
+                        if (count == 0) {
+                            push("error", new JSONObject().put("message", "В архиве не найдено валидных .conf").toString());
+                            return;
+                        }
+                        JSONObject snap = new JSONObject(RustCore.nativeHandleCmd("get_state", "{}"));
+                        if (snap.optBoolean("ok", false)) {
+                            JSONObject d = snap.optJSONObject("data");
+                            d.put("imported_count", count);
+                            push("imported", d.toString());
+                        }
                     } else {
-                        push("error", new JSONObject().put("message", resp.optString("error", "Ошибка")).toString());
+                        String content = new String(raw, StandardCharsets.UTF_8);
+                        JSONObject args = new JSONObject();
+                        args.put("name", name.endsWith(".conf") ? name : name + ".conf");
+                        args.put("content", content);
+                        String out = RustCore.nativeHandleCmd("save_profile", args.toString());
+                        JSONObject resp = new JSONObject(out);
+                        if (resp.optBoolean("ok", false)) {
+                            JSONObject d = resp.optJSONObject("data");
+                            d.put("imported_count", 1);
+                            push("imported", d.toString());
+                        } else {
+                            push("error", new JSONObject().put("message", resp.optString("error", "Ошибка")).toString());
+                        }
                     }
                 } catch (Throwable e) {
                     try { push("error", new JSONObject().put("message", String.valueOf(e.getMessage())).toString()); }
@@ -153,13 +170,29 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String readUri(Uri uri) throws Exception {
+    private String queryDisplayName(Uri uri) {
+        try (android.database.Cursor c = getContentResolver().query(uri, null, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0) {
+                    String n = c.getString(idx);
+                    if (n != null && !n.trim().isEmpty()) return n.trim();
+                }
+            }
+        } catch (Throwable ignored) {}
+        String seg = uri.getLastPathSegment();
+        if (seg == null || seg.isEmpty()) return "imported.conf";
+        int slash = Math.max(seg.lastIndexOf('/'), seg.lastIndexOf(':'));
+        return slash >= 0 ? seg.substring(slash + 1) : seg;
+    }
+
+    private byte[] readUriBytes(Uri uri) throws Exception {
         try (InputStream is = getContentResolver().openInputStream(uri);
              ByteArrayOutputStream os = new ByteArrayOutputStream()) {
             byte[] buf = new byte[4096];
             int n;
             while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
-            return new String(os.toByteArray(), StandardCharsets.UTF_8);
+            return os.toByteArray();
         }
     }
 
@@ -226,6 +259,17 @@ public class MainActivity extends Activity {
                             });
                             reply(id, okJson(new JSONObject().put("opened", true)));
                             return;
+                        case "import_base_awg": {
+                            int count;
+                            try (InputStream is = getAssets().open("awg-configs-base.zip")) {
+                                count = RustVpnService.importZipStream(is, true);
+                            }
+                            JSONObject snap = new JSONObject(RustCore.nativeHandleCmd("get_state", "{}"));
+                            JSONObject out = new JSONObject().put("count", count);
+                            if (snap.optBoolean("ok", false)) out.put("snapshot", snap.optJSONObject("data"));
+                            reply(id, okJson(out));
+                            return;
+                        }
                         case "open_url": {
                             String url = args.optString("url", "");
                             if (!url.isEmpty()) {

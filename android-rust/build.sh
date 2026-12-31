@@ -34,6 +34,7 @@ cp -f "$AR/res/values/"*.xml "$WORK/res/values/"
 cp -f "$ROOT/android/app/src/main/res/drawable/ic_launcher_"*.xml "$WORK/res/drawable/"
 cp -f "$ROOT/android/app/src/main/res/mipmap-anydpi/ic_launcher"*.xml "$WORK/res/mipmap-anydpi/"
 cp -f "$ROOT/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher"*.xml "$WORK/res/mipmap-anydpi-v26/"
+cp -f "$ROOT/android/app/src/main/assets/awg-configs-base.zip" "$WORK/assets/"
 cp -rf "$ROOT/android/app/src/main/assets/game" "$WORK/assets/"
 
 mkdir -p "$WORK/compiled" "$WORK/gen"

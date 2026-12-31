@@ -167,28 +167,74 @@ public class RustVpnService extends VpnService {
             String label = routingMode;
             String ep = "";
             if (s.optBoolean("enable_awg", true)) {
+                ensureBaseProfiles(this);
+                JSONObject listResp = new JSONObject(RustCore.nativeHandleCmd("list_profiles", "{}"));
+                JSONArray profs = listResp.optBoolean("ok", false)
+                    ? listResp.optJSONObject("data").optJSONArray("profiles")
+                    : new JSONArray();
                 String selName = s.optString("selected_profile", "");
-                String conf = selName.isEmpty() ? "" : RustCore.nativeGetProfileConf(selName);
-                if (conf.isEmpty()) {
-                    String raw = Core.generateWarpConfigJSON("awg2", "1111", false, protector);
-                    JSONObject w = new JSONObject(raw);
-                    conf = w.optString("config", w.optString("conf", ""));
-                    selName = w.optString("name", "warp_awg2_1111.conf");
-                    if (!conf.isEmpty()) {
-                        RustCore.nativeSaveProfile(selName, conf);
+                boolean autoSel = s.optBoolean("awg_auto_select", true);
+
+                java.util.List<String> candidates = new java.util.ArrayList<>();
+                if (!selName.isEmpty()) candidates.add(selName);
+                if (profs != null) {
+                    for (int i = 0; i < profs.length(); i++) {
+                        String n = profs.getJSONObject(i).optString("name", "");
+                        if (!n.isEmpty() && !candidates.contains(n) && (autoSel || selName.isEmpty())) {
+                            candidates.add(n);
+                        }
                     }
                 }
-                if (conf.isEmpty()) throw new RuntimeException("Не удалось получить профиль AmneziaWG");
 
-                JSONObject meta = new JSONObject(Core.parseAwgConfigJSON(selName, conf));
-                String rawEp = meta.optString("endpoint", "");
-                mtu = meta.optInt("mtu", 1280);
-                if (mtu < 1200 || mtu > 1500) mtu = 1280;
-                ep = rawEp;
-                try { ep = Core.resolveEndpoint(rawEp); } catch (Throwable ignored) {}
-                Core.startAWGNetstack(selName, conf, ep, protector);
-                if (!Core.isRunning()) throw new RuntimeException("AWG не запустился");
-                label = selName.replace(".conf", "");
+                Throwable lastErr = null;
+                boolean awgOk = false;
+                for (String cand : candidates) {
+                    if (myGen != gen) break;
+                    try {
+                        String conf = RustCore.nativeGetProfileConf(cand);
+                        if (conf == null || conf.isEmpty()) continue;
+                        JSONObject meta = new JSONObject(Core.parseAwgConfigJSON(cand, conf));
+                        String rawEp = meta.optString("endpoint", "");
+                        int candMtu = meta.optInt("mtu", 1280);
+                        if (candMtu < 1200 || candMtu > 1500) candMtu = 1280;
+                        String candEp = rawEp;
+                        try { candEp = Core.resolveEndpoint(rawEp); } catch (Throwable ignored) {}
+                        Core.startAWGNetstack(cand, conf, candEp, protector);
+                        if (!Core.isRunning()) throw new RuntimeException("AWG не запустился: " + cand);
+                        mtu = candMtu;
+                        ep = candEp;
+                        label = cand.replace(".conf", "");
+                        selName = cand;
+                        RustCore.nativeHandleCmd("select_profile", new JSONObject().put("name", cand).toString());
+                        awgOk = true;
+                        break;
+                    } catch (Throwable e) {
+                        lastErr = e;
+                        if (!autoSel) throw e;
+                    }
+                }
+
+                if (!awgOk && candidates.isEmpty()) {
+                    String raw = Core.generateWarpConfigJSON("awg2", "1111", false, protector);
+                    JSONObject w = new JSONObject(raw);
+                    String conf = w.optString("config", w.optString("conf", ""));
+                    selName = w.optString("name", "warp_awg2_1111.conf");
+                    if (conf.isEmpty()) throw new RuntimeException("Нет профилей AmneziaWG");
+                    RustCore.nativeSaveProfile(selName, conf);
+                    JSONObject meta = new JSONObject(Core.parseAwgConfigJSON(selName, conf));
+                    String rawEp = meta.optString("endpoint", "");
+                    mtu = meta.optInt("mtu", 1280);
+                    if (mtu < 1200 || mtu > 1500) mtu = 1280;
+                    ep = rawEp;
+                    try { ep = Core.resolveEndpoint(rawEp); } catch (Throwable ignored) {}
+                    Core.startAWGNetstack(selName, conf, ep, protector);
+                    if (!Core.isRunning()) throw new RuntimeException("AWG не запустился");
+                    label = selName.replace(".conf", "");
+                    awgOk = true;
+                }
+                if (!awgOk) {
+                    throw lastErr != null ? lastErr : new RuntimeException("Не удалось подключить AmneziaWG");
+                }
             }
 
             if (myGen != gen) {
@@ -307,5 +353,47 @@ public class RustVpnService extends VpnService {
         sec = sb.toString();
         p.edit().putString("tg_secret", sec).apply();
         return sec;
+    }
+
+    public static int importZipStream(java.io.InputStream raw, boolean filterStandardDns) {
+        int count = 0;
+        try (java.util.zip.ZipInputStream zis = new java.util.zip.ZipInputStream(new java.io.BufferedInputStream(raw))) {
+            java.util.zip.ZipEntry entry;
+            byte[] buf = new byte[4096];
+            while ((entry = zis.getNextEntry()) != null) {
+                if (entry.isDirectory()) continue;
+                String name = entry.getName();
+                int slash = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
+                if (slash >= 0) name = name.substring(slash + 1);
+                if (!name.toLowerCase(java.util.Locale.ROOT).endsWith(".conf")) continue;
+                if (filterStandardDns) {
+                    String lower = name.toLowerCase(java.util.Locale.ROOT);
+                    if (!lower.contains("_1111") && !lower.contains("_8888")) continue;
+                }
+                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                int n;
+                while ((n = zis.read(buf)) > 0) out.write(buf, 0, n);
+                String text = new String(out.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+                if (!text.contains("[Interface]") || !text.contains("[Peer]")) continue;
+                String saved = RustCore.nativeSaveProfile(name, text);
+                if (saved != null && !saved.isEmpty()) count++;
+            }
+        } catch (Throwable ignored) {}
+        return count;
+    }
+
+    public static int ensureBaseProfiles(android.content.Context ctx) {
+        try {
+            JSONObject resp = new JSONObject(RustCore.nativeHandleCmd("list_profiles", "{}"));
+            JSONArray arr = resp.optBoolean("ok", false)
+                ? resp.optJSONObject("data").optJSONArray("profiles")
+                : null;
+            if (arr != null && arr.length() > 0) return 0;
+            try (java.io.InputStream is = ctx.getAssets().open("awg-configs-base.zip")) {
+                return importZipStream(is, true);
+            }
+        } catch (Throwable ignored) {
+            return 0;
+        }
     }
 }
