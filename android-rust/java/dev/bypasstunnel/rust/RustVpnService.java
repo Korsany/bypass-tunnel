@@ -311,8 +311,7 @@ public class RustVpnService extends VpnService {
             if (s.optBoolean("enable_doh", true)) {
                 try {
                     String eps = s.optString("doh_endpoints", "");
-                    upstreamDns = Core.startDoH("127.0.0.1:5335", eps, protector);
-                    if (upstreamDns == null || upstreamDns.isEmpty()) upstreamDns = "127.0.0.1:5335";
+                    Core.startDoH("127.0.0.1:5335", eps, protector);
                 } catch (Throwable ignored) {}
             }
 
