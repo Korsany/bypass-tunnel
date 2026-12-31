@@ -36,7 +36,9 @@ public class MainActivity extends Activity {
     private static final int REQ_VPN = 101;
     private static final int REQ_PICK_CONF = 102;
     private static final int REQ_NOTIF = 103;
+    private static final int REQ_EXPORT_LOG = 104;
     private static final String APP_VER = "1.5.0";
+    private volatile String pendingLogText = "";
 
     private WebView webView;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -162,6 +164,18 @@ public class MainActivity extends Activity {
                             push("error", new JSONObject().put("message", resp.optString("error", "Ошибка")).toString());
                         }
                     }
+                } catch (Throwable e) {
+                    try { push("error", new JSONObject().put("message", String.valueOf(e.getMessage())).toString()); }
+                    catch (Throwable ignored) {}
+                }
+            });
+        } else if (req == REQ_EXPORT_LOG && res == RESULT_OK && data != null && data.getData() != null) {
+            final Uri uri = data.getData();
+            final String text = pendingLogText;
+            bg.execute(() -> {
+                try (java.io.OutputStream os = getContentResolver().openOutputStream(uri)) {
+                    if (os != null) os.write(text.getBytes(StandardCharsets.UTF_8));
+                    push("exported", new JSONObject().put("message", "Лог сохранён").toString());
                 } catch (Throwable e) {
                     try { push("error", new JSONObject().put("message", String.valueOf(e.getMessage())).toString()); }
                     catch (Throwable ignored) {}
@@ -397,6 +411,20 @@ public class MainActivity extends Activity {
                             Core.clearFlowLog();
                             reply(id, okJson(new JSONObject().put("cleared", true)));
                             return;
+                        case "export_log": {
+                            pendingLogText = args.optString("text", "");
+                            String ts = new java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(new java.util.Date());
+                            String fname = "bypass-tunnel-log-" + ts + ".txt";
+                            main.post(() -> {
+                                Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                                    .addCategory(Intent.CATEGORY_OPENABLE)
+                                    .setType("text/plain")
+                                    .putExtra(Intent.EXTRA_TITLE, fname);
+                                startActivityForResult(i, REQ_EXPORT_LOG);
+                            });
+                            reply(id, okJson(new JSONObject().put("opened", true)));
+                            return;
+                        }
                         case "check_update": {
                             URL url = new URL("https://api.github.com/repos/Korsany/bypass-tunnel/releases/latest");
                             HttpURLConnection c = (HttpURLConnection) url.openConnection();

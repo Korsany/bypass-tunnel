@@ -34,87 +34,87 @@ button,input,textarea{font:inherit;color:inherit}
 /* Top header — clean, no redundant menu button */
 .topbar{
   display:flex;align-items:center;gap:10px;
-  padding:14px 18px 10px;flex:none;background:var(--surface);
+  padding:12px 18px 8px;flex:none;background:var(--surface);
 }
-.topbar-title{flex:1;min-width:0;font-size:24px;font-weight:700;letter-spacing:-.25px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.topbar-title{flex:1;min-width:0;font-size:22px;font-weight:700;letter-spacing:-.2px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ver-pill{
-  height:36px;padding:0 14px;border-radius:18px;flex:none;
-  background:#222222;border:1px solid #303030;
-  color:var(--text);font-size:12px;font-weight:700;
+  height:32px;padding:0 12px;border-radius:16px;flex:none;
+  background:#222222;border:1px solid #2e2e2e;
+  color:var(--text);font-size:11.5px;font-weight:700;
   display:inline-flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap;
 }
 .ver-pill.upd{background:var(--light);border-color:var(--light);color:var(--ink)}
 .ver-pill .dot{width:6px;height:6px;border-radius:3px;background:var(--ok-dot);display:none}
 .ver-pill.upd .dot{display:inline-block}
 
-.content{flex:1;overflow-y:auto;padding:4px 18px 20px;display:flex;flex-direction:column;gap:12px;-webkit-overflow-scrolling:touch}
-.page{display:none;flex-direction:column;gap:12px}
+.content{flex:1;overflow-y:auto;padding:4px 16px 18px;display:flex;flex-direction:column;gap:10px;-webkit-overflow-scrolling:touch}
+.page{display:none;flex-direction:column;gap:10px}
 .page.active{display:flex}
 
 .toast{
-  position:fixed;left:18px;right:18px;bottom:84px;z-index:80;
+  position:fixed;left:16px;right:16px;bottom:76px;z-index:80;
   background:var(--elevated);border:1px solid var(--border);color:var(--text);
-  padding:11px 14px;border-radius:14px;font-size:13px;display:none;text-align:center;
+  padding:10px 14px;border-radius:12px;font-size:12.5px;display:none;text-align:center;
 }
 .toast.show{display:block}
 
 /* Light matte Hero card */
 .hero{
-  background:var(--light);border-radius:24px;padding:22px 20px 20px;
-  display:flex;flex-direction:column;gap:10px;
+  background:var(--light);border-radius:22px;padding:18px 18px 16px;
+  display:flex;flex-direction:column;gap:8px;
 }
-.hero-top{display:flex;align-items:center;gap:10px}
-.hdot{width:10px;height:10px;border-radius:5px;background:var(--off-dot);flex:none}
+.hero-top{display:flex;align-items:center;gap:9px}
+.hdot{width:9px;height:9px;border-radius:5px;background:var(--off-dot);flex:none}
 .hdot.on{background:var(--ok-dot)}
-.hstatus{flex:1;font-size:23px;font-weight:700;color:var(--ink);letter-spacing:-.2px}
+.hstatus{flex:1;font-size:21px;font-weight:700;color:var(--ink);letter-spacing:-.2px}
 .hmode{
-  height:30px;padding:0 14px;border-radius:15px;border:none;
-  background:var(--ink);color:var(--text);font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;
+  height:26px;padding:0 12px;border-radius:13px;border:none;
+  background:var(--ink);color:var(--text);font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap;
 }
-.hdetail{font-size:13.5px;color:var(--light-muted);line-height:1.35;word-break:break-word}
-.hstats{font-size:12px;color:var(--light-muted);font-family:ui-monospace,monospace}
+.hdetail{font-size:12.5px;color:var(--light-muted);line-height:1.35;word-break:break-word}
+.hstats{font-size:11.5px;color:var(--light-muted);font-family:ui-monospace,monospace}
 .hbtn{
-  width:100%;height:52px;border-radius:16px;border:none;margin-top:6px;
-  background:var(--ink);color:var(--text);font-size:15.5px;font-weight:700;cursor:pointer;
+  width:100%;height:48px;border-radius:14px;border:none;margin-top:6px;
+  background:var(--ink);color:var(--text);font-size:14.5px;font-weight:700;cursor:pointer;
 }
 .hbtn:disabled{opacity:.55}
 
 /* Home profile card + 2 equal quick buttons */
 .prof-card{
-  background:var(--card);border-radius:20px;padding:16px 18px;
+  background:var(--card);border-radius:16px;padding:13px 16px;
   display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;
 }
-.prof-k{font-size:12px;color:var(--text2)}
-.prof-v{font-size:16px;font-weight:700;color:var(--text);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prof-k{font-size:11.5px;color:var(--text2)}
+.prof-v{font-size:15px;font-weight:700;color:var(--text);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .prof-chip{
-  height:32px;padding:0 14px;border-radius:16px;border:none;flex:none;
-  background:var(--light);color:var(--ink);font-size:12.5px;font-weight:700;cursor:pointer;
+  height:26px;padding:0 11px;border-radius:13px;border:none;flex:none;
+  background:var(--light);color:var(--ink);font-size:11px;font-weight:700;cursor:pointer;
 }
 
-.quick-2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.quick-2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .quick-btn{
-  height:48px;border-radius:16px;border:1px solid var(--divider);
-  background:var(--card);color:var(--text);font-size:14.5px;font-weight:600;
+  height:44px;border-radius:14px;border:1px solid #262626;
+  background:#1a1a1a;color:var(--text);font-size:13.5px;font-weight:600;
   display:flex;align-items:center;justify-content:center;cursor:pointer;
 }
 .quick-btn:active{background:var(--elevated)}
 
 /* Section label & full-width module rows (Home) */
-.section-lbl{color:var(--text2);font-size:13px;font-weight:500;margin-top:6px;padding-left:2px}
-.mod-list{display:flex;flex-direction:column;gap:10px}
+.section-lbl{color:var(--text2);font-size:12px;font-weight:500;margin-top:4px;padding-left:2px}
+.mod-list{display:flex;flex-direction:column;gap:8px}
 .mod-row{
-  width:100%;background:var(--card);border:none;border-radius:20px;
-  padding:16px 18px;display:flex;align-items:center;justify-content:space-between;gap:12px;
+  width:100%;background:var(--card);border:none;border-radius:16px;
+  padding:13px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px;
   text-align:left;cursor:pointer;
 }
 .mod-row:active{background:var(--elevated)}
 .mod-row .meta{flex:1;min-width:0}
-.mod-row .t{font-size:15.5px;font-weight:700;color:var(--text);line-height:1.25}
-.mod-row .s{font-size:12.5px;color:var(--text2);margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mod-row .t{font-size:14.5px;font-weight:700;color:var(--text);line-height:1.25}
+.mod-row .s{font-size:11.5px;color:var(--text2);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 .badge{
-  height:26px;padding:0 12px;border-radius:13px;flex:none;
-  background:var(--elevated);color:var(--text2);font-size:11.5px;font-weight:700;
+  height:24px;padding:0 10px;border-radius:12px;flex:none;
+  background:var(--elevated);color:var(--text2);font-size:11px;font-weight:700;
   display:inline-flex;align-items:center;justify-content:center;white-space:nowrap;
 }
 .badge.on{background:var(--light);color:var(--ink)}
@@ -257,24 +257,36 @@ pre.mono{
 .app-meta .l{font-size:14px;font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .app-meta .p{font-size:11px;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
-/* Bottom Navigation */
+/* Bottom Navigation — matches Kotlin subtle dark pill */
 .bnav{
-  display:flex;height:72px;background:var(--card);border-top:1px solid var(--divider);
-  flex:none;padding:6px 4px env(safe-area-inset-bottom,4px);
+  display:flex;height:64px;background:#1a1a1a;border-top:none;
+  flex:none;padding:4px 4px env(safe-area-inset-bottom,4px);
 }
 .bnav button{
-  flex:1;min-width:0;background:transparent;border:none;color:var(--text2);
+  flex:1;min-width:0;background:transparent;border:none;color:#808080;
   font-size:11px;font-weight:600;display:flex;flex-direction:column;
-  align-items:center;justify-content:center;gap:4px;cursor:pointer;
+  align-items:center;justify-content:center;gap:3px;cursor:pointer;
 }
 .bnav .cap{
-  width:56px;height:30px;border-radius:15px;
+  width:52px;height:28px;border-radius:14px;
   display:flex;align-items:center;justify-content:center;background:transparent;
 }
-.bnav svg{width:22px;height:22px;fill:var(--text2);display:block}
+.bnav svg{width:20px;height:20px;fill:#808080;display:block}
 .bnav button.active{color:var(--text)}
-.bnav button.active .cap{background:var(--light)}
-.bnav button.active svg{fill:var(--ink)}
+.bnav button.active .cap{background:#282828}
+.bnav button.active svg{fill:var(--text)}
+
+.inline-sw-row{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:4px 0;
+}
+.pill-sm{
+  height:32px;padding:0 12px;border-radius:10px;border:none;flex:none;
+  background:var(--elevated);color:var(--text);font-size:12px;font-weight:600;
+  display:inline-flex;align-items:center;justify-content:center;cursor:pointer;white-space:nowrap;
+}
+.pill-sm.out{background:transparent;border:1px solid var(--border);font-weight:500}
+.pill-sm.pri{background:var(--light);color:var(--ink)}
 
 /* Fruit Ninja overlay */
 .game-bg{position:fixed;inset:0;background:var(--surface);display:none;flex-direction:column;z-index:75}
@@ -666,7 +678,7 @@ pre.mono{
           <button class="chip on" data-wd="1111" type="button">1.1.1.1</button>
           <button class="chip" data-wd="adguard" type="button">AdGuard</button>
           <button class="chip" data-wd="google" type="button">Google</button>
-          <label class="check-row"><input id="chkV6" type="checkbox">IPv6</label>
+          <button id="btnWarpV6" class="chip" type="button">IPv6</button>
         </div>
         <div class="row">
           <button id="btnGenWarp" class="pill primary" type="button">Сгенерировать</button>
@@ -676,14 +688,20 @@ pre.mono{
       </div>
 
       <div class="card">
-        <div class="row-bw">
-          <div class="ctitle">Лог маршрутов</div>
-          <div class="row-nowrap">
-            <button id="btnLogRef" class="pill" type="button">Обновить</button>
-            <button id="btnLogClr" class="opill" type="button">Очистить</button>
+        <div class="ctitle">Лог маршрутов</div>
+        <div class="inline-sw-row">
+          <div>
+            <div style="font-size:13.5px;font-weight:600;color:var(--text)">Запись лога</div>
+            <div class="hint" style="font-size:11.5px">Показывать домены и решения</div>
           </div>
+          <button class="sw" type="button" data-sw="flow_log_enabled"></button>
         </div>
-        <div id="sw-flow_log_enabled"></div>
+        <div class="row" style="gap:6px">
+          <button id="btnLogRef" class="pill-sm pri" type="button">Обновить</button>
+          <button id="btnLogCopy" class="pill-sm" type="button">Копия</button>
+          <button id="btnLogExp" class="pill-sm out" type="button">Экспорт</button>
+          <button id="btnLogClr" class="pill-sm out" type="button">Очистить</button>
+        </div>
         <pre id="logOut" class="mono">Лог пуст.</pre>
       </div>
     </section>
@@ -844,13 +862,14 @@ window.__push = (kind, data) => {
     applySnap(data);
     toast(data.imported_count > 1 ? `Импортировано профилей: ${data.imported_count}` : "Профиль импортирован");
   }
+  if (kind === "exported" && data) toast(data.message || "Сохранено");
   if (kind === "error" && data) toast(data.message || "Ошибка");
 };
 
 let S = {
   settings: {}, profiles: [], pings: {}, installedApps: null,
   appsTarget: "blacklist", appsSelected: new Set(),
-  vpn: { running: false }, warpType: "awg2", warpDns: "1111", updUrl: "", updAvail: false
+  vpn: { running: false }, warpType: "awg2", warpDns: "1111", warpV6: false, rawLog: "", updUrl: "", updAvail: false
 };
 
 function toast(msg) {
@@ -881,7 +900,6 @@ makeSw("bypass_lan", "Локальная сеть мимо VPN", "192.168.0.0/16
 makeSw("enable_tgws", "Включить Telegram WS", "MTProto/WebSocket прокси.");
 makeSw("enable_doh", "Включить DoH", "Шифрованный DNS.");
 makeSw("enable_supercell_dns", "Supercell DNS", "Для Brawl Stars / Clash.");
-makeSw("flow_log_enabled", "Запись лога маршрутов", "Показывать домены и решения.");
 
 const textKeys = ["ext_socks_addr","ai_custom_domains","dpi_addr","dpi_preset_or_args","dpi_yt_domains","dpi_dc_domains","tgws_addr","tgws_cf_workers","doh_endpoints","blacklist_domains","whitelist_domains"];
 const chkKeys = ["ai_svc_chatgpt","ai_svc_claude","ai_svc_gemini","ai_svc_others"];
@@ -1133,9 +1151,10 @@ function renderPuzzle(p) {
 async function refreshLog() {
   try {
     const arr = await call("flow_log");
-    $("#logOut").textContent = (arr && arr.length)
-      ? arr.map(x => `${x.time || ""} [${(x.proto||"").padEnd(3)}] ${x.host || x.dst || ""} → ${x.route || ""} (${x.reason || ""})`).join("\n")
-      : "Лог пуст.";
+    S.rawLog = (arr && arr.length)
+      ? arr.map(x => `${x.time ? x.time + " " : ""}[${(x.proto||"").padEnd(3)}] ${x.host || x.dst || ""} → ${x.route || ""} (${x.reason || ""})`).join("\n")
+      : "";
+    $("#logOut").textContent = S.rawLog || "Лог пуст.";
   } catch (e) { $("#logOut").textContent = e.message; }
 }
 
@@ -1259,10 +1278,14 @@ const doBase = async () => {
 };
 $("#btnBaseAwg").onclick = doBase;
 $("#btnBaseAwg2").onclick = doBase;
+$("#btnWarpV6").onclick = () => {
+  S.warpV6 = !S.warpV6;
+  $("#btnWarpV6").classList.toggle("on", S.warpV6);
+};
 $("#btnGenWarp").onclick = async () => {
   const o = $("#warpOut"); o.style.display = "block"; o.textContent = "Генерирую WARP…";
   try {
-    const r = await call("generate_warp", { type: S.warpType, dns: S.warpDns, ipv6: $("#chkV6").checked });
+    const r = await call("generate_warp", { type: S.warpType, dns: S.warpDns, ipv6: S.warpV6 });
     if (r.snapshot) applySnap(r.snapshot);
     o.textContent = `Создан: ${r.name || "warp.conf"}`;
     toast(`WARP создан: ${r.name || ""}`);
@@ -1295,6 +1318,14 @@ const copyTg = () => { const l = S.vpn.tgws_link || ""; if (l) call("copy_text",
 $("#btnCopyTg").onclick = copyTg;
 $("#btnCopyTgHome").onclick = copyTg;
 $("#btnLogRef").onclick = refreshLog;
+$("#btnLogCopy").onclick = () => {
+  if (!S.rawLog) { toast("Лог пуст"); return; }
+  call("copy_text", { text: S.rawLog }).then(() => toast("Лог скопирован"));
+};
+$("#btnLogExp").onclick = () => {
+  if (!S.rawLog) { toast("Лог пуст"); return; }
+  call("export_log", { text: S.rawLog }).catch(e => toast(e.message));
+};
 $("#btnLogClr").onclick = () => call("clear_flow_log").then(refreshLog);
 $("#btnPuzReset").onclick = () => call("puzzle_reset").then(renderPuzzle);
 $("#btnPuzNext").onclick = () => call("puzzle_next").then(renderPuzzle);
