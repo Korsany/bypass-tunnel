@@ -55,12 +55,15 @@ public class MainActivity extends Activity {
     private static final int REQ_PICK_CONF = 102;
     private static final int REQ_NOTIF = 103;
     private static final int REQ_EXPORT_LOG = 104;
+    private static final int REQ_EXPORT_BACKUP = 105;
+    private static final int REQ_IMPORT_BACKUP = 106;
     private static final String APP_VER = "1.5.0";
 
     private GLSurfaceView glView;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService bg = Executors.newCachedThreadPool();
     private volatile String pendingLogText = "";
+    private volatile String pendingBackupText = "";
     private long lastFrameNs = 0L;
 
     private final Runnable ticker = new Runnable() {
@@ -72,6 +75,23 @@ public class MainActivity extends Activity {
         }
     };
 
+    private void uploadDrawableIcon(int id, int resId, int sizePx) {
+        try {
+            android.graphics.drawable.Drawable d = getDrawable(resId);
+            if (d == null) return;
+            android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(sizePx, sizePx, android.graphics.Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas c = new android.graphics.Canvas(bmp);
+            d.setBounds(0, 0, sizePx, sizePx);
+            d.draw(c);
+            int[] px = new int[sizePx * sizePx];
+            bmp.getPixels(px, 0, sizePx, 0, 0, sizePx, sizePx);
+            byte[] alpha = new byte[px.length];
+            for (int i = 0; i < px.length; i++) alpha[i] = (byte) ((px[i] >>> 24) & 0xFF);
+            bmp.recycle();
+            RustCore.nativeUploadIcon(id, sizePx, sizePx, alpha);
+        } catch (Throwable ignored) {}
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -81,6 +101,9 @@ public class MainActivity extends Activity {
 
         RustCore.nativeInit(getFilesDir().getAbsolutePath());
         RustVpnService.ensureBaseProfiles(this);
+        bg.execute(() -> {
+            try { pushEvent("dpi_presets", Core.dpiPresetsJSON()); } catch (Throwable ignored) {}
+        });
 
         if (Build.VERSION.SDK_INT >= 33) {
             try {
@@ -115,6 +138,10 @@ public class MainActivity extends Activity {
             public void onSurfaceCreated(GL10 gl, EGLConfig config) {
                 lastFrameNs = System.nanoTime();
                 RustCore.nativeGlCreated();
+                int iconPx = Math.max(36, Math.min(84, Math.round(24f * density)));
+                uploadDrawableIcon(0, dev.bypasstunnel.app.rust.R.drawable.ic_home, iconPx);
+                uploadDrawableIcon(1, dev.bypasstunnel.app.rust.R.drawable.ic_auto, iconPx);
+                uploadDrawableIcon(2, dev.bypasstunnel.app.rust.R.drawable.ic_pro, iconPx);
             }
 
             @Override
@@ -347,6 +374,69 @@ public class MainActivity extends Activity {
                     } catch (Throwable e) { toast(String.valueOf(e.getMessage())); }
                 });
                 break;
+            case "dpi_auto_service": {
+                final String svc = a.optString("service", "youtube");
+                bg.execute(() -> {
+                    try {
+                        JSONObject s = new JSONObject(RustCore.nativeGetSettingsJson());
+                        String doms = "discord".equals(svc) ? s.optString("dpi_dc_domains", "") : s.optString("dpi_yt_domains", "");
+                        pushEvent("dpi_auto", Core.autoSelectDPIForServiceJSON(svc, doms, getCacheDir().getAbsolutePath(), null));
+                    } catch (Throwable e) { toast(String.valueOf(e.getMessage())); }
+                });
+                break;
+            }
+            case "awg_trace":
+                bg.execute(() -> {
+                    try {
+                        pushEvent("awg_trace", Core.probeAWGTraceJSON(5000));
+                    } catch (Throwable e) {
+                        try { pushEvent("awg_trace", new JSONObject().put("ok", false).put("error", String.valueOf(e.getMessage())).toString()); }
+                        catch (Throwable ignored) {}
+                    }
+                });
+                break;
+            case "speedtest":
+                bg.execute(() -> {
+                    try {
+                        JSONObject s = new JSONObject(RustCore.nativeGetSettingsJson());
+                        String sel = s.optString("selected_profile", "");
+                        String conf = sel.isEmpty() ? "" : RustCore.nativeGetProfileConf(sel);
+                        if (conf == null || conf.isEmpty()) throw new RuntimeException("Выберите профиль AWG");
+                        JSONObject meta = new JSONObject(Core.parseAwgConfigJSON(sel, conf));
+                        String ep = meta.optString("endpoint", "");
+                        try { ep = Core.resolveEndpoint(ep); } catch (Throwable ignored) {}
+                        double mbps = Core.speedTestAWG(sel, conf, ep, null);
+                        pushEvent("speedtest", new JSONObject().put("mbps", mbps).toString());
+                    } catch (Throwable e) {
+                        try { pushEvent("speedtest", new JSONObject().put("error", String.valueOf(e.getMessage())).toString()); }
+                        catch (Throwable ignored) {}
+                    }
+                });
+                break;
+            case "export_backup":
+                bg.execute(() -> {
+                    try {
+                        JSONObject r = new JSONObject(RustCore.nativeHandleCmd("export_backup_json", "{}"));
+                        pendingBackupText = r.optJSONObject("data").toString(2);
+                        String ts = new SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(new Date());
+                        main.post(() -> {
+                            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                                .addCategory(Intent.CATEGORY_OPENABLE)
+                                .setType("application/json")
+                                .putExtra(Intent.EXTRA_TITLE, "bypass-tunnel-backup-" + ts + ".json");
+                            startActivityForResult(i, REQ_EXPORT_BACKUP);
+                        });
+                    } catch (Throwable e) { toast(String.valueOf(e.getMessage())); }
+                });
+                break;
+            case "import_backup":
+                main.post(() -> {
+                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("*/*");
+                    startActivityForResult(i, REQ_IMPORT_BACKUP);
+                });
+                break;
             case "flow_log":
                 bg.execute(() -> {
                     try {
@@ -531,6 +621,34 @@ public class MainActivity extends Activity {
                 try (OutputStream os = getContentResolver().openOutputStream(uri)) {
                     if (os != null) os.write(text.getBytes(StandardCharsets.UTF_8));
                     toast("Лог сохранён");
+                } catch (Throwable e) {
+                    toast(String.valueOf(e.getMessage()));
+                }
+            });
+        } else if (req == REQ_EXPORT_BACKUP && res == RESULT_OK && data != null && data.getData() != null) {
+            final Uri uri = data.getData();
+            final String text = pendingBackupText;
+            bg.execute(() -> {
+                try (OutputStream os = getContentResolver().openOutputStream(uri)) {
+                    if (os != null) os.write(text.getBytes(StandardCharsets.UTF_8));
+                    toast("Бэкап сохранён");
+                } catch (Throwable e) {
+                    toast(String.valueOf(e.getMessage()));
+                }
+            });
+        } else if (req == REQ_IMPORT_BACKUP && res == RESULT_OK && data != null && data.getData() != null) {
+            final Uri uri = data.getData();
+            bg.execute(() -> {
+                try {
+                    String json = new String(readUriBytes(uri), StandardCharsets.UTF_8);
+                    JSONObject r = new JSONObject(RustCore.nativeHandleCmd("import_backup_json", json));
+                    if (r.optBoolean("ok", false)) {
+                        int n = r.optJSONObject("data").optInt("profiles", 0);
+                        toast("Бэкап загружен (профилей: " + n + ")");
+                        if (glView != null) glView.requestRender();
+                    } else {
+                        toast(r.optString("error", "Ошибка бэкапа"));
+                    }
                 } catch (Throwable e) {
                     toast(String.valueOf(e.getMessage()));
                 }

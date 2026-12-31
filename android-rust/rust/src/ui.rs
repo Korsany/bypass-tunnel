@@ -95,6 +95,14 @@ enum HitAction {
     AiProbe,
     AiClear,
     DpiAuto,
+    DpiAutoSvc(&'static str),
+    SetDpiPreset(String),
+    AwgTrace,
+    SpeedTest,
+    SetDohPreset(&'static str),
+    OpenTg,
+    ExportBackup,
+    ImportBackup,
     SetWarpType(&'static str),
     SetWarpDns(&'static str),
     ToggleWarpV6,
@@ -161,6 +169,9 @@ pub struct UiState {
     pub probe_text: String,
     pub ai_out: String,
     pub dpi_out: String,
+    pub dpi_presets: Vec<(String, String)>,
+    pub awg_out: String,
+    pub speed_out: String,
     pub raw_log: String,
 
     pub upd_avail: bool,
@@ -211,6 +222,9 @@ impl UiState {
             probe_text: String::new(),
             ai_out: String::new(),
             dpi_out: String::new(),
+            dpi_presets: Vec::new(),
+            awg_out: String::new(),
+            speed_out: String::new(),
             raw_log: String::new(),
             upd_avail: false,
             upd_latest: String::new(),
@@ -540,9 +554,39 @@ impl UiState {
             }
             HitAction::AiClear => self.emit(json!({ "cmd": "ai_clear_cache" })),
             HitAction::DpiAuto => {
-                self.dpi_out = "Идёт подбор стратегий…".into();
+                self.dpi_out = "Идёт подбор стратегий YT + DC…".into();
                 self.emit(json!({ "cmd": "dpi_autoselect" }));
             }
+            HitAction::DpiAutoSvc(svc) => {
+                self.dpi_out = format!("Идёт подбор для {svc}…");
+                self.emit(json!({ "cmd": "dpi_auto_service", "service": svc }));
+            }
+            HitAction::SetDpiPreset(id) => {
+                self.store.settings.dpi_preset_or_args = id.clone();
+                let _ = self.store.save_settings();
+                self.push_toast(format!("Стратегия: {id}"));
+            }
+            HitAction::AwgTrace => {
+                self.awg_out = "Проверяю выходной IP / trace…".into();
+                self.emit(json!({ "cmd": "awg_trace" }));
+            }
+            HitAction::SpeedTest => {
+                self.speed_out = "Замеряю скорость AWG…".into();
+                self.emit(json!({ "cmd": "speedtest" }));
+            }
+            HitAction::SetDohPreset(eps) => {
+                self.store.settings.doh_endpoints = eps.into();
+                let _ = self.store.save_settings();
+                self.push_toast("DoH обновлён");
+            }
+            HitAction::OpenTg => {
+                if !self.vpn.tgws_link.is_empty() {
+                    let link = self.vpn.tgws_link.clone();
+                    self.emit(json!({ "cmd": "open_url", "url": link }));
+                }
+            }
+            HitAction::ExportBackup => self.emit(json!({ "cmd": "export_backup" })),
+            HitAction::ImportBackup => self.emit(json!({ "cmd": "import_backup" })),
             HitAction::SetWarpType(v) => self.warp_type = v,
             HitAction::SetWarpDns(v) => self.warp_dns = v,
             HitAction::ToggleWarpV6 => self.warp_v6 = !self.warp_v6,
@@ -609,6 +653,7 @@ impl UiState {
             "dpi_preset_or_args" => s.dpi_preset_or_args.clone(),
             "dpi_yt_domains" => s.dpi_yt_domains.clone(),
             "dpi_dc_domains" => s.dpi_dc_domains.clone(),
+            "dpi_extra_domains" => s.dpi_extra_domains.clone(),
             "tgws_addr" => s.tgws_addr.clone(),
             "tgws_cf_workers" => s.tgws_cf_workers.clone(),
             "doh_endpoints" => s.doh_endpoints.clone(),
@@ -633,6 +678,7 @@ impl UiState {
             "dpi_preset_or_args" => s.dpi_preset_or_args = val,
             "dpi_yt_domains" => s.dpi_yt_domains = val,
             "dpi_dc_domains" => s.dpi_dc_domains = val,
+            "dpi_extra_domains" => s.dpi_extra_domains = val,
             "tgws_addr" => s.tgws_addr = val,
             "tgws_cf_workers" => s.tgws_cf_workers = val,
             "doh_endpoints" => s.doh_endpoints = val,
@@ -724,9 +770,21 @@ impl UiState {
                 r.rect(cx - 26.0, ny + 8.0, 52.0, 28.0, 14.0, C_NAV_PILL);
             }
             match p {
-                Page::Home => r.icon_home(cx, ny + 22.0, fg),
-                Page::Modules => r.icon_modules(cx, ny + 22.0, fg, pill_bg),
-                Page::Tools => r.icon_tools(cx, ny + 22.0, fg),
+                Page::Home => {
+                    if !r.draw_icon(0, cx, ny + 22.0, 22.0, fg) {
+                        r.icon_home(cx, ny + 22.0, fg);
+                    }
+                }
+                Page::Modules => {
+                    if !r.draw_icon(1, cx, ny + 22.0, 22.0, fg) {
+                        r.icon_modules(cx, ny + 22.0, fg, pill_bg);
+                    }
+                }
+                Page::Tools => {
+                    if !r.draw_icon(2, cx, ny + 22.0, 22.0, fg) {
+                        r.icon_tools(cx, ny + 22.0, fg);
+                    }
+                }
                 Page::More => r.icon_more(cx, ny + 22.0, fg),
             }
             r.text_centered(lbl, cx, ny + 52.0, 11.0, active, fg);
@@ -1001,7 +1059,7 @@ impl UiState {
 
         y = self.draw_switch_card(r, x, w, y, "ИИ-программы", "Antigravity, Cursor, OpenCode, Copilot", "ai_svc_apps", s.ai_svc_apps);
 
-        let prov_h = if s.ai_dns_mode == "manual" { 166.0 } else { 126.0 };
+        let prov_h = if s.ai_dns_mode == "manual" { 196.0 } else { 126.0 };
         r.rect(x, y, w, prov_h, 16.0, C_CARD);
         let now = if self.vpn.ai_dns.is_empty() { "авто" } else { &self.vpn.ai_dns };
         r.text(&format!("Smart DNS ({now})"), x + 16.0, y + 25.0, 14.0, true, C_TEXT);
@@ -1010,13 +1068,17 @@ impl UiState {
         let mut by = y + 76.0;
         if s.ai_dns_mode == "manual" {
             let mut px = x + 16.0;
+            let mut py = y + 72.0;
             for (id, lbl) in [("geohide", "GeoHide"), ("bezmezhau", "Bezmezhau"), ("geodema", "Geodema"), ("malw", "Malw"), ("comss", "Comss")] {
-                let cw = r.measure_text(lbl, 11.0, true) + 18.0;
-                if px + cw > x + w - 12.0 { break; }
-                self.draw_chip(r, px, y + 72.0, cw, 26.0, lbl, s.ai_dns_provider == id, HitAction::SetAiProv(id));
-                px += cw + 5.0;
+                let cw = r.measure_text(lbl, 11.0, true) + 20.0;
+                if px + cw > x + w - 16.0 {
+                    px = x + 16.0;
+                    py += 32.0;
+                }
+                self.draw_chip(r, px, py, cw, 26.0, lbl, s.ai_dns_provider == id, HitAction::SetAiProv(id));
+                px += cw + 6.0;
             }
-            by = y + 114.0;
+            by = y + 144.0;
         }
         let bw3 = (w - 44.0) / 3.0;
         self.draw_pill(r, x + 16.0, by, bw3, 34.0, "Подобрать", true, false, HitAction::AiBest);
@@ -1039,13 +1101,61 @@ impl UiState {
         y = self.draw_switch_card(r, x, w, y, "Включить ciadpi", "Обход DPI для YouTube и Discord", "enable_dpi", s.enable_dpi);
         y = self.draw_field_card(r, x, w, y, "Адрес ciadpi", &s.dpi_addr, "dpi_addr", false);
         y = self.draw_field_card(r, x, w, y, "Стратегия / аргументы", &s.dpi_preset_or_args, "dpi_preset_or_args", false);
-        self.draw_pill(r, x, y, w, 40.0, "Автоподбор YT + Discord", true, false, HitAction::DpiAuto);
-        y += 50.0;
+
+        // Autoselect buttons (YT+DC, YouTube, Discord)
+        r.rect(x, y, w, 92.0, 16.0, C_CARD);
+        r.text("Автоподбор стратегий", x + 16.0, y + 25.0, 14.0, true, C_TEXT);
+        let bw3 = (w - 44.0) / 3.0;
+        self.draw_pill(r, x + 16.0, y + 40.0, bw3, 36.0, "YT + DC", true, false, HitAction::DpiAuto);
+        self.draw_pill(r, x + 22.0 + bw3, y + 40.0, bw3, 36.0, "YouTube", false, true, HitAction::DpiAutoSvc("youtube"));
+        self.draw_pill(r, x + 28.0 + bw3 * 2.0, y + 40.0, bw3, 36.0, "Discord", false, true, HitAction::DpiAutoSvc("discord"));
+        y += 102.0;
+
+        // Preset chips
+        let presets = if self.dpi_presets.is_empty() {
+            vec![
+                ("auto_chain".into(), "auto_chain".into()),
+                ("fake_ttl4_s1".into(), "fake_ttl4_s1".into()),
+                ("split_s1_oob".into(), "split_s1_oob".into()),
+                ("disorder_s1".into(), "disorder_s1".into()),
+                ("tlsrec_s1".into(), "tlsrec_s1".into()),
+            ]
+        } else {
+            self.dpi_presets.clone()
+        };
+        let mut rows = 1usize;
+        let mut cx = x + 16.0;
+        for (_, title) in &presets {
+            let cw = r.measure_text(title, 11.0, true) + 20.0;
+            if cx + cw > x + w - 16.0 {
+                cx = x + 16.0;
+                rows += 1;
+            }
+            cx += cw + 6.0;
+        }
+        let ph = 42.0 + rows as f32 * 34.0 + 6.0;
+        r.rect(x, y, w, ph, 16.0, C_CARD);
+        r.text("Готовые пресеты", x + 16.0, y + 24.0, 13.5, true, C_TEXT);
+        let mut px = x + 16.0;
+        let mut py = y + 36.0;
+        for (id, title) in presets {
+            let cw = r.measure_text(&title, 11.0, true) + 20.0;
+            if px + cw > x + w - 16.0 {
+                px = x + 16.0;
+                py += 34.0;
+            }
+            let on = s.dpi_preset_or_args == id;
+            self.draw_chip(r, px, py, cw, 28.0, &title, on, HitAction::SetDpiPreset(id));
+            px += cw + 6.0;
+        }
+        y += ph + 10.0;
+
         if !self.dpi_out.is_empty() {
-            y = self.draw_mono_card(r, x, w, y, "Автоподбор", &self.dpi_out);
+            y = self.draw_mono_card(r, x, w, y, "Результат автоподбора", &self.dpi_out);
         }
         y = self.draw_field_card(r, x, w, y, "Домены YouTube", &s.dpi_yt_domains, "dpi_yt_domains", true);
         y = self.draw_field_card(r, x, w, y, "Домены Discord", &s.dpi_dc_domains, "dpi_dc_domains", true);
+        y = self.draw_field_card(r, x, w, y, "Доп. домены DPI", &s.dpi_extra_domains, "dpi_extra_domains", false);
         y
     }
 
@@ -1064,6 +1174,20 @@ impl UiState {
         self.draw_pill(r, x + 22.0 + bw3, y + 42.0, bw3, 34.0, "База ZIP", false, true, HitAction::ImportBase);
         self.draw_pill(r, x + 28.0 + bw3 * 2.0, y + 42.0, bw3, 34.0, "Импорт", false, true, HitAction::ImportConf);
         y += 102.0;
+
+        // AWG Diagnostics (Trace / Speedtest)
+        r.rect(x, y, w, 92.0, 16.0, C_CARD);
+        r.text("Диагностика туннеля", x + 16.0, y + 25.0, 14.0, true, C_TEXT);
+        let bw2 = (w - 40.0) * 0.5;
+        self.draw_pill(r, x + 16.0, y + 42.0, bw2, 34.0, "Trace / IP", false, false, HitAction::AwgTrace);
+        self.draw_pill(r, x + 24.0 + bw2, y + 42.0, bw2, 34.0, "Спидтест", false, true, HitAction::SpeedTest);
+        y += 102.0;
+        if !self.awg_out.is_empty() {
+            y = self.draw_mono_card(r, x, w, y, "Выходной узел", &self.awg_out);
+        }
+        if !self.speed_out.is_empty() {
+            y = self.draw_mono_card(r, x, w, y, "Спидтест", &self.speed_out);
+        }
 
         r.rect(x, y, w, 96.0, 16.0, C_CARD);
         r.text("Внешний SOCKS5", x + 16.0, y + 24.0, 14.0, true, C_TEXT);
@@ -1087,7 +1211,9 @@ impl UiState {
         y = self.draw_field_card(r, x, w, y, "Cloudflare Worker", &s.tgws_cf_workers, "tgws_cf_workers", false);
         if !self.vpn.tgws_link.is_empty() {
             y = self.draw_mono_card(r, x, w, y, "MTProto ссылка", &self.vpn.tgws_link);
-            self.draw_pill(r, x, y, w, 38.0, "Копировать tg://", true, false, HitAction::CopyTg);
+            let bw2 = (w - 8.0) * 0.5;
+            self.draw_pill(r, x, y, bw2, 38.0, "Копировать", true, false, HitAction::CopyTg);
+            self.draw_pill(r, x + bw2 + 8.0, y, bw2, 38.0, "Открыть в TG", false, true, HitAction::OpenTg);
             y += 48.0;
         }
         y
@@ -1096,6 +1222,21 @@ impl UiState {
     fn draw_sub_doh(&mut self, r: &mut Renderer, x: f32, w: f32, mut y: f32) -> f32 {
         let s = self.store.settings.clone();
         y = self.draw_switch_card(r, x, w, y, "Включить DoH", "Защищённый DNS через HTTPS", "enable_doh", s.enable_doh);
+        r.rect(x, y, w, 82.0, 16.0, C_CARD);
+        r.text("Быстрые пресеты DoH", x + 16.0, y + 25.0, 13.5, true, C_TEXT);
+        let presets = [
+            ("Cloudflare", "https://1.1.1.1/dns-query,https://1.0.0.1/dns-query"),
+            ("Google", "https://dns.google/dns-query"),
+            ("Quad9", "https://dns.quad9.net/dns-query"),
+            ("Все", crate::state::DEFAULT_DOH),
+        ];
+        let mut cx = x + 16.0;
+        for (lbl, eps) in presets {
+            let cw = r.measure_text(lbl, 11.5, true) + 20.0;
+            self.draw_chip(r, cx, y + 38.0, cw, 28.0, lbl, s.doh_endpoints == eps, HitAction::SetDohPreset(eps));
+            cx += cw + 6.0;
+        }
+        y += 92.0;
         y = self.draw_field_card(r, x, w, y, "DoH серверы", &s.doh_endpoints, "doh_endpoints", true);
         y = self.draw_switch_card(r, x, w, y, "Supercell DNS", "Для Brawl Stars / Clash", "enable_supercell_dns", s.enable_supercell_dns);
         y
@@ -1124,6 +1265,39 @@ impl UiState {
     }
 
     fn draw_tools(&mut self, r: &mut Renderer, x: f32, w: f32, mut y: f32) -> f32 {
+        // Traffic & Speedtest card
+        let th = if self.speed_out.is_empty() { 114.0 } else { 142.0 };
+        r.rect(x, y, w, th, 18.0, C_CARD);
+        r.text("Трафик и спидтест", x + 16.0, y + 26.0, 14.5, true, C_TEXT);
+        let tr_txt = if self.vpn.running {
+            format!(
+                "↑ {}   ↓ {}   Всего: {}",
+                fmt_bytes(self.vpn.tx_bytes),
+                fmt_bytes(self.vpn.rx_bytes),
+                fmt_bytes(self.vpn.tx_bytes + self.vpn.rx_bytes)
+            )
+        } else {
+            "Туннель отключён — включи для статистики".into()
+        };
+        r.text_ellip(&tr_txt, x + 16.0, y + 48.0, w - 32.0, 12.0, false, C_TEXT2);
+        let bw2 = (w - 40.0) * 0.5;
+        self.draw_pill(r, x + 16.0, y + 64.0, bw2, 34.0, "Спидтест AWG", true, false, HitAction::SpeedTest);
+        self.draw_pill(r, x + 24.0 + bw2, y + 64.0, bw2, 34.0, "Trace / IP", false, true, HitAction::AwgTrace);
+        if !self.speed_out.is_empty() {
+            r.text_ellip(&self.speed_out, x + 16.0, y + 124.0, w - 32.0, 12.0, false, C_OK);
+        }
+        y += th + 10.0;
+        if !self.awg_out.is_empty() {
+            y = self.draw_mono_card(r, x, w, y, "Выходной узел", &self.awg_out);
+        }
+
+        // Backup card
+        r.rect(x, y, w, 92.0, 18.0, C_CARD);
+        r.text("Бэкап (настройки и профили)", x + 16.0, y + 26.0, 14.5, true, C_TEXT);
+        self.draw_pill(r, x + 16.0, y + 42.0, bw2, 34.0, "Экспорт JSON", false, false, HitAction::ExportBackup);
+        self.draw_pill(r, x + 24.0 + bw2, y + 42.0, bw2, 34.0, "Импорт JSON", false, true, HitAction::ImportBackup);
+        y += 102.0;
+
         // WARP generator card
         let wh = if self.warp_msg.is_empty() { 166.0 } else { 196.0 };
         r.rect(x, y, w, wh, 18.0, C_CARD);
@@ -1241,7 +1415,20 @@ impl UiState {
                 self.add_hit(tx, ty, tile_s, tile_s, false, false, HitAction::PuzzleTap(i));
             }
         }
-        y + card_h + 10.0
+        y += card_h + 10.0;
+
+        // FAQ section
+        r.text("Справка (FAQ)", x + 2.0, y + 16.0, 12.0, false, C_TEXT2);
+        y += 26.0;
+        let faqs = [
+            ("Режимы работы", "Smart объединяет ИИ, списки, AWG и DPI.\nAWG All пускает весь трафик через VPN.\nDPI Only — без VPN, только ciadpi."),
+            ("ИИ и Smart DNS", "Smart DNS сверяет ответы с 1.1.1.1.\nВыбери нужные сервисы и приложения\nв Модули → ИИ-фикс."),
+            ("Списки и локальная сеть", "Чёрный список пускает *.ru и выбранные\nприложения напрямую мимо туннеля.\nLAN-подсети исключаются в AWG."),
+        ];
+        for (t, body) in faqs {
+            y = self.draw_mono_card(r, x, w, y, t, body);
+        }
+        y
     }
 
     fn draw_modal(&mut self, r: &mut Renderer, w: f32, h: f32) {

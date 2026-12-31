@@ -76,6 +76,25 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeGlCreated(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeUploadIcon(
+    env: JNIEnv,
+    _class: JClass,
+    id: jint,
+    w: jint,
+    h: jint,
+    alpha: jni::objects::JByteArray,
+) {
+    let Ok(bytes) = env.convert_byte_array(alpha) else { return };
+    if let Some(lock) = GL.get() {
+        if let Ok(mut g) = lock.lock() {
+            if let Some(r) = g.as_mut() {
+                r.upload_icon(id, w, h, &bytes);
+            }
+        }
+    }
+}
+
+#[no_mangle]
 pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeGlResize(
     _env: JNIEnv,
     _class: JClass,
@@ -310,6 +329,38 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeSetEvent(
             "dpi_auto" => {
                 u.dpi_out = serde_json::to_string_pretty(&v).unwrap_or_else(|_| raw.clone());
             }
+            "dpi_presets" => {
+                if let Some(arr) = v.as_array() {
+                    u.dpi_presets = arr
+                        .iter()
+                        .filter_map(|o| {
+                            let id = o.get("id")?.as_str()?.to_string();
+                            let title = o.get("title").and_then(|x| x.as_str()).unwrap_or(&id).to_string();
+                            Some((id, title))
+                        })
+                        .collect();
+                }
+            }
+            "awg_trace" => {
+                let ok = v.get("ok").and_then(|x| x.as_bool()).unwrap_or(false);
+                if ok {
+                    let ip = v.get("ip").and_then(|x| x.as_str()).unwrap_or("?");
+                    let loc = v.get("loc").and_then(|x| x.as_str()).unwrap_or("?");
+                    let ms = v.get("latency_ms").and_then(|x| x.as_i64()).unwrap_or(0);
+                    u.awg_out = format!("OK · IP: {ip} · Страна: {loc} · {ms} ms");
+                } else {
+                    let err = v.get("error").and_then(|x| x.as_str()).unwrap_or("Нет ответа (включи VPN)");
+                    u.awg_out = format!("Ошибка: {err}");
+                }
+            }
+            "speedtest" => {
+                if let Some(mbps) = v.get("mbps").and_then(|x| x.as_f64()) {
+                    u.speed_out = format!("Скорость AWG: {mbps:.1} Мбит/с");
+                    u.push_toast(format!("{mbps:.1} Мбит/с"));
+                } else if let Some(err) = v.get("error").and_then(|x| x.as_str()) {
+                    u.speed_out = format!("Ошибка: {err}");
+                }
+            }
             "warp" => {
                 if let Some(n) = v.get("name").and_then(|x| x.as_str()) {
                     u.warp_msg = format!("Создан: {n}");
@@ -391,6 +442,38 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeHandleCmd(
                 let _ = u.store.delete_profile(name);
                 u.dirty = true;
                 ok_json(json!({ "deleted": name }))
+            }
+            "export_backup_json" => {
+                let profs: Vec<Value> = u
+                    .store
+                    .list_profiles()
+                    .into_iter()
+                    .filter_map(|p| {
+                        let content = u.store.read_profile(&p.name).ok()?;
+                        Some(json!({ "name": p.name, "content": content }))
+                    })
+                    .collect();
+                ok_json(json!({ "version": 1, "settings": u.store.settings, "profiles": profs }))
+            }
+            "import_backup_json" => {
+                let mut count = 0usize;
+                if let Some(s) = args.get("settings") {
+                    if let Ok(parsed) = serde_json::from_value::<state::Settings>(s.clone()) {
+                        u.store.settings = parsed;
+                        let _ = u.store.save_settings();
+                    }
+                }
+                if let Some(arr) = args.get("profiles").and_then(|x| x.as_array()) {
+                    for p in arr {
+                        let n = p.get("name").and_then(|x| x.as_str()).unwrap_or("");
+                        let c = p.get("content").and_then(|x| x.as_str()).unwrap_or("");
+                        if !n.is_empty() && u.store.save_profile(n, c).is_ok() {
+                            count += 1;
+                        }
+                    }
+                }
+                u.dirty = true;
+                ok_json(json!({ "profiles": count }))
             }
             _ => err_json(format!("unknown cmd: {c}")),
         };

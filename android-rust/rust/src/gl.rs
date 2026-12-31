@@ -184,6 +184,14 @@ struct GlyphKey {
     bold: bool,
 }
 
+#[derive(Clone, Copy)]
+struct IconEntry {
+    u0: f32,
+    v0: f32,
+    u1: f32,
+    v1: f32,
+}
+
 pub struct Renderer {
     rect_prog: GLuint,
     r_pos: GLint,
@@ -207,9 +215,11 @@ pub struct Renderer {
     atlas_y: i32,
     atlas_row_h: i32,
     glyphs: HashMap<GlyphKey, GlyphEntry>,
+    icons: HashMap<i32, IconEntry>,
 
     font_reg: Option<Font>,
     font_bold: Option<Font>,
+    has_real_bold: bool,
 
     pub w: f32,
     pub h: f32,
@@ -303,16 +313,20 @@ impl Renderer {
         }
 
         let font_reg = load_system_font(&[
+            "/system/fonts/RobotoStatic-Regular.ttf",
             "/system/fonts/Roboto-Regular.ttf",
             "/system/fonts/NotoSans-Regular.ttf",
             "/system/fonts/DroidSans.ttf",
         ]);
-        let font_bold = load_system_font(&[
+        let real_bold = load_system_font(&[
+            "/system/fonts/RobotoStatic-Bold.ttf",
             "/system/fonts/Roboto-Bold.ttf",
+            "/system/fonts/RobotoStatic-Medium.ttf",
             "/system/fonts/Roboto-Medium.ttf",
             "/system/fonts/NotoSans-Bold.ttf",
-        ])
-        .or_else(|| font_reg.clone());
+        ]);
+        let has_real_bold = real_bold.is_some();
+        let font_bold = real_bold.or_else(|| font_reg.clone());
 
         Self {
             rect_prog,
@@ -335,8 +349,10 @@ impl Renderer {
             atlas_y: 1,
             atlas_row_h: 0,
             glyphs: HashMap::new(),
+            icons: HashMap::new(),
             font_reg,
             font_bold,
+            has_real_bold,
             w: 1080.0,
             h: 2400.0,
             scale: 2.75,
@@ -496,6 +512,80 @@ impl Renderer {
         }
     }
 
+    pub fn upload_icon(&mut self, id: i32, w: i32, h: i32, alpha: &[u8]) {
+        if w <= 0 || h <= 0 || alpha.len() < (w * h) as usize {
+            return;
+        }
+        if self.atlas_x + w + 2 >= ATLAS_SIZE {
+            self.atlas_x = 1;
+            self.atlas_y += self.atlas_row_h + 2;
+            self.atlas_row_h = 0;
+        }
+        let ax = self.atlas_x;
+        let ay = self.atlas_y;
+        unsafe {
+            glBindTexture(GL_TEXTURE_2D, self.atlas_tex);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            glTexSubImage2D(
+                GL_TEXTURE_2D,
+                0,
+                ax,
+                ay,
+                w,
+                h,
+                GL_ALPHA,
+                GL_UNSIGNED_BYTE,
+                alpha.as_ptr() as *const c_void,
+            );
+        }
+        self.atlas_x += w + 2;
+        if h > self.atlas_row_h {
+            self.atlas_row_h = h;
+        }
+        self.icons.insert(
+            id,
+            IconEntry {
+                u0: ax as f32 / ATLAS_SIZE as f32,
+                v0: ay as f32 / ATLAS_SIZE as f32,
+                u1: (ax + w) as f32 / ATLAS_SIZE as f32,
+                v1: (ay + h) as f32 / ATLAS_SIZE as f32,
+            },
+        );
+    }
+
+    pub fn draw_icon(&self, id: i32, cx: f32, cy: f32, size_dp: f32, color: Color) -> bool {
+        let Some(&ic) = self.icons.get(&id) else {
+            return false;
+        };
+        let half = size_dp * 0.5 * self.scale;
+        let x0 = cx * self.scale - half;
+        let y0 = cy * self.scale - half;
+        let x1 = cx * self.scale + half;
+        let y1 = cy * self.scale + half;
+        let verts: [f32; 24] = [
+            x0, y0, ic.u0, ic.v0,
+            x1, y0, ic.u1, ic.v0,
+            x0, y1, ic.u0, ic.v1,
+            x1, y0, ic.u1, ic.v0,
+            x1, y1, ic.u1, ic.v1,
+            x0, y1, ic.u0, ic.v1,
+        ];
+        unsafe {
+            glUseProgram(self.tex_prog);
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, self.atlas_tex);
+            glUniform1i(self.t_tex, 0);
+            glUniform2f(self.t_screen, self.w, self.h);
+            glUniform4f(self.t_color, color.r, color.g, color.b, color.a);
+            glEnableVertexAttribArray(self.t_pos as GLuint);
+            glEnableVertexAttribArray(self.t_uv as GLuint);
+            glVertexAttribPointer(self.t_pos as GLuint, 2, GL_FLOAT, 0, 16, verts.as_ptr() as *const c_void);
+            glVertexAttribPointer(self.t_uv as GLuint, 2, GL_FLOAT, 0, 16, verts.as_ptr().add(2) as *const c_void);
+            glDrawArrays(GL_TRIANGLES, 0, 6);
+        }
+        true
+    }
+
     fn ensure_glyph(&mut self, ch: char, px: u16, bold: bool) -> Option<GlyphEntry> {
         let key = GlyphKey { ch, px, bold };
         if let Some(&g) = self.glyphs.get(&key) {
@@ -506,19 +596,40 @@ impl Renderer {
         } else {
             self.font_reg.as_ref()?
         };
-        let (metrics, bitmap) = font.rasterize(ch, px as f32);
-        let gw = metrics.width as i32;
-        let gh = metrics.height as i32;
+        let (metrics, raw_bitmap) = font.rasterize(ch, px as f32);
+        let faux = bold && !self.has_real_bold && metrics.width > 0 && metrics.height > 0;
+        let (gw, gh, bitmap, adv_extra) = if faux {
+            let extra = if px >= 48 { 2 } else { 1 };
+            let nw = metrics.width + extra;
+            let mut dst = vec![0u8; nw * metrics.height];
+            for row in 0..metrics.height {
+                for col in 0..nw {
+                    let mut v = 0u8;
+                    for d in 0..=extra {
+                        if col >= d && col - d < metrics.width {
+                            let s = raw_bitmap[row * metrics.width + (col - d)];
+                            if s > v {
+                                v = s;
+                            }
+                        }
+                    }
+                    dst[row * nw + col] = v;
+                }
+            }
+            (nw as i32, metrics.height as i32, dst, extra as f32 * 0.7)
+        } else {
+            (metrics.width as i32, metrics.height as i32, raw_bitmap, 0.0)
+        };
         if self.atlas_x + gw + 2 >= ATLAS_SIZE {
             self.atlas_x = 1;
             self.atlas_y += self.atlas_row_h + 2;
             self.atlas_row_h = 0;
         }
         if self.atlas_y + gh + 2 >= ATLAS_SIZE {
-            // Reset atlas when full.
+            // Reset glyph region while preserving uploaded icons in top 96px strip.
             self.glyphs.clear();
             self.atlas_x = 1;
-            self.atlas_y = 1;
+            self.atlas_y = 96;
             self.atlas_row_h = 0;
         }
         let ax = self.atlas_x;
@@ -553,7 +664,7 @@ impl Renderer {
             h: gh as f32,
             xmin: metrics.xmin as f32,
             ymin: metrics.ymin as f32,
-            adv: metrics.advance_width,
+            adv: metrics.advance_width + adv_extra,
         };
         self.glyphs.insert(key, entry);
         Some(entry)
