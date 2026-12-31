@@ -254,6 +254,17 @@ public class RustVpnService extends VpnService {
                 .addDnsServer("10.0.0.1");
             applyRoutes(b, s.optBoolean("bypass_lan", true));
             try { b.addDisallowedApplication(getPackageName()); } catch (Throwable ignored) {}
+            if (!"whitelist".equals(s.optString("filter_mode", "blacklist"))) {
+                java.util.Set<String> aiSet = new java.util.HashSet<>();
+                if (s.optBoolean("enable_ai", true)) {
+                    for (String pkg : splitPkgs(s.optString("ai_apps", ""))) aiSet.add(pkg);
+                }
+                for (String pkg : splitPkgs(s.optString("blacklist_apps", ""))) {
+                    if (!pkg.equals(getPackageName()) && !aiSet.contains(pkg)) {
+                        try { b.addDisallowedApplication(pkg); } catch (Throwable ignored) {}
+                    }
+                }
+            }
 
             ParcelFileDescriptor pfd = b.establish();
             if (pfd == null) throw new RuntimeException("Не удалось создать TUN-интерфейс");
@@ -395,5 +406,15 @@ public class RustVpnService extends VpnService {
         } catch (Throwable ignored) {
             return 0;
         }
+    }
+
+    private static java.util.List<String> splitPkgs(String raw) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        if (raw == null || raw.trim().isEmpty()) return out;
+        for (String part : raw.split("[,;\\s\\n\\r]+")) {
+            String p = part.trim();
+            if (!p.isEmpty()) out.add(p);
+        }
+        return out;
     }
 }

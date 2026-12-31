@@ -270,6 +270,52 @@ public class MainActivity extends Activity {
                             reply(id, okJson(out));
                             return;
                         }
+                        case "list_apps": {
+                            android.content.pm.PackageManager pm = getPackageManager();
+                            java.util.List<android.content.pm.ApplicationInfo> apps = pm.getInstalledApplications(0);
+                            java.util.List<JSONObject> list = new java.util.ArrayList<>();
+                            String selfPkg = getPackageName();
+                            for (android.content.pm.ApplicationInfo ai : apps) {
+                                if (ai.packageName == null || ai.packageName.equals(selfPkg)) continue;
+                                boolean launchable = pm.getLaunchIntentForPackage(ai.packageName) != null;
+                                boolean isUser = (ai.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0;
+                                if (!launchable && !isUser) continue;
+                                String lbl = "";
+                                try { CharSequence cs = pm.getApplicationLabel(ai); lbl = cs != null ? cs.toString() : ai.packageName; }
+                                catch (Throwable ignored) { lbl = ai.packageName; }
+                                list.add(new JSONObject().put("pkg", ai.packageName).put("label", lbl));
+                            }
+                            java.util.Collections.sort(list, (a, b) -> a.optString("label").compareToIgnoreCase(b.optString("label")));
+                            JSONArray arr = new JSONArray();
+                            for (JSONObject o : list) arr.put(o);
+                            reply(id, okJson(arr));
+                            return;
+                        }
+                        case "ping_profiles": {
+                            JSONObject resp = new JSONObject(RustCore.nativeHandleCmd("list_profiles", "{}"));
+                            JSONArray profs = resp.optBoolean("ok", false)
+                                ? resp.optJSONObject("data").optJSONArray("profiles")
+                                : new JSONArray();
+                            JSONObject pings = new JSONObject();
+                            java.util.List<java.util.concurrent.Future<Void>> futs = new java.util.ArrayList<>();
+                            for (int i = 0; i < profs.length(); i++) {
+                                JSONObject p = profs.getJSONObject(i);
+                                final String pname = p.optString("name", "");
+                                final String ep = p.optString("endpoint", "");
+                                futs.add(bg.submit(() -> {
+                                    long ms = measureEndpointMs(ep);
+                                    synchronized (pings) {
+                                        try { pings.put(pname, ms); } catch (Throwable ignored) {}
+                                    }
+                                    return null;
+                                }));
+                            }
+                            for (java.util.concurrent.Future<Void> f : futs) {
+                                try { f.get(3500, java.util.concurrent.TimeUnit.MILLISECONDS); } catch (Throwable ignored) {}
+                            }
+                            reply(id, okJson(pings));
+                            return;
+                        }
                         case "open_url": {
                             String url = args.optString("url", "");
                             if (!url.isEmpty()) {
@@ -398,5 +444,49 @@ public class MainActivity extends Activity {
     private static int parseInt(String s) {
         try { return Integer.parseInt(s.replaceAll("[^0-9]", "")); }
         catch (Throwable ignored) { return 0; }
+    }
+
+    private static long measureEndpointMs(String endpoint) {
+        if (endpoint == null || endpoint.isEmpty()) return -1;
+        String host = endpoint.trim();
+        int port = 443;
+        if (host.startsWith("[")) {
+            int br = host.indexOf(']');
+            if (br > 0) host = host.substring(1, br);
+        } else {
+            int colon = host.lastIndexOf(':');
+            if (colon > 0) {
+                port = parseInt(host.substring(colon + 1));
+                if (port <= 0) port = 443;
+                host = host.substring(0, colon);
+            }
+        }
+        try {
+            Process p = new ProcessBuilder("/system/bin/ping", "-c", "1", "-W", "1", host).redirectErrorStream(true).start();
+            BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream()));
+            String line;
+            long ms = -1;
+            while ((line = br.readLine()) != null) {
+                int idx = line.indexOf("time=");
+                if (idx >= 0) {
+                    String rest = line.substring(idx + 5).trim();
+                    int sp = rest.indexOf(' ');
+                    if (sp > 0) rest = rest.substring(0, sp);
+                    try { ms = Math.max(1, Math.round(Double.parseDouble(rest))); } catch (Throwable ignored) {}
+                }
+            }
+            p.waitFor(1500, java.util.concurrent.TimeUnit.MILLISECONDS);
+            if (ms > 0) return ms;
+        } catch (Throwable ignored) {}
+        try {
+            long t0 = android.os.SystemClock.elapsedRealtime();
+            java.net.Socket s = new java.net.Socket();
+            s.connect(new java.net.InetSocketAddress(host, 443), 1200);
+            long dt = Math.max(1, android.os.SystemClock.elapsedRealtime() - t0);
+            s.close();
+            return dt;
+        } catch (Throwable ignored) {
+            return -1;
+        }
     }
 }

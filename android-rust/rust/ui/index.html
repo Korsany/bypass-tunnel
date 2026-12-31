@@ -31,14 +31,14 @@ button,input,textarea{font:inherit;color:inherit}
 
 .shell{display:flex;flex-direction:column;height:100vh;background:var(--surface)}
 
-/* Top header — matches fragment_home.xml 1:1 */
+/* Top header — clean, no redundant menu button */
 .topbar{
   display:flex;align-items:center;gap:10px;
   padding:14px 18px 10px;flex:none;background:var(--surface);
 }
-.topbar-title{flex:1;font-size:24px;font-weight:700;letter-spacing:-.25px;color:var(--text)}
+.topbar-title{flex:1;min-width:0;font-size:24px;font-weight:700;letter-spacing:-.25px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ver-pill{
-  height:36px;padding:0 14px;border-radius:18px;
+  height:36px;padding:0 14px;border-radius:18px;flex:none;
   background:#222222;border:1px solid #303030;
   color:var(--text);font-size:12px;font-weight:700;
   display:inline-flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap;
@@ -46,26 +46,19 @@ button,input,textarea{font:inherit;color:inherit}
 .ver-pill.upd{background:var(--light);border-color:var(--light);color:var(--ink)}
 .ver-pill .dot{width:6px;height:6px;border-radius:3px;background:var(--ok-dot);display:none}
 .ver-pill.upd .dot{display:inline-block}
-.icon-btn{
-  width:40px;height:40px;border-radius:20px;border:1px solid #303030;
-  background:#222222;color:var(--text);flex:none;
-  display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;
-}
-.icon-btn svg{width:20px;height:20px;fill:var(--text);display:block}
 
-/* Scrollable body */
 .content{flex:1;overflow-y:auto;padding:4px 18px 20px;display:flex;flex-direction:column;gap:12px;-webkit-overflow-scrolling:touch}
 .page{display:none;flex-direction:column;gap:12px}
 .page.active{display:flex}
 
 .toast{
-  position:fixed;left:18px;right:18px;bottom:84px;z-index:45;
+  position:fixed;left:18px;right:18px;bottom:84px;z-index:80;
   background:var(--elevated);border:1px solid var(--border);color:var(--text);
   padding:11px 14px;border-radius:14px;font-size:13px;display:none;text-align:center;
 }
 .toast.show{display:block}
 
-/* Light matte Hero card — matches Kotlin 1:1 */
+/* Light matte Hero card */
 .hero{
   background:var(--light);border-radius:24px;padding:22px 20px 20px;
   display:flex;flex-direction:column;gap:10px;
@@ -89,8 +82,7 @@ button,input,textarea{font:inherit;color:inherit}
 /* Home profile card + 2 equal quick buttons */
 .prof-card{
   background:var(--card);border-radius:20px;padding:16px 18px;
-  display:flex;align-items:center;justify-content:space-between;gap:12px;
-  cursor:pointer;
+  display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;
 }
 .prof-k{font-size:12px;color:var(--text2)}
 .prof-v{font-size:16px;font-weight:700;color:var(--text);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -107,7 +99,7 @@ button,input,textarea{font:inherit;color:inherit}
 }
 .quick-btn:active{background:var(--elevated)}
 
-/* Section label & full-width module rows — matches Kotlin 1:1 */
+/* Section label & full-width module rows (Home) */
 .section-lbl{color:var(--text2);font-size:13px;font-weight:500;margin-top:6px;padding-left:2px}
 .mod-list{display:flex;flex-direction:column;gap:10px}
 .mod-row{
@@ -121,35 +113,66 @@ button,input,textarea{font:inherit;color:inherit}
 .mod-row .s{font-size:12.5px;color:var(--text2);margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 .badge{
-  height:28px;padding:0 13px;border-radius:14px;flex:none;
-  background:var(--elevated);color:var(--text2);font-size:12px;font-weight:700;
+  height:26px;padding:0 12px;border-radius:13px;flex:none;
+  background:var(--elevated);color:var(--text2);font-size:11.5px;font-weight:700;
   display:inline-flex;align-items:center;justify-content:center;white-space:nowrap;
 }
 .badge.on{background:var(--light);color:var(--ink)}
+
+/* Modules overview cards — matches Kotlin screenshot #5 1:1 */
+.mcard{
+  background:var(--card);border-radius:20px;padding:16px 18px 0;
+  display:flex;flex-direction:column;gap:12px;overflow:hidden;
+}
+.mcard-top{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.mcard-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.mcard-info .badge{align-self:flex-start}
+.mcard-t{font-size:16.5px;font-weight:700;color:var(--text)}
+.mcard-s{font-size:12.5px;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mcard-foot{
+  margin:0 -18px;padding:12px 18px;border:none;border-top:1px solid var(--divider);
+  background:transparent;color:var(--text);font-size:14px;font-weight:600;
+  display:flex;align-items:center;justify-content:space-between;cursor:pointer;text-align:left;
+}
+.mcard-foot:active{background:rgba(255,255,255,.04)}
+.mcard-foot svg{width:18px;height:18px;fill:var(--text2)}
+
+.subview{display:none;flex-direction:column;gap:10px}
+.subview.active{display:flex}
+.back-bar{
+  display:flex;align-items:center;gap:10px;padding:4px 0 4px;
+}
+.back-btn{
+  height:36px;padding:0 12px;border-radius:12px;border:1px solid var(--border);
+  background:var(--card);color:var(--text);font-size:13px;font-weight:600;
+  display:inline-flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap;flex:none;
+}
+.back-title{font-size:17px;font-weight:700;color:var(--text)}
 
 /* Generic cards & controls */
 .card{background:var(--card);border-radius:18px;padding:16px;display:flex;flex-direction:column;gap:10px}
 .ctitle{font-size:15px;font-weight:700;color:var(--text)}
 .hint{font-size:12.5px;color:var(--text2);line-height:1.4}
 .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.row-nowrap{display:flex;align-items:center;gap:8px;flex-wrap:nowrap}
 .row-bw{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .grow{flex:1;min-width:0}
 
 .pill{
-  height:36px;padding:0 14px;border-radius:12px;border:none;
+  height:36px;padding:0 14px;border-radius:12px;border:none;flex:none;
   background:var(--elevated);color:var(--text);font-size:13px;font-weight:600;
   display:inline-flex;align-items:center;justify-content:center;cursor:pointer;white-space:nowrap;
 }
 .pill.primary{background:var(--light);color:var(--ink)}
 .pill.danger{color:var(--error);border:1px solid #4a2a2a;background:#261a1a}
 .opill{
-  height:36px;padding:0 14px;border-radius:12px;border:1px solid var(--border);
+  height:36px;padding:0 14px;border-radius:12px;border:1px solid var(--border);flex:none;
   background:transparent;color:var(--text);font-size:13px;font-weight:500;
   display:inline-flex;align-items:center;justify-content:center;cursor:pointer;white-space:nowrap;
 }
 
 .chip{
-  height:32px;padding:0 13px;border-radius:16px;border:none;
+  height:34px;padding:0 14px;border-radius:17px;border:none;flex:none;
   background:var(--elevated);color:var(--text2);font-size:12.5px;font-weight:600;
   cursor:pointer;white-space:nowrap;
 }
@@ -163,7 +186,7 @@ button,input,textarea{font:inherit;color:inherit}
 .sw-row .lbl strong{display:block;font-size:14px;font-weight:600;color:var(--text)}
 .sw-row .lbl span{display:block;font-size:12px;color:var(--text2);line-height:1.35;margin-top:2px}
 .sw{
-  position:relative;width:48px;height:28px;border-radius:14px;border:none;
+  position:relative;width:50px;height:28px;border-radius:14px;border:none;
   background:var(--divider);flex:none;cursor:pointer;
 }
 .sw::after{
@@ -171,10 +194,10 @@ button,input,textarea{font:inherit;color:inherit}
   border-radius:10px;background:var(--muted);transition:left .12s;
 }
 .sw.on{background:var(--light)}
-.sw.on::after{left:24px;background:var(--ink)}
+.sw.on::after{left:26px;background:var(--ink)}
 
-.check-row{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--text)}
-.check-row input{accent-color:#e2e2e2;width:16px;height:16px}
+.check-row{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--text);cursor:pointer}
+.check-row input{accent-color:#e2e2e2;width:18px;height:18px;flex:none}
 
 input[type=text],textarea{
   width:100%;background:var(--elevated);border:1px solid var(--divider);
@@ -190,20 +213,51 @@ pre.mono{
   white-space:pre-wrap;word-break:break-word;max-height:280px;overflow-y:auto;
 }
 
-.item{
-  background:var(--elevated);border:1px solid var(--divider);border-radius:14px;
-  padding:11px 12px;display:flex;align-items:center;gap:8px;
+/* Profile Picker Dialog — matches Kotlin screenshot #3 1:1 */
+.modal-bg{
+  position:fixed;inset:0;background:rgba(0,0,0,.68);
+  display:none;align-items:center;justify-content:center;padding:18px;z-index:60;
 }
-.item.sel{border-color:var(--light-muted)}
-.item .t{font-size:13.5px;font-weight:600;color:var(--text)}
-.item .s{font-size:11.5px;color:var(--text2);margin-top:2px;word-break:break-all}
+.modal-bg.show{display:flex}
+.modal{
+  width:100%;max-width:420px;max-height:84vh;background:var(--card);border:1px solid var(--border);
+  border-radius:26px;padding:22px 20px 16px;display:flex;flex-direction:column;gap:12px;
+}
+.modal-t{font-size:20px;font-weight:700;color:var(--text);line-height:1.2}
+.modal-sub{font-size:11.5px;color:var(--text2);white-space:nowrap}
+.modal-scroll{overflow-y:auto;display:flex;flex-direction:column;max-height:52vh;margin:0 -4px;padding:0 4px}
+.modal-foot{display:flex;align-items:center;justify-content:space-between;padding-top:8px;border-top:1px solid var(--divider)}
+.text-btn{
+  background:transparent;border:none;color:var(--text);font-size:14px;font-weight:600;
+  padding:8px 12px;border-radius:10px;cursor:pointer;
+}
+.text-btn:active{background:rgba(255,255,255,.06)}
 
-.subtabs{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;scrollbar-width:none}
-.subtabs::-webkit-scrollbar{display:none}
-.subtab{display:none;flex-direction:column;gap:10px}
-.subtab.active{display:flex}
+.pp-row{
+  display:flex;align-items:center;gap:12px;padding:13px 4px;
+  border-bottom:1px solid var(--divider);cursor:pointer;
+}
+.pp-row:last-child{border-bottom:none}
+.pp-dot{width:10px;height:10px;border-radius:5px;background:#444;flex:none}
+.pp-dot.sel{background:var(--light)}
+.pp-name{flex:1;min-width:0;font-size:15px;font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pp-ping{font-size:13px;color:var(--text2);font-variant-numeric:tabular-nums;white-space:nowrap}
+.pp-more{
+  width:32px;height:32px;border-radius:16px;border:none;background:transparent;
+  color:var(--text2);font-size:18px;display:flex;align-items:center;justify-content:center;cursor:pointer;flex:none;
+}
 
-/* Bottom Navigation — Material 3 pill + crisp SVG icons */
+.app-row{
+  display:flex;align-items:center;gap:10px;padding:10px 4px;
+  border-bottom:1px solid var(--divider);cursor:pointer;
+}
+.app-row:last-child{border-bottom:none}
+.app-row input{accent-color:#e2e2e2;width:18px;height:18px;flex:none}
+.app-meta{flex:1;min-width:0}
+.app-meta .l{font-size:14px;font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.app-meta .p{font-size:11px;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* Bottom Navigation */
 .bnav{
   display:flex;height:72px;background:var(--card);border-top:1px solid var(--divider);
   flex:none;padding:6px 4px env(safe-area-inset-bottom,4px);
@@ -216,26 +270,14 @@ pre.mono{
 .bnav .cap{
   width:56px;height:30px;border-radius:15px;
   display:flex;align-items:center;justify-content:center;background:transparent;
-  transition:background .12s;
 }
 .bnav svg{width:22px;height:22px;fill:var(--text2);display:block}
 .bnav button.active{color:var(--text)}
 .bnav button.active .cap{background:var(--light)}
 .bnav button.active svg{fill:var(--ink)}
 
-/* Modal & Game overlay */
-.modal-bg{
-  position:fixed;inset:0;background:rgba(0,0,0,.65);
-  display:none;align-items:center;justify-content:center;padding:18px;z-index:50;
-}
-.modal-bg.show{display:flex}
-.modal{
-  width:100%;max-width:400px;background:var(--card);border:1px solid var(--border);
-  border-radius:20px;padding:20px;display:flex;flex-direction:column;gap:12px;
-}
-.modal-t{font-size:17px;font-weight:700;color:var(--text)}
-
-.game-bg{position:fixed;inset:0;background:var(--surface);display:none;flex-direction:column;z-index:70}
+/* Fruit Ninja overlay */
+.game-bg{position:fixed;inset:0;background:var(--surface);display:none;flex-direction:column;z-index:75}
 .game-bg.show{display:flex}
 .game-bar{
   height:50px;padding:0 16px;background:var(--card);border-bottom:1px solid var(--divider);
@@ -243,7 +285,8 @@ pre.mono{
 }
 .game-frame{flex:1;width:100%;border:none;background:#1a0b05}
 
-.puzzle-grid{display:grid;gap:6px;width:fit-content;margin:4px auto}
+/* Puzzle */
+.puzzle-grid{display:grid;gap:6px;width:fit-content;margin:4px auto 0}
 .tile{
   width:58px;height:58px;background:var(--elevated);border:1px solid var(--border);
   border-radius:10px;display:flex;align-items:center;justify-content:center;padding:0;cursor:pointer;
@@ -258,9 +301,6 @@ pre.mono{
   <header class="topbar">
     <div id="topTitle" class="topbar-title">Bypass Tunnel</div>
     <button id="btnVer" class="ver-pill" type="button"><span class="dot"></span><span id="verText">v1.5.0-rust</span></button>
-    <button id="btnMenu" class="icon-btn" type="button" aria-label="Меню">
-      <svg viewBox="0 0 24 24"><path d="M3,6h18v2H3V6zM3,11h18v2H3v-2zM3,16h18v2H3v-2z"/></svg>
-    </button>
   </header>
 
   <main class="content">
@@ -308,35 +348,35 @@ pre.mono{
 
       <div class="section-lbl">Активные модули</div>
       <div class="mod-list">
-        <button class="mod-row" data-jump="modules:lists" type="button">
+        <button class="mod-row" data-openmod="lists" type="button">
           <div class="meta">
             <div class="t">Чёрный / белый список</div>
             <div id="sLists" class="s">Чёрный список (*.ru)</div>
           </div>
           <span id="bLists" class="badge on">Чёрный</span>
         </button>
-        <button class="mod-row" data-jump="modules:awg" type="button">
+        <button class="mod-row" data-openmod="awg" type="button">
           <div class="meta">
             <div class="t">AmneziaWG + DoH</div>
             <div id="sAwg" class="s">AmneziaWG + DoH DNS</div>
           </div>
           <span id="bAwg" class="badge on">Готов</span>
         </button>
-        <button class="mod-row" data-jump="modules:ai" type="button">
+        <button class="mod-row" data-openmod="ai" type="button">
           <div class="meta">
             <div class="t">ИИ (ChatGPT / Claude / Gemini)</div>
             <div id="sAi" class="s">Умный DNS (GeoHide / DoH)</div>
           </div>
           <span id="bAi" class="badge on">Готов</span>
         </button>
-        <button class="mod-row" data-jump="modules:dpi" type="button">
+        <button class="mod-row" data-openmod="dpi" type="button">
           <div class="meta">
             <div class="t">YouTube и Discord (ciadpi)</div>
             <div id="sDpi" class="s">Быстрее VPN; если тормозит — AWG</div>
           </div>
           <span id="bDpi" class="badge">Выкл</span>
         </button>
-        <button class="mod-row" data-jump="modules:tg" type="button">
+        <button class="mod-row" data-openmod="tg" type="button">
           <div class="meta">
             <div class="t">Telegram (tg-ws-proxy)</div>
             <div id="sTg" class="s">WS + Cloudflare Workers</div>
@@ -346,51 +386,115 @@ pre.mono{
       </div>
     </section>
 
-    <!-- MODULES -->
+    <!-- MODULES (matches Kotlin screenshot #5 1:1) -->
     <section id="page-modules" class="page">
-      <div class="subtabs">
-        <button class="chip on" data-mtab="awg" type="button">AWG</button>
-        <button class="chip" data-mtab="ai" type="button">ИИ</button>
-        <button class="chip" data-mtab="dpi" type="button">YT/DC</button>
-        <button class="chip" data-mtab="tg" type="button">Telegram</button>
-        <button class="chip" data-mtab="doh" type="button">DoH</button>
-        <button class="chip" data-mtab="lists" type="button">Списки</button>
-      </div>
-
-      <div id="mtab-awg" class="subtab active">
-        <div id="sw-enable_awg"></div>
-        <div id="sw-awg_auto_select"></div>
-        <div id="sw-awg_check_loc"></div>
-        <div id="sw-bypass_lan"></div>
+      <div id="mod-overview" class="subview active">
         <div class="card">
-          <div class="row-bw">
-            <div class="ctitle">Профили (<span id="profCount">0</span>)</div>
-            <div class="row">
-              <button id="btnBaseAwg" class="opill" type="button">Базовый ZIP</button>
-              <button id="btnImportProf" class="pill primary" type="button">Импорт</button>
+          <div class="ctitle">Режим маршрутизации</div>
+          <div class="row">
+            <button class="chip" data-rmode="smart" type="button">Smart</button>
+            <button class="chip" data-rmode="awg_all" type="button">AWG All</button>
+            <button class="chip" data-rmode="dpi_only" type="button">DPI Only</button>
+          </div>
+          <div id="rmodeHint" class="hint">ИИ, чёрный/белый список, автовыбор маршрута (AWG / DPI).</div>
+        </div>
+
+        <div class="mcard">
+          <div class="mcard-top">
+            <div class="mcard-info">
+              <span id="mbAi" class="badge on">Вкл</span>
+              <div class="mcard-t">ИИ-фикс</div>
+              <div id="msAi" class="mcard-s">Умный DNS: авто</div>
+            </div>
+            <button class="sw" type="button" data-sw="enable_ai"></button>
+          </div>
+          <button class="mcard-foot" data-modsub="ai" type="button">
+            <span>Настроить</span>
+            <svg viewBox="0 0 24 24"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>
+          </button>
+        </div>
+
+        <div class="mcard">
+          <div class="mcard-top">
+            <div class="mcard-info">
+              <span id="mbDpi" class="badge">Выкл</span>
+              <div class="mcard-t">YouTube и Discord</div>
+              <div id="msDpi" class="mcard-s">Авто-кэш: auto_chain</div>
+            </div>
+            <button class="sw" type="button" data-sw="enable_dpi"></button>
+          </div>
+          <button class="mcard-foot" data-modsub="dpi" type="button">
+            <span>Настроить</span>
+            <svg viewBox="0 0 24 24"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>
+          </button>
+        </div>
+
+        <div class="mcard">
+          <div class="mcard-top">
+            <div class="mcard-info">
+              <span id="mbAwg" class="badge on">Вкл</span>
+              <div class="mcard-t">AmneziaWG (VPN)</div>
+              <div id="msAwg" class="mcard-s">Авто · профилей: 0</div>
+            </div>
+            <button class="sw" type="button" data-sw="enable_awg"></button>
+          </div>
+          <button class="mcard-foot" data-modsub="awg" type="button">
+            <span>Настроить</span>
+            <svg viewBox="0 0 24 24"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>
+          </button>
+        </div>
+
+        <div class="mcard">
+          <div class="mcard-top">
+            <div class="mcard-info">
+              <span id="mbTg" class="badge">Выкл</span>
+              <div class="mcard-t">Telegram (tg-ws-proxy)</div>
+              <div id="msTg" class="mcard-s">работает отдельно от VPN</div>
+            </div>
+            <button class="sw" type="button" data-sw="enable_tgws"></button>
+          </div>
+          <button class="mcard-foot" data-modsub="tg" type="button">
+            <span>Настроить</span>
+            <svg viewBox="0 0 24 24"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>
+          </button>
+        </div>
+
+        <div class="mcard">
+          <div class="mcard-top">
+            <div class="mcard-info">
+              <span id="mbDoh" class="badge on">Вкл</span>
+              <div class="mcard-t">DoH DNS и Supercell</div>
+              <div id="msDoh" class="mcard-s">1.1.1.1 / Supercell DNS</div>
+            </div>
+            <button class="sw" type="button" data-sw="enable_doh"></button>
+          </div>
+          <button class="mcard-foot" data-modsub="doh" type="button">
+            <span>Настроить</span>
+            <svg viewBox="0 0 24 24"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>
+          </button>
+        </div>
+
+        <div class="mcard">
+          <div class="mcard-top">
+            <div class="mcard-info">
+              <span id="mbLists" class="badge on">Чёрный</span>
+              <div class="mcard-t">Чёрный / белый список</div>
+              <div id="msLists" class="mcard-s">Сайты и приложения</div>
             </div>
           </div>
-          <div id="profList" style="display:flex;flex-direction:column;gap:6px"></div>
-        </div>
-        <div class="card">
-          <div class="ctitle">Внешний SOCKS5</div>
-          <input id="in-ext_socks_addr" type="text" placeholder="127.0.0.1:1819">
-          <div class="row">
-            <button class="chip" data-ext="off" type="button">Выкл</button>
-            <button class="chip" data-ext="ai" type="button">Только ИИ</button>
-            <button class="chip" data-ext="awg" type="button">Вместо AWG</button>
-            <button class="pill primary" data-save="1" type="button">Сохранить</button>
-          </div>
-        </div>
-        <div class="card">
-          <div class="ctitle">Добавить / изменить</div>
-          <div class="field"><label>Имя</label><input id="edName" type="text" placeholder="warp.conf"></div>
-          <div class="field"><label>Конфиг</label><textarea id="edConf" placeholder="[Interface]"></textarea></div>
-          <button id="btnSaveProf" class="pill primary" type="button">Сохранить профиль</button>
+          <button class="mcard-foot" data-modsub="lists" type="button">
+            <span>Настроить</span>
+            <svg viewBox="0 0 24 24"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>
+          </button>
         </div>
       </div>
 
-      <div id="mtab-ai" class="subtab">
+      <!-- SUBVIEW: AI -->
+      <div id="mod-ai" class="subview">
+        <div class="back-bar">
+          <button class="back-btn" data-modback="1" type="button">← Назад</button>
+          <div class="back-title">ИИ-фикс</div>
+        </div>
         <div id="sw-enable_ai"></div>
         <div class="card">
           <div class="ctitle">Сервисы ИИ</div>
@@ -401,7 +505,10 @@ pre.mono{
             <label class="check-row"><input id="chk-ai_svc_others" type="checkbox">Прочие</label>
           </div>
           <div class="field"><label>Свои домены</label><input id="in-ai_custom_domains" type="text" placeholder="z.ai, kimi.com"></div>
-          <button class="pill primary" data-save="1" type="button">Сохранить</button>
+          <div class="row">
+            <button class="pill primary" data-save="1" type="button">Сохранить</button>
+            <button class="opill" data-pickapps="ai" type="button">Приложения ИИ (<span id="cntAiApps">0</span>)</button>
+          </div>
         </div>
         <div id="sw-ai_svc_apps"></div>
         <div class="card">
@@ -430,7 +537,12 @@ pre.mono{
         <div id="sw-ai_route_awg"></div>
       </div>
 
-      <div id="mtab-dpi" class="subtab">
+      <!-- SUBVIEW: DPI -->
+      <div id="mod-dpi" class="subview">
+        <div class="back-bar">
+          <button class="back-btn" data-modback="1" type="button">← Назад</button>
+          <div class="back-title">YouTube и Discord</div>
+        </div>
         <div id="sw-enable_dpi"></div>
         <div class="card">
           <div class="field"><label>Адрес ciadpi</label><input id="in-dpi_addr" type="text"></div>
@@ -449,7 +561,43 @@ pre.mono{
         </div>
       </div>
 
-      <div id="mtab-tg" class="subtab">
+      <!-- SUBVIEW: AWG -->
+      <div id="mod-awg" class="subview">
+        <div class="back-bar">
+          <button class="back-btn" data-modback="1" type="button">← Назад</button>
+          <div class="back-title">AmneziaWG (VPN)</div>
+        </div>
+        <div id="sw-enable_awg"></div>
+        <div id="sw-awg_auto_select"></div>
+        <div id="sw-awg_check_loc"></div>
+        <div id="sw-bypass_lan"></div>
+        <div class="card">
+          <div class="ctitle">Профили</div>
+          <div class="hint">Установлено профилей: <span id="profCount">0</span></div>
+          <div class="row">
+            <button id="btnOpenPickerMod" class="pill primary" type="button">Выбрать профиль</button>
+            <button id="btnBaseAwg" class="opill" type="button">Базовый ZIP</button>
+            <button id="btnImportProf" class="opill" type="button">Импорт</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="ctitle">Внешний SOCKS5</div>
+          <input id="in-ext_socks_addr" type="text" placeholder="127.0.0.1:1819">
+          <div class="row">
+            <button class="chip" data-ext="off" type="button">Выкл</button>
+            <button class="chip" data-ext="ai" type="button">Только ИИ</button>
+            <button class="chip" data-ext="awg" type="button">Вместо AWG</button>
+            <button class="pill primary" data-save="1" type="button">Сохранить</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- SUBVIEW: TG -->
+      <div id="mod-tg" class="subview">
+        <div class="back-bar">
+          <button class="back-btn" data-modback="1" type="button">← Назад</button>
+          <div class="back-title">Telegram (tg-ws-proxy)</div>
+        </div>
         <div id="sw-enable_tgws"></div>
         <div class="card">
           <div class="field"><label>Адрес</label><input id="in-tgws_addr" type="text"></div>
@@ -462,7 +610,12 @@ pre.mono{
         </div>
       </div>
 
-      <div id="mtab-doh" class="subtab">
+      <!-- SUBVIEW: DOH -->
+      <div id="mod-doh" class="subview">
+        <div class="back-bar">
+          <button class="back-btn" data-modback="1" type="button">← Назад</button>
+          <div class="back-title">DoH DNS и Supercell</div>
+        </div>
         <div id="sw-enable_doh"></div>
         <div class="card">
           <div class="field"><label>DoH серверы</label><textarea id="in-doh_endpoints"></textarea></div>
@@ -471,14 +624,30 @@ pre.mono{
         <div id="sw-enable_supercell_dns"></div>
       </div>
 
-      <div id="mtab-lists" class="subtab">
+      <!-- SUBVIEW: LISTS -->
+      <div id="mod-lists" class="subview">
+        <div class="back-bar">
+          <button class="back-btn" data-modback="1" type="button">← Назад</button>
+          <div class="back-title">Чёрный / белый список</div>
+        </div>
         <div class="card">
+          <div class="ctitle">Режим фильтрации</div>
           <div class="row">
             <button class="chip" data-filter="blacklist" type="button">Чёрный список</button>
             <button class="chip" data-filter="whitelist" type="button">Белый список</button>
           </div>
-          <div class="field"><label>Чёрный (мимо VPN)</label><textarea id="in-blacklist_domains"></textarea></div>
-          <div class="field"><label>Белый (через VPN)</label><textarea id="in-whitelist_domains"></textarea></div>
+        </div>
+        <div class="card">
+          <div class="ctitle">Приложения</div>
+          <div class="hint">Выбранные приложения в чёрном списке идут мимо VPN (кроме ИИ при включённом ИИ-фиксе).</div>
+          <div class="row">
+            <button class="pill primary" data-pickapps="blacklist" type="button">Чёрный (<span id="cntBlApps">0</span>)</button>
+            <button class="opill" data-pickapps="whitelist" type="button">Белый (<span id="cntWlApps">0</span>)</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="field"><label>Домены — чёрный список (мимо VPN)</label><textarea id="in-blacklist_domains"></textarea></div>
+          <div class="field"><label>Домены — белый список (через VPN)</label><textarea id="in-whitelist_domains"></textarea></div>
           <button class="pill primary" data-save="1" type="button">Сохранить</button>
         </div>
       </div>
@@ -509,7 +678,7 @@ pre.mono{
       <div class="card">
         <div class="row-bw">
           <div class="ctitle">Лог маршрутов</div>
-          <div class="row">
+          <div class="row-nowrap">
             <button id="btnLogRef" class="pill" type="button">Обновить</button>
             <button id="btnLogClr" class="opill" type="button">Очистить</button>
           </div>
@@ -526,7 +695,7 @@ pre.mono{
           <div class="ctitle">Bypass Tunnel · Rust Beta</div>
           <span class="badge on">v1.5.0-rust</span>
         </div>
-        <div class="hint">Логика приложения, хранилище профилей, policy JSON и игра «Трубы» написаны на Rust (JNI + zero-AndroidX оболочка). Сетевое ядро: общее core.aar (Go). Ставится рядом с основной версией.</div>
+        <div class="hint">Логика приложения, профили, policy JSON и «Трубы» написаны на Rust (JNI + zero-AndroidX). Сетевое ядро: общее core.aar (Go).</div>
         <div class="row">
           <button id="btnFruit" class="pill primary" type="button">Fruit Ninja</button>
           <button class="opill" data-url="https://github.com/Korsany/bypass-tunnel" type="button">GitHub</button>
@@ -535,12 +704,10 @@ pre.mono{
       </div>
 
       <div class="card">
+        <div class="ctitle">Трубы (Rust)</div>
         <div class="row-bw">
-          <div>
-            <div class="ctitle">Трубы (Rust)</div>
-            <div id="puzMeta" class="hint">Уровень 1 · Баллы: 0</div>
-          </div>
-          <div class="row">
+          <div id="puzMeta" class="hint">Уровень 1 · Баллы: 0</div>
+          <div class="row-nowrap">
             <button id="btnPuzReset" class="opill" type="button">Заново</button>
             <button id="btnPuzNext" class="pill primary" style="display:none" type="button">Дальше</button>
           </div>
@@ -572,6 +739,58 @@ pre.mono{
 
 <div id="toast" class="toast"></div>
 
+<!-- Kotlin-style Profile Picker Dialog -->
+<div id="pickerModal" class="modal-bg">
+  <div class="modal">
+    <div class="row-bw">
+      <div id="pickerTitle" class="modal-t">Профили AmneziaWG (0)</div>
+      <span class="modal-sub">⋮ — действия</span>
+    </div>
+    <label class="check-row" style="align-items:flex-start;padding:4px 0">
+      <input id="chkPickerAuto" type="checkbox" style="margin-top:2px">
+      <span><strong style="display:block;font-size:13.5px">Автовыбор (мин. пинг)</strong><span class="hint" style="font-size:11.5px">Выбирается профиль с мин. пингом. Сними для ручного выбора</span></span>
+    </label>
+    <div id="pickerList" class="modal-scroll"></div>
+    <div class="modal-foot">
+      <button id="btnPickerPing" class="text-btn" type="button">Пинг</button>
+      <button id="btnPickerClose" class="text-btn" type="button">Закрыть</button>
+    </div>
+  </div>
+</div>
+
+<!-- Profile Editor Modal (opened from ⋮ menu) -->
+<div id="profEditModal" class="modal-bg">
+  <div class="modal">
+    <div class="row-bw">
+      <div id="peTitle" class="modal-t">Профиль</div>
+      <button id="btnPeDel" class="pill danger" type="button">Удалить</button>
+    </div>
+    <div class="field"><label>Имя</label><input id="peName" type="text"></div>
+    <div class="field"><label>Конфиг</label><textarea id="peConf" style="min-height:180px"></textarea></div>
+    <div class="modal-foot">
+      <button id="btnPeCancel" class="text-btn" type="button">Закрыть</button>
+      <button id="btnPeSave" class="pill primary" type="button">Сохранить</button>
+    </div>
+  </div>
+</div>
+
+<!-- Per-App Split Tunneling Modal -->
+<div id="appsModal" class="modal-bg">
+  <div class="modal">
+    <div class="row-bw">
+      <div id="appsTitle" class="modal-t">Приложения</div>
+      <button id="btnAppsRu" class="chip" type="button" style="display:none">RU</button>
+    </div>
+    <input id="appsSearch" type="text" placeholder="Поиск…">
+    <div id="appsList" class="modal-scroll"></div>
+    <div class="modal-foot">
+      <button id="btnAppsCancel" class="text-btn" type="button">Отмена</button>
+      <button id="btnAppsSave" class="pill primary" type="button">Сохранить</button>
+    </div>
+  </div>
+</div>
+
+<!-- Update Modal -->
 <div id="updModal" class="modal-bg">
   <div class="modal">
     <div class="row-bw">
@@ -587,6 +806,7 @@ pre.mono{
   </div>
 </div>
 
+<!-- Fruit Ninja Overlay -->
 <div id="gameModal" class="game-bg">
   <div class="game-bar">
     <div class="ctitle">Fruit Ninja</div>
@@ -599,6 +819,7 @@ pre.mono{
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const splitList = raw => String(raw || "").split(/[,;\s\n\r]+/).map(x => x.trim()).filter(Boolean);
 
 let seq = 1;
 const pending = new Map();
@@ -626,14 +847,18 @@ window.__push = (kind, data) => {
   if (kind === "error" && data) toast(data.message || "Ошибка");
 };
 
-let S = { settings: {}, profiles: [], vpn: { running: false }, warpType: "awg2", warpDns: "1111", updUrl: "", updAvail: false };
+let S = {
+  settings: {}, profiles: [], pings: {}, installedApps: null,
+  appsTarget: "blacklist", appsSelected: new Set(),
+  vpn: { running: false }, warpType: "awg2", warpDns: "1111", updUrl: "", updAvail: false
+};
 
 function toast(msg) {
   const t = $("#toast");
   t.textContent = msg;
   t.classList.add("show");
   clearTimeout(t._t);
-  t._t = setTimeout(() => t.classList.remove("show"), 2800);
+  t._t = setTimeout(() => t.classList.remove("show"), 2600);
 }
 
 function makeSw(id, title, sub) {
@@ -641,14 +866,7 @@ function makeSw(id, title, sub) {
   if (!el) return;
   el.className = "sw-row";
   el.innerHTML = `<div class="lbl"><strong>${esc(title)}</strong>${sub ? `<span>${esc(sub)}</span>` : ""}</div><button class="sw" type="button" data-sw="${id}"></button>`;
-  el.querySelector("button").onclick = () => { S.settings[id] = !S.settings[id]; renderSettings(); saveSettings(); };
 }
-makeSw("enable_awg", "Включить AmneziaWG", "Зашифрованный туннель (netstack).");
-makeSw("awg_auto_select", "Автоподбор профиля", "Пробует профили по очереди при сбое.");
-makeSw("awg_check_loc", "Отсекать RU-выход", "Проверяет /cdn-cgi/trace.");
-makeSw("bypass_lan", "Локальная сеть мимо VPN", "Приватные диапазоны 192.168/16 и др.");
-makeSw("enable_doh", "Включить DoH", "Шифрованный DNS.");
-makeSw("enable_supercell_dns", "Supercell DNS", "Для Brawl Stars / Clash.");
 makeSw("enable_ai", "Включить обход ИИ", "Smart DNS только для доменов ИИ.");
 makeSw("ai_svc_apps", "ИИ-программы", "Antigravity, Cursor, OpenCode, Copilot.");
 makeSw("ai_plain_first", "Plain DNS сначала", "GeoHide UDP 53 (быстрее).");
@@ -656,14 +874,24 @@ makeSw("ai_quic_drop", "Блокировать QUIC (UDP 443)", "Перевод�
 makeSw("ai_fallback_awg", "Fallback на AWG", "При сбое Smart DNS.");
 makeSw("ai_route_awg", "Трафик ИИ через AWG", "Проксировать домены ИИ через туннель.");
 makeSw("enable_dpi", "Включить ciadpi", "Обход DPI для YouTube и Discord.");
+makeSw("enable_awg", "Включить AmneziaWG", "Зашифрованный туннель (netstack).");
+makeSw("awg_auto_select", "Автовыбор (мин. пинг)", "Выбирает самый быстрый профиль.");
+makeSw("awg_check_loc", "Отсекать RU-выход", "Проверяет /cdn-cgi/trace.");
+makeSw("bypass_lan", "Локальная сеть мимо VPN", "192.168.0.0/16 и другие LAN-подсети.");
 makeSw("enable_tgws", "Включить Telegram WS", "MTProto/WebSocket прокси.");
+makeSw("enable_doh", "Включить DoH", "Шифрованный DNS.");
+makeSw("enable_supercell_dns", "Supercell DNS", "Для Brawl Stars / Clash.");
 makeSw("flow_log_enabled", "Запись лога маршрутов", "Показывать домены и решения.");
 
 const textKeys = ["ext_socks_addr","ai_custom_domains","dpi_addr","dpi_preset_or_args","dpi_yt_domains","dpi_dc_domains","tgws_addr","tgws_cf_workers","doh_endpoints","blacklist_domains","whitelist_domains"];
 const chkKeys = ["ai_svc_chatgpt","ai_svc_claude","ai_svc_gemini","ai_svc_others"];
 
 function modeLabel(m) { return m === "awg_all" ? "AWG All" : m === "dpi_only" ? "DPI Only" : "Smart"; }
-
+function modeHint(m) {
+  if (m === "awg_all") return "Весь трафик (кроме исключений) через AmneziaWG.";
+  if (m === "dpi_only") return "YouTube/Discord и основной трафик через ciadpi (без VPN).";
+  return "ИИ, чёрный/белый список, автовыбор маршрута (AWG / DPI).";
+}
 function willLaunchText(s) {
   const parts = [];
   if (s.enable_awg) parts.push("VPN");
@@ -678,68 +906,130 @@ function switchPage(name) {
   $$(".page").forEach(p => p.classList.toggle("active", p.id === `page-${name}`));
   $$(".bnav button").forEach(b => b.classList.toggle("active", b.dataset.page === name));
   $("#topTitle").textContent = name === "home" ? "Bypass Tunnel" : name === "modules" ? "Модули" : name === "tools" ? "Инструменты" : "Ещё";
+  if (name === "modules") openModSub(null);
   if (name === "tools") refreshLog();
   if (name === "more") call("puzzle_load").then(renderPuzzle).catch(() => {});
 }
-function switchMtab(name) {
-  $$("[data-mtab]").forEach(c => c.classList.toggle("on", c.dataset.mtab === name));
-  $$(".subtab").forEach(t => t.classList.toggle("active", t.id === `mtab-${name}`));
+function openModSub(id) {
+  $$("#page-modules .subview").forEach(v => v.classList.remove("active"));
+  if (!id) $("#mod-overview").classList.add("active");
+  else {
+    const el = $(`#mod-${id}`);
+    if (el) el.classList.add("active");
+  }
 }
+
 $$(".bnav button").forEach(b => b.onclick = () => switchPage(b.dataset.page));
-$$("[data-mtab]").forEach(c => c.onclick = () => switchMtab(c.dataset.mtab));
-$$("[data-jump]").forEach(el => el.onclick = () => {
-  const [p, m] = el.dataset.jump.split(":");
-  switchPage(p);
-  if (p === "modules" && m) switchMtab(m);
-});
+$$("[data-modsub]").forEach(b => b.onclick = () => openModSub(b.dataset.modsub));
+$$("[data-modback]").forEach(b => b.onclick = () => openModSub(null));
+$$("[data-openmod]").forEach(b => b.onclick = () => { switchPage("modules"); openModSub(b.dataset.openmod); });
 
 function renderSettings() {
   const s = S.settings || {};
-  $$("[data-sw]").forEach(el => el.classList.toggle("on", !!s[el.dataset.sw]));
+  $$("[data-sw]").forEach(el => {
+    el.classList.toggle("on", !!s[el.dataset.sw]);
+    el.onclick = () => { S.settings[el.dataset.sw] = !S.settings[el.dataset.sw]; renderSettings(); saveSettings(); };
+  });
   textKeys.forEach(k => { const el = $(`#in-${k}`); if (el && document.activeElement !== el) el.value = s[k] ?? ""; });
   chkKeys.forEach(k => { const el = $(`#chk-${k}`); if (el) el.checked = !!s[k]; });
+  $$("[data-rmode]").forEach(c => c.classList.toggle("on", c.dataset.rmode === (s.routing_mode || "smart")));
+  $("#rmodeHint").textContent = modeHint(s.routing_mode || "smart");
   $$("[data-ext]").forEach(c => c.classList.toggle("on", c.dataset.ext === (s.ext_socks_mode || "off")));
   $$("[data-aidnsmode]").forEach(c => c.classList.toggle("on", c.dataset.aidnsmode === (s.ai_dns_mode || "auto")));
   $$("[data-aiprov]").forEach(c => c.classList.toggle("on", c.dataset.aiprov === (s.ai_dns_provider || "")));
   $("#aiProvRow").style.display = s.ai_dns_mode === "manual" ? "flex" : "none";
   $$("[data-filter]").forEach(c => c.classList.toggle("on", c.dataset.filter === (s.filter_mode || "blacklist")));
+  $("#chkPickerAuto").checked = !!s.awg_auto_select;
+
+  const blCount = splitList(s.blacklist_apps).length;
+  const wlCount = splitList(s.whitelist_apps).length;
+  const aiCount = splitList(s.ai_apps).length;
+  $("#cntBlApps").textContent = blCount;
+  $("#cntWlApps").textContent = wlCount;
+  $("#cntAiApps").textContent = aiCount;
+  $("#profCount").textContent = (S.profiles || []).length;
 
   $("#hMode").textContent = modeLabel(s.routing_mode);
   if (!S.vpn.running && !S.vpn.connecting && !S.vpn.error) {
     $("#hDetail").textContent = willLaunchText(s);
   }
-  const cleanName = (s.selected_profile || "").replace(/\.conf$/i, "");
-  $("#homeProf").textContent = cleanName || ((S.profiles || []).length ? S.profiles[0].name.replace(/\.conf$/i, "") : "Нет профилей");
-  $("#homeProfBtn").textContent = s.awg_auto_select ? "Авто" : "Сменить";
-  $("#profCount").textContent = (S.profiles || []).length;
+  const cleanName = (s.selected_profile || "").replace(/\.conf$/i, "")
+    || ((S.profiles || []).length ? S.profiles[0].name.replace(/\.conf$/i, "") : "Нет профилей");
+  $("#homeProf").textContent = cleanName;
+  $("#homeProfBtn").textContent = s.awg_auto_select ? "Авто" : "Выбор";
 
   const wl = s.filter_mode === "whitelist";
+  const appCnt = wl ? wlCount : blCount;
+  const listSub = `${wl ? "Белый список" : "Чёрный список (*.ru)"}${appCnt ? ` · прилож.: ${appCnt}` : ""}`;
   $("#bLists").textContent = wl ? "Белый" : "Чёрный";
-  $("#sLists").textContent = wl ? (s.whitelist_domains || "Только выбранные сайты") : "Чёрный список (*.ru)";
-  const awgOn = !!(s.enable_awg || s.enable_doh);
-  $("#bAwg").textContent = awgOn ? "Готов" : "Выкл"; $("#bAwg").classList.toggle("on", awgOn);
-  $("#sAwg").textContent = s.enable_supercell_dns ? "AmneziaWG + DoH DNS" : "AmneziaWG + DoH";
-  $("#bAi").textContent = s.enable_ai ? "Готов" : "Выкл"; $("#bAi").classList.toggle("on", !!s.enable_ai);
+  $("#sLists").textContent = listSub;
+  $("#mbLists").textContent = wl ? "Белый" : "Чёрный";
+  $("#msLists").textContent = listSub;
+
+  const awgOn = !!s.enable_awg;
+  $("#bAwg").textContent = (awgOn || s.enable_doh) ? "Готов" : "Выкл";
+  $("#bAwg").classList.toggle("on", awgOn || !!s.enable_doh);
+  $("#mbAwg").textContent = awgOn ? "Вкл" : "Выкл"; $("#mbAwg").classList.toggle("on", awgOn);
+  $("#msAwg").textContent = `${s.awg_auto_select ? "Авто" : "Ручной"} · ${cleanName}`;
+
+  const aiOn = !!s.enable_ai;
+  $("#bAi").textContent = aiOn ? "Готов" : "Выкл"; $("#bAi").classList.toggle("on", aiOn);
+  $("#mbAi").textContent = aiOn ? "Вкл" : "Выкл"; $("#mbAi").classList.toggle("on", aiOn);
+  $("#msAi").textContent = S.vpn.ai_dns ? `Умный DNS: ${S.vpn.ai_dns}` : `Умный DNS: ${s.ai_dns_mode === "manual" ? (s.ai_dns_provider || "авто") : "авто"}`;
   $("#sAi").textContent = S.vpn.ai_dns ? `Умный DNS: ${S.vpn.ai_dns}` : "Умный DNS (GeoHide / DoH)";
-  $("#bDpi").textContent = s.enable_dpi ? "Вкл" : "Выкл"; $("#bDpi").classList.toggle("on", !!s.enable_dpi);
-  $("#sDpi").textContent = s.enable_dpi ? `Стратегия: ${S.vpn.dpi_preset || s.dpi_preset_or_args || "auto_chain"}` : "Быстрее VPN; если тормозит — AWG";
-  $("#bTg").textContent = s.enable_tgws ? "Вкл" : "Выкл"; $("#bTg").classList.toggle("on", !!s.enable_tgws);
-  $("#sTg").textContent = s.enable_tgws ? (s.tgws_addr || "127.0.0.1:1443") : "WS + Cloudflare Workers";
+
+  const dpiOn = !!s.enable_dpi;
+  const dpiName = S.vpn.dpi_preset || s.dpi_preset_or_args || "auto_chain";
+  $("#bDpi").textContent = dpiOn ? "Вкл" : "Выкл"; $("#bDpi").classList.toggle("on", dpiOn);
+  $("#mbDpi").textContent = dpiOn ? "Вкл" : "Выкл"; $("#mbDpi").classList.toggle("on", dpiOn);
+  $("#msDpi").textContent = `Стратегия: ${dpiName}`;
+  $("#sDpi").textContent = dpiOn ? `Стратегия: ${dpiName}` : "Быстрее VPN; если тормозит — AWG";
+
+  const tgOn = !!s.enable_tgws;
+  $("#bTg").textContent = tgOn ? "Вкл" : "Выкл"; $("#bTg").classList.toggle("on", tgOn);
+  $("#mbTg").textContent = tgOn ? "Вкл" : "Выкл"; $("#mbTg").classList.toggle("on", tgOn);
+  $("#msTg").textContent = tgOn ? (s.tgws_addr || "127.0.0.1:1443") : "Выкл · работает отдельно от VPN";
+  $("#sTg").textContent = tgOn ? (s.tgws_addr || "127.0.0.1:1443") : "WS + Cloudflare Workers";
+
+  const dohOn = !!s.enable_doh;
+  $("#mbDoh").textContent = dohOn ? "Вкл" : "Выкл"; $("#mbDoh").classList.toggle("on", dohOn);
+  $("#msDoh").textContent = s.enable_supercell_dns ? "1.1.1.1 / Supercell DNS" : "DoH DNS";
 }
 
-function renderProfiles() {
+function renderPicker() {
+  const list = S.profiles || [];
   const sel = S.settings.selected_profile || "";
-  $("#profList").innerHTML = (S.profiles || []).map(p => `
-    <div class="item ${p.name === sel ? "sel" : ""}">
-      <div class="grow">
-        <div class="t">${esc(p.name.replace(/\.conf$/i, ""))}</div>
-        <div class="s">${esc(p.endpoint || "")} · AWG ${esc(p.awg_version)}</div>
-      </div>
-      <button class="pill ${p.name === sel ? "primary" : ""}" data-psel="${esc(p.name)}" type="button">${p.name === sel ? "✓" : "Выбр."}</button>
-      <button class="pill danger" data-pdel="${esc(p.name)}" type="button">×</button>
-    </div>`).join("") || `<div class="hint">Нет профилей — нажми «Базовый ZIP» или «Импорт».</div>`;
-  $$("[data-psel]").forEach(b => b.onclick = async () => { applySnap(await call("select_profile", { name: b.dataset.psel })); toast("Профиль выбран"); });
-  $$("[data-pdel]").forEach(b => b.onclick = async () => { applySnap(await call("delete_profile", { name: b.dataset.pdel })); toast("Удалено"); });
+  $("#pickerTitle").textContent = `Профили AmneziaWG (${list.length})`;
+  $("#pickerList").innerHTML = list.map(p => {
+    const ms = S.pings[p.name];
+    const pingTxt = ms > 0 ? `${ms} ms` : (ms === -1 ? "оффлайн" : "—");
+    return `<div class="pp-row" data-psel="${esc(p.name)}">
+      <span class="pp-dot ${p.name === sel ? "sel" : ""}"></span>
+      <span class="pp-name">${esc(p.name.replace(/\.conf$/i, ""))}</span>
+      <span class="pp-ping">${pingTxt}</span>
+      <button class="pp-more" data-pmore="${esc(p.name)}" type="button">⋮</button>
+    </div>`;
+  }).join("") || `<div class="hint" style="padding:14px 0">Нет профилей. Нажми «Импорт» или «Базовый ZIP».</div>`;
+
+  $$("[data-psel]").forEach(row => row.onclick = async () => {
+    S.settings.awg_auto_select = false;
+    S.settings.selected_profile = row.dataset.psel;
+    await saveSettings();
+    renderPicker();
+    toast(`Выбран: ${row.dataset.psel.replace(/\.conf$/i, "")}`);
+  });
+  $$("[data-pmore]").forEach(btn => btn.onclick = async (e) => {
+    e.stopPropagation();
+    const name = btn.dataset.pmore;
+    try {
+      const r = await call("read_profile", { name });
+      $("#peTitle").textContent = name.replace(/\.conf$/i, "");
+      $("#peName").value = name;
+      $("#peConf").value = r.content || "";
+      $("#peName").dataset.orig = name;
+      $("#profEditModal").classList.add("show");
+    } catch (err) { toast(err.message); }
+  });
 }
 
 function applySnap(d) {
@@ -747,7 +1037,7 @@ function applySnap(d) {
   if (d.settings) S.settings = d.settings;
   if (d.profiles) S.profiles = d.profiles;
   renderSettings();
-  renderProfiles();
+  if ($("#pickerModal").classList.contains("show")) renderPicker();
 }
 
 function fmtBytes(n) {
@@ -759,8 +1049,7 @@ function fmtBytes(n) {
 
 function applyVpn(v) {
   S.vpn = v || {};
-  const on = !!v.running;
-  const conn = !!v.connecting;
+  const on = !!v.running, conn = !!v.connecting;
   $("#hDot").classList.toggle("on", on);
   $("#hStatus").textContent = conn ? "Подключение…" : (on ? "Подключено" : "Отключено");
   $("#btnPower").textContent = conn ? "Отмена" : (on ? "Выключить" : "Включить");
@@ -770,11 +1059,9 @@ function applyVpn(v) {
   if (on && (v.tx_bytes || v.rx_bytes)) {
     $("#hStats").style.display = "block";
     $("#hStats").textContent = `↑ ${fmtBytes(v.tx_bytes)}   ↓ ${fmtBytes(v.rx_bytes)}`;
-  } else {
-    $("#hStats").style.display = "none";
-  }
+  } else $("#hStats").style.display = "none";
   if (v.error) { $("#errCard").style.display = "flex"; $("#errText").textContent = v.error; }
-  else { $("#errCard").style.display = "none"; }
+  else $("#errCard").style.display = "none";
 
   const tg = v.tgws_link || "";
   $("#tgHomeCard").style.display = tg ? "flex" : "none";
@@ -789,8 +1076,39 @@ async function saveSettings() {
   textKeys.forEach(k => { const el = $(`#in-${k}`); if (el) s[k] = el.value; });
   chkKeys.forEach(k => { const el = $(`#chk-${k}`); if (el) s[k] = el.checked; });
   S.settings = s;
-  try { applySnap(await call("save_settings", { settings: s })); toast("Сохранено"); }
+  try { applySnap(await call("save_settings", { settings: s })); }
   catch (e) { toast(e.message); }
+}
+
+async function openAppsPicker(target) {
+  S.appsTarget = target;
+  const key = target === "whitelist" ? "whitelist_apps" : target === "ai" ? "ai_apps" : "blacklist_apps";
+  S.appsSelected = new Set(splitList(S.settings[key]));
+  $("#appsTitle").textContent = target === "whitelist" ? "Белый список приложений" : target === "ai" ? "Приложения ИИ" : "Чёрный список приложений";
+  $("#btnAppsRu").style.display = target === "blacklist" ? "inline-flex" : "none";
+  $("#appsSearch").value = "";
+  $("#appsList").innerHTML = `<div class="hint" style="padding:12px 0">Загружаю список приложений…</div>`;
+  $("#appsModal").classList.add("show");
+  if (!S.installedApps) {
+    try { S.installedApps = await call("list_apps"); }
+    catch (e) { $("#appsList").innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  }
+  renderAppsList();
+}
+
+function renderAppsList() {
+  const q = $("#appsSearch").value.trim().toLowerCase();
+  const arr = (S.installedApps || []).filter(a => !q || a.label.toLowerCase().includes(q) || a.pkg.toLowerCase().includes(q));
+  arr.sort((a, b) => (S.appsSelected.has(b.pkg) ? 1 : 0) - (S.appsSelected.has(a.pkg) ? 1 : 0) || a.label.localeCompare(b.label));
+  $("#appsList").innerHTML = arr.map(a => `
+    <label class="app-row">
+      <input type="checkbox" data-apkg="${esc(a.pkg)}" ${S.appsSelected.has(a.pkg) ? "checked" : ""}>
+      <span class="app-meta"><span class="l">${esc(a.label)}</span><span class="p">${esc(a.pkg)}</span></span>
+    </label>`).join("") || `<div class="hint" style="padding:12px 0">Ничего не найдено</div>`;
+  $$("[data-apkg]").forEach(cb => cb.onchange = () => {
+    if (cb.checked) S.appsSelected.add(cb.dataset.apkg);
+    else S.appsSelected.delete(cb.dataset.apkg);
+  });
 }
 
 function renderPuzzle(p) {
@@ -849,15 +1167,78 @@ $("#hMode").onclick = () => {
   S.settings.routing_mode = order[(order.indexOf(S.settings.routing_mode || "smart") + 1) % order.length];
   saveSettings();
 };
-$("#profCard").onclick = () => { switchPage("modules"); switchMtab("awg"); };
-$("#btnMenu").onclick = () => switchPage("more");
+$$("[data-rmode]").forEach(c => c.onclick = () => { S.settings.routing_mode = c.dataset.rmode; saveSettings(); toast(`Режим: ${modeLabel(c.dataset.rmode)}`); });
+
+const openPicker = () => { renderPicker(); $("#pickerModal").classList.add("show"); };
+$("#profCard").onclick = openPicker;
+$("#btnOpenPickerMod").onclick = openPicker;
+$("#btnPickerClose").onclick = () => $("#pickerModal").classList.remove("show");
+$("#pickerModal").onclick = e => { if (e.target === $("#pickerModal")) $("#pickerModal").classList.remove("show"); };
+$("#chkPickerAuto").onchange = () => { S.settings.awg_auto_select = $("#chkPickerAuto").checked; saveSettings(); };
+$("#btnPickerPing").onclick = async () => {
+  $("#btnPickerPing").textContent = "Пинг…";
+  try {
+    const res = await call("ping_profiles");
+    S.pings = res || {};
+    if (S.settings.awg_auto_select) {
+      let best = "", bestMs = 1e9;
+      for (const [k, v] of Object.entries(S.pings)) {
+        if (v > 0 && v < bestMs) { bestMs = v; best = k; }
+      }
+      if (best) { S.settings.selected_profile = best; await saveSettings(); }
+    }
+    renderPicker();
+    toast("Пинг обновлён");
+  } catch (e) { toast(e.message); }
+  finally { $("#btnPickerPing").textContent = "Пинг"; }
+};
+
+$("#btnPeCancel").onclick = () => $("#profEditModal").classList.remove("show");
+$("#btnPeSave").onclick = async () => {
+  try {
+    applySnap(await call("save_profile", { name: $("#peName").value, content: $("#peConf").value }));
+    $("#profEditModal").classList.remove("show");
+    toast("Профиль сохранён");
+  } catch (e) { toast(e.message); }
+};
+$("#btnPeDel").onclick = async () => {
+  const name = $("#peName").dataset.orig || $("#peName").value;
+  try {
+    applySnap(await call("delete_profile", { name }));
+    $("#profEditModal").classList.remove("show");
+    toast("Профиль удалён");
+  } catch (e) { toast(e.message); }
+};
+
+$$("[data-pickapps]").forEach(b => b.onclick = () => openAppsPicker(b.dataset.pickapps));
+$("#appsSearch").oninput = renderAppsList;
+$("#btnAppsCancel").onclick = () => $("#appsModal").classList.remove("show");
+$("#btnAppsRu").onclick = () => {
+  const known = new Set(["com.idamob.tinkoff.android","com.wildberries.ru","com.avito.android","com.vkontakte.android","com.vk.vkvideo","com.yandex.browser","com.yandex.bank"]);
+  let added = 0;
+  for (const a of (S.installedApps || [])) {
+    if ((a.pkg.startsWith("ru.") || known.has(a.pkg)) && !S.appsSelected.has(a.pkg)) {
+      S.appsSelected.add(a.pkg); added++;
+    }
+  }
+  renderAppsList();
+  toast(added ? `Добавлено RU-приложений: ${added}` : "Все RU-приложения уже выбраны");
+};
+$("#btnAppsSave").onclick = async () => {
+  const key = S.appsTarget === "whitelist" ? "whitelist_apps" : S.appsTarget === "ai" ? "ai_apps" : "blacklist_apps";
+  S.settings[key] = [...S.appsSelected].join(", ");
+  await saveSettings();
+  $("#appsModal").classList.remove("show");
+  toast(`Сохранено приложений: ${S.appsSelected.size}`);
+};
+
 $("#btnVer").onclick = () => { $("#updModal").classList.add("show"); checkUpdate(); };
 $("#btnUpdClose").onclick = () => $("#updModal").classList.remove("show");
 $("#btnUpdCheck").onclick = checkUpdate;
 $("#btnUpdOpen").onclick = () => { if (S.updUrl) call("open_url", { url: S.updUrl }); };
 $("#updModal").onclick = e => { if (e.target === $("#updModal")) $("#updModal").classList.remove("show"); };
 
-$$("[data-save]").forEach(b => b.onclick = saveSettings);
+$$("[data-save]").forEach(b => b.onclick = () => { saveSettings(); toast("Сохранено"); });
 $$("[data-ext]").forEach(c => c.onclick = () => { S.settings.ext_socks_mode = c.dataset.ext; saveSettings(); });
 $$("[data-aidnsmode]").forEach(c => c.onclick = () => { S.settings.ai_dns_mode = c.dataset.aidnsmode; saveSettings(); });
 $$("[data-aiprov]").forEach(c => c.onclick = () => { S.settings.ai_dns_provider = c.dataset.aiprov; saveSettings(); });
@@ -878,10 +1259,6 @@ const doBase = async () => {
 };
 $("#btnBaseAwg").onclick = doBase;
 $("#btnBaseAwg2").onclick = doBase;
-$("#btnSaveProf").onclick = async () => {
-  try { applySnap(await call("save_profile", { name: $("#edName").value, content: $("#edConf").value })); toast("Профиль сохранён"); }
-  catch (e) { toast(e.message); }
-};
 $("#btnGenWarp").onclick = async () => {
   const o = $("#warpOut"); o.style.display = "block"; o.textContent = "Генерирую WARP…";
   try {
@@ -891,7 +1268,6 @@ $("#btnGenWarp").onclick = async () => {
     toast(`WARP создан: ${r.name || ""}`);
   } catch (e) { o.textContent = e.message; toast(e.message); }
 };
-
 $("#btnProbeQuick").onclick = async () => {
   $("#probeCard").style.display = "flex"; $("#probeOut").textContent = "Проверяю…";
   try {
@@ -922,15 +1298,8 @@ $("#btnLogRef").onclick = refreshLog;
 $("#btnLogClr").onclick = () => call("clear_flow_log").then(refreshLog);
 $("#btnPuzReset").onclick = () => call("puzzle_reset").then(renderPuzzle);
 $("#btnPuzNext").onclick = () => call("puzzle_next").then(renderPuzzle);
-
-$("#btnFruit").onclick = () => {
-  $("#gameFrame").src = "file:///android_asset/game/index.html";
-  $("#gameModal").classList.add("show");
-};
-$("#btnGameClose").onclick = () => {
-  $("#gameModal").classList.remove("show");
-  $("#gameFrame").src = "about:blank";
-};
+$("#btnFruit").onclick = () => { $("#gameFrame").src = "file:///android_asset/game/index.html"; $("#gameModal").classList.add("show"); };
+$("#btnGameClose").onclick = () => { $("#gameModal").classList.remove("show"); $("#gameFrame").src = "about:blank"; };
 
 // Boot
 call("boot").then(applySnap).catch(e => toast(e.message));

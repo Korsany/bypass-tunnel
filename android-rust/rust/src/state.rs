@@ -76,7 +76,9 @@ pub struct Settings {
     pub filter_mode: String,
     #[serde(default = "def_bl")]
     pub blacklist_domains: String,
+    pub blacklist_apps: String,
     pub whitelist_domains: String,
+    pub whitelist_apps: String,
     #[serde(default = "t")]
     pub bypass_lan: bool,
     #[serde(default = "t")]
@@ -144,7 +146,9 @@ impl Default for Settings {
             routing_mode: smart(),
             filter_mode: bl(),
             blacklist_domains: def_bl(),
+            blacklist_apps: String::new(),
             whitelist_domains: String::new(),
+            whitelist_apps: String::new(),
             bypass_lan: true,
             enable_awg: true,
             awg_auto_select: true,
@@ -247,11 +251,17 @@ impl Settings {
         map.insert("filter_mode".into(), json!(fm));
         map.insert(
             "blacklist".into(),
-            json!({ "domains": split_entries(&self.blacklist_domains), "apps": [] }),
+            json!({
+                "domains": split_entries(&self.blacklist_domains),
+                "apps": split_entries(&self.blacklist_apps),
+            }),
         );
         map.insert(
             "whitelist".into(),
-            json!({ "domains": split_entries(&self.whitelist_domains), "apps": [] }),
+            json!({
+                "domains": split_entries(&self.whitelist_domains),
+                "apps": split_entries(&self.whitelist_apps),
+            }),
         );
         map.insert("ai_enabled".into(), json!(self.enable_ai));
         map.insert("ai_quic_drop".into(), json!(self.ai_quic_drop));
