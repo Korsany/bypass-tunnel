@@ -113,7 +113,11 @@ void main() {
 }";
 
 const RECT_FS: &str = "
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
 precision mediump float;
+#endif
 varying vec2 vLocal;
 uniform vec2 uSize;
 uniform float uRadius;
@@ -121,11 +125,11 @@ uniform float uBorder;
 uniform vec4 uColor;
 uniform vec4 uBorderColor;
 void main() {
-    vec2 half = uSize * 0.5;
-    vec2 p = vLocal - half;
-    float r = min(uRadius, min(half.x, half.y));
-    vec2 q = abs(p) - half + vec2(r);
-    float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+    vec2 hsz = uSize * 0.5;
+    vec2 p = vLocal - hsz;
+    float r = min(uRadius, min(hsz.x, hsz.y));
+    vec2 q = abs(p) - hsz + vec2(r, r);
+    float d = length(max(q, vec2(0.0, 0.0))) + min(max(q.x, q.y), 0.0) - r;
     float fillA = 1.0 - smoothstep(-0.7, 0.7, d);
     if (uBorder > 0.0) {
         float innerA = 1.0 - smoothstep(-0.7, 0.7, d + uBorder);
@@ -458,12 +462,12 @@ impl Renderer {
         unsafe {
             glUseProgram(self.rect_prog);
             glUniform2f(self.r_screen, self.w, self.h);
-            glUniform2f(self.r_size, 10000.0, 10000.0);
+            glUniform2f(self.r_size, 1000.0, 1000.0);
             glUniform1f(self.r_radius, 0.0);
             glUniform1f(self.r_border, 0.0);
             glUniform4f(self.r_color, color.r, color.g, color.b, color.a);
             glUniform4f(self.r_bcolor, color.r, color.g, color.b, color.a);
-            let dummy: [f32; 8] = [5000.0; 8];
+            let dummy: [f32; 8] = [500.0; 8];
             glEnableVertexAttribArray(self.r_pos as GLuint);
             glEnableVertexAttribArray(self.r_local as GLuint);
             glVertexAttribPointer(self.r_pos as GLuint, 2, GL_FLOAT, 0, 8, verts.as_ptr() as *const c_void);
@@ -475,11 +479,11 @@ impl Renderer {
     pub fn triangle(&self, x0: f32, y0: f32, x1: f32, y1: f32, x2: f32, y2: f32, color: Color) {
         let s = self.scale;
         let verts: [f32; 6] = [x0 * s, y0 * s, x1 * s, y1 * s, x2 * s, y2 * s];
-        let dummy: [f32; 6] = [5000.0; 6];
+        let dummy: [f32; 6] = [500.0; 6];
         unsafe {
             glUseProgram(self.rect_prog);
             glUniform2f(self.r_screen, self.w, self.h);
-            glUniform2f(self.r_size, 10000.0, 10000.0);
+            glUniform2f(self.r_size, 1000.0, 1000.0);
             glUniform1f(self.r_radius, 0.0);
             glUniform1f(self.r_border, 0.0);
             glUniform4f(self.r_color, color.r, color.g, color.b, color.a);
