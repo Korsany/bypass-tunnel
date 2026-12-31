@@ -1,4 +1,4 @@
-mod fruit;
+mod fn_game;
 mod gl;
 #[path = "../../../desktop/gui/src/puzzle.rs"]
 mod puzzle;
@@ -107,7 +107,10 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeGlCreated(
             *g = Some(Renderer::new());
         }
     }
-    with_ui(|u| u.dirty = true);
+    with_ui(|u| {
+        u.fruit.invalidate_gl();
+        u.dirty = true;
+    });
 }
 
 #[no_mangle]
@@ -206,7 +209,9 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeOnBack(
 ) -> jboolean {
     let handled = with_ui(|u| {
         if u.in_fruit {
-            u.in_fruit = false;
+            if !u.fruit.on_back() {
+                u.in_fruit = false;
+            }
             u.dirty = true;
             return true;
         }

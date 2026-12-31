@@ -18,6 +18,7 @@ const GL_SCISSOR_TEST: GLenum = 0x0C11;
 const GL_TEXTURE_2D: GLenum = 0x0DE1;
 const GL_TEXTURE0: GLenum = 0x84C0;
 const GL_ALPHA: GLenum = 0x1906;
+const GL_RGBA: GLenum = 0x1908;
 const GL_UNSIGNED_BYTE: GLenum = 0x1401;
 const GL_FLOAT: GLenum = 0x1406;
 const GL_LINEAR: GLint = 0x2601;
@@ -161,6 +162,16 @@ void main() {
     gl_FragColor = vec4(uColor.rgb, uColor.a * a);
 }";
 
+const RGBA_FS: &str = "
+precision mediump float;
+varying vec2 vUv;
+uniform sampler2D uTex;
+uniform vec4 uColor;
+void main() {
+    vec4 t = texture2D(uTex, vUv);
+    gl_FragColor = vec4(t.rgb * uColor.rgb, t.a * uColor.a);
+}";
+
 const ATLAS_SIZE: i32 = 1024;
 
 #[derive(Clone, Copy)]
@@ -208,6 +219,13 @@ pub struct Renderer {
     t_screen: GLint,
     t_tex: GLint,
     t_color: GLint,
+
+    rgba_prog: GLuint,
+    g_pos: GLint,
+    g_uv: GLint,
+    g_screen: GLint,
+    g_tex: GLint,
+    g_color: GLint,
 
     atlas_tex: GLuint,
     atlas_x: i32,
@@ -272,6 +290,7 @@ impl Renderer {
     pub fn new() -> Self {
         let rect_prog = link_program(RECT_VS, RECT_FS);
         let tex_prog = link_program(TEX_VS, TEX_FS);
+        let rgba_prog = link_program(TEX_VS, RGBA_FS);
 
         let mut atlas_tex: GLuint = 0;
         unsafe {
@@ -312,6 +331,12 @@ impl Renderer {
             t_screen: loc(tex_prog, "uScreen"),
             t_tex: loc(tex_prog, "uTex"),
             t_color: loc(tex_prog, "uColor"),
+            rgba_prog,
+            g_pos: aloc(rgba_prog, "aPos"),
+            g_uv: aloc(rgba_prog, "aUv"),
+            g_screen: loc(rgba_prog, "uScreen"),
+            g_tex: loc(rgba_prog, "uTex"),
+            g_color: loc(rgba_prog, "uColor"),
             atlas_tex,
             atlas_x: 1,
             atlas_y: 1,
@@ -338,6 +363,81 @@ impl Renderer {
                 glDeleteProgram(self.tex_prog);
                 self.tex_prog = 0;
             }
+            if self.rgba_prog != 0 {
+                glDeleteProgram(self.rgba_prog);
+                self.rgba_prog = 0;
+            }
+        }
+    }
+
+    pub fn upload_rgba_texture(&self, w: u32, h: u32, rgba: &[u8]) -> u32 {
+        let mut tex: GLuint = 0;
+        unsafe {
+            glGenTextures(1, &mut tex);
+            glBindTexture(GL_TEXTURE_2D, tex);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glTexImage2D(
+                GL_TEXTURE_2D,
+                0,
+                GL_RGBA as GLint,
+                w as GLsizei,
+                h as GLsizei,
+                0,
+                GL_RGBA,
+                GL_UNSIGNED_BYTE,
+                rgba.as_ptr() as *const c_void,
+            );
+        }
+        tex
+    }
+
+    pub fn delete_texture(&self, tex: u32) {
+        if tex != 0 {
+            unsafe { glDeleteTextures(1, &tex); }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_rgba_tex(&self, tex: u32, x: f32, y: f32, w: f32, h: f32, rot: f32, flip_x: bool, tint: Color) {
+        if tex == 0 || w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        let s = self.scale;
+        let cx = (x + w * 0.5) * s;
+        let cy = (y + h * 0.5) * s;
+        let hw = w * 0.5 * s;
+        let hh = h * 0.5 * s;
+        let (sin, cos) = rot.sin_cos();
+        let tr = |lx: f32, ly: f32| -> (f32, f32) {
+            (cx + lx * cos - ly * sin, cy + lx * sin + ly * cos)
+        };
+        let (p0x, p0y) = tr(-hw, -hh);
+        let (p1x, p1y) = tr(hw, -hh);
+        let (p2x, p2y) = tr(-hw, hh);
+        let (p3x, p3y) = tr(hw, hh);
+        let (u0, u1) = if flip_x { (1.0f32, 0.0f32) } else { (0.0f32, 1.0f32) };
+        let verts: [f32; 16] = [
+            p0x, p0y, u0, 0.0,
+            p1x, p1y, u1, 0.0,
+            p2x, p2y, u0, 1.0,
+            p3x, p3y, u1, 1.0,
+        ];
+        unsafe {
+            glUseProgram(self.rgba_prog);
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, tex);
+            glUniform1i(self.g_tex, 0);
+            glUniform2f(self.g_screen, self.w, self.h);
+            glUniform4f(self.g_color, tint.r, tint.g, tint.b, tint.a);
+            glEnableVertexAttribArray(self.g_pos as GLuint);
+            glEnableVertexAttribArray(self.g_uv as GLuint);
+            glVertexAttribPointer(self.g_pos as GLuint, 2, GL_FLOAT, 0, 16, verts.as_ptr() as *const c_void);
+            glVertexAttribPointer(self.g_uv as GLuint, 2, GL_FLOAT, 0, 16, verts.as_ptr().add(2) as *const c_void);
+            glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         }
     }
 

@@ -1,5 +1,5 @@
 //! Pure-Rust matte monochrome bento UI rendered via OpenGL ES 2.0 (zero WebView).
-use crate::fruit::FruitGame;
+use crate::fn_game::FruitGame;
 use crate::gl::{Color, Renderer};
 use crate::puzzle::{self, Board, Save};
 use crate::state::{split_entries, AppStore, ProfileMeta, APP_VERSION};
@@ -296,17 +296,9 @@ impl UiState {
 
     pub fn handle_touch(&mut self, action: i32, x: f32, y: f32, w: f32, h: f32) {
         if self.in_fruit {
-            if action == 0 && x <= 110.0 && y <= 58.0 {
+            if self.fruit.touch(action, x, y, w, h) {
                 self.in_fruit = false;
-                self.dirty = true;
-                return;
             }
-            if action == 0 && self.fruit.game_over_retry_hit(x, y, w, h) {
-                self.fruit.reset();
-                self.dirty = true;
-                return;
-            }
-            self.fruit.touch(action, x, y);
             self.dirty = true;
             return;
         }
