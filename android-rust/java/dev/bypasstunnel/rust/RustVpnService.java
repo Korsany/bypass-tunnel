@@ -129,9 +129,18 @@ public class RustVpnService extends VpnService {
             o.put("ai_dns", running ? Core.activeAIDNSProvider() : sAiDns);
             if (running) {
                 try {
-                    JSONObject tr = new JSONObject(Core.trafficJSON());
-                    o.put("tx_bytes", tr.optLong("tx_bytes", tr.optLong("tx", 0)));
-                    o.put("rx_bytes", tr.optLong("rx_bytes", tr.optLong("rx", 0)));
+                    String rawTr = Core.trafficJSON();
+                    if (rawTr != null && rawTr.trim().startsWith("[")) {
+                        JSONArray arr = new JSONArray(rawTr);
+                        long tx = 0L, rx = 0L;
+                        for (int i = 0; i < arr.length(); i++) {
+                            JSONObject it = arr.getJSONObject(i);
+                            tx += it.optLong("up", 0L);
+                            rx += it.optLong("down", 0L);
+                        }
+                        o.put("tx_bytes", tx);
+                        o.put("rx_bytes", rx);
+                    }
                 } catch (Throwable ignored) {}
             }
         } catch (Throwable ignored) {}

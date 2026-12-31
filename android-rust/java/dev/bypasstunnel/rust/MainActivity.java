@@ -530,12 +530,66 @@ public class MainActivity extends Activity {
             }
             case "pin_widget": {
                 final String kind = a.optString("kind", "toggle");
-                main.post(() -> {
-                    RustWidgets.requestPin(this, kind);
-                    toast("Запрос на добавление виджета отправлен");
-                });
+                main.post(() -> RustWidgets.requestPin(this, kind));
                 break;
             }
+            case "customize_widgets":
+                main.post(() -> RustWidgets.showCustomizeDialog(this));
+                break;
+            case "traffic_details":
+                bg.execute(() -> {
+                    try {
+                        String raw = Core.trafficJSON();
+                        JSONArray arr = (raw != null && raw.trim().startsWith("[")) ? new JSONArray(raw) : new JSONArray();
+                        if (arr.length() == 0) {
+                            pushEvent("traffic", new JSONObject().put("text", "Пока пусто. Включи туннель и попользуйся сетью.").toString());
+                            return;
+                        }
+                        long direct = 0L, dpi = 0L, awg = 0L;
+                        StringBuilder sb = new StringBuilder();
+                        PackageManager pm = getPackageManager();
+                        for (int i = 0; i < arr.length(); i++) {
+                            JSONObject it = arr.getJSONObject(i);
+                            String rt = it.optString("route", "");
+                            long tot = it.optLong("up", 0L) + it.optLong("down", 0L);
+                            if ("direct".equals(rt)) direct += tot;
+                            else if ("dpi".equals(rt)) dpi += tot;
+                            else if ("awg".equals(rt)) awg += tot;
+                        }
+                        sb.append("Напрямую: ").append(fmtBytes(direct))
+                          .append(" · ciadpi: ").append(fmtBytes(dpi))
+                          .append(" · AWG: ").append(fmtBytes(awg)).append('\n');
+                        int lim = Math.min(arr.length(), 15);
+                        for (int i = 0; i < lim; i++) {
+                            JSONObject it = arr.getJSONObject(i);
+                            String pkg = it.optString("app", "");
+                            String name = pkg.isEmpty() ? "Система" : pkg;
+                            if (!pkg.isEmpty()) {
+                                try {
+                                    CharSequence cs = pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0));
+                                    if (cs != null) name = cs.toString();
+                                } catch (Throwable ignored) {}
+                            }
+                            String rt = it.optString("route", "");
+                            String rtLbl = "direct".equals(rt) ? "Прямо" : "dpi".equals(rt) ? "DPI" : "awg".equals(rt) ? "AWG" : rt;
+                            sb.append(name).append(" [").append(rtLbl).append("] ↑")
+                              .append(fmtBytes(it.optLong("up", 0L))).append(" ↓")
+                              .append(fmtBytes(it.optLong("down", 0L))).append('\n');
+                        }
+                        pushEvent("traffic", new JSONObject().put("text", sb.toString().trim()).toString());
+                    } catch (Throwable e) {
+                        try { pushEvent("traffic", new JSONObject().put("text", "Ошибка: " + e.getMessage()).toString()); }
+                        catch (Throwable ignored) {}
+                    }
+                });
+                break;
+            case "copy_cf_worker":
+                main.post(() -> {
+                    ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("CF Worker JS", FLOWSEAL_WORKER_JS));
+                    toast("Код Cloudflare Worker скопирован");
+                });
+                break;
             case "dpi_tester": {
                 final String svc = a.optString("service", "youtube");
                 bg.execute(() -> {
@@ -595,28 +649,118 @@ public class MainActivity extends Activity {
         }
     }
 
+    private static String fmtBytes(long b) {
+        if (b < 1024L) return b + " B";
+        if (b < 1024L * 1024L) return String.format(Locale.US, "%.1f KB", b / 1024.0);
+        if (b < 1024L * 1024L * 1024L) return String.format(Locale.US, "%.1f MB", b / (1024.0 * 1024.0));
+        return String.format(Locale.US, "%.2f GB", b / (1024.0 * 1024.0 * 1024.0));
+    }
+
+    private static final String FLOWSEAL_WORKER_JS =
+        "import { connect } from \"cloudflare:sockets\";\n" +
+        "function toBytes(data) {\n" +
+        "  if (data instanceof ArrayBuffer) return new Uint8Array(data);\n" +
+        "  if (typeof data === \"string\") return new TextEncoder().encode(data);\n" +
+        "  if (data && typeof data.arrayBuffer === \"function\") return data.arrayBuffer().then((ab) => new Uint8Array(ab));\n" +
+        "  return new Uint8Array();\n" +
+        "}\n" +
+        "export default {\n" +
+        "  async fetch(request) {\n" +
+        "    if ((request.headers.get(\"Upgrade\") || \"\").toLowerCase() !== \"websocket\") return new Response(\"Expected websocket\", { status: 426 });\n" +
+        "    const url = new URL(request.url);\n" +
+        "    if (url.pathname !== \"/apiws\") return new Response(\"Not found\", { status: 404 });\n" +
+        "    const dst = url.searchParams.get(\"dst\");\n" +
+        "    const pair = new WebSocketPair();\n" +
+        "    const [client, server] = [pair[0], pair[1]];\n" +
+        "    server.accept();\n" +
+        "    const socket = connect({ hostname: dst, port: 443 });\n" +
+        "    const tcpReader = socket.readable.getReader();\n" +
+        "    const tcpWriter = socket.writable.getWriter();\n" +
+        "    server.addEventListener(\"message\", async (e) => { try { await tcpWriter.write(await toBytes(e.data)); } catch { try { server.close(1011, \"tcp write failed\"); } catch {} } });\n" +
+        "    server.addEventListener(\"close\", async () => { try { await tcpWriter.close(); } catch {} try { socket.close(); } catch {} });\n" +
+        "    (async () => { try { while (true) { const { value, done } = await tcpReader.read(); if (done) break; if (value) server.send(value); } } catch {} finally { try { server.close(); } catch {} try { tcpReader.releaseLock(); } catch {} try { socket.close(); } catch {} } })();\n" +
+        "    return new Response(null, { status: 101, webSocket: client });\n" +
+        "  },\n" +
+        "};\n";
+
     private void showFeedbackDialog() {
+        float d = getResources().getDisplayMetrics().density;
+        int pad = (int) (16 * d);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(pad, pad / 2, pad, 0);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        android.widget.Spinner spKind = new android.widget.Spinner(this);
+        spKind.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, new String[]{"Отзыв", "Баг", "Идея"}));
+        spKind.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        android.widget.Spinner spRate = new android.widget.Spinner(this);
+        spRate.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, new String[]{"5★", "4★", "3★", "2★", "1★"}));
+        spRate.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(spKind);
+        row.addView(spRate);
+        box.addView(row);
+
         EditText et = new EditText(this);
-        et.setHint("Опиши проблему или идею…");
+        et.setHint("Напиши отзыв, баг или идею…");
         et.setTextColor(Color.parseColor("#F2F2F2"));
         et.setHintTextColor(Color.parseColor("#777777"));
         et.setBackgroundColor(Color.parseColor("#272727"));
-        int pad = (int) (14 * getResources().getDisplayMetrics().density);
         et.setPadding(pad, pad, pad, pad);
         et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        et.setMinLines(4);
-        et.setMaxLines(8);
+        et.setMinLines(3);
+        et.setMaxLines(6);
+        box.addView(et);
+
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Отзыв (Rust Beta)")
-            .setView(et)
-            .setPositiveButton("Отправить", (d, w) -> {
-                String txt = et.getText().toString().trim();
-                if (txt.isEmpty()) return;
-                String body = txt + "\n\n---\nApp: Bypass Tunnel " + APP_VER + "-rust\nAndroid: " + Build.VERSION.RELEASE + " (" + Build.MODEL + ")";
-                String url = "https://github.com/Korsany/bypass-tunnel/issues/new?title="
-                    + Uri.encode("Rust Beta Feedback") + "&body=" + Uri.encode(body);
-                try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
-                catch (Throwable ignored) { toast("Не удалось открыть браузер"); }
+            .setTitle("Отправить отзыв")
+            .setView(box)
+            .setPositiveButton("Отправить", (dlg, w) -> {
+                final String msg = et.getText().toString().trim();
+                if (msg.length() < 3) {
+                    toast("Минимум 3 символа");
+                    return;
+                }
+                final String[] kindKeys = {"review", "bug", "idea"};
+                final String kind = kindKeys[Math.max(0, Math.min(2, spKind.getSelectedItemPosition()))];
+                final int rating = 5 - Math.max(0, Math.min(4, spRate.getSelectedItemPosition()));
+                bg.execute(() -> {
+                    String base = RustTelemetryConfig.STATS_BASE.replaceAll("/+$", "");
+                    String fpath = RustTelemetryConfig.STATS_F;
+                    if (!base.isEmpty() && !fpath.isEmpty()) {
+                        try {
+                            JSONObject payload = new JSONObject()
+                                .put("install_id", java.util.UUID.randomUUID().toString())
+                                .put("app_version", APP_VER + "-rust")
+                                .put("kind", kind)
+                                .put("rating", rating)
+                                .put("message", msg.length() > 2000 ? msg.substring(0, 2000) : msg);
+                            HttpURLConnection conn = (HttpURLConnection) new URL(base + fpath).openConnection();
+                            conn.setRequestMethod("POST");
+                            conn.setDoOutput(true);
+                            conn.setConnectTimeout(6000);
+                            conn.setReadTimeout(6000);
+                            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                            byte[] bytes = payload.toString().getBytes(StandardCharsets.UTF_8);
+                            conn.setFixedLengthStreamingMode(bytes.length);
+                            try (OutputStream os = conn.getOutputStream()) { os.write(bytes); }
+                            int code = conn.getResponseCode();
+                            conn.disconnect();
+                            if (code >= 200 && code < 300) toast("Спасибо! Отзыв отправлен");
+                            else toast("Ошибка отправки: HTTP " + code);
+                        } catch (Throwable e) {
+                            toast("Не отправилось: " + e.getMessage());
+                        }
+                    } else {
+                        String url = "https://github.com/Korsany/bypass-tunnel/issues/new?title="
+                            + Uri.encode("Rust Beta Feedback") + "&body=" + Uri.encode(msg);
+                        main.post(() -> {
+                            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
+                            catch (Throwable ignored) {}
+                        });
+                    }
+                });
             })
             .setNegativeButton("Отмена", null)
             .show();

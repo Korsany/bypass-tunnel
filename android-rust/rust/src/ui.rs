@@ -118,6 +118,9 @@ enum HitAction {
     CheckUpdate,
     DownloadUpdate,
     PinWidget(&'static str),
+    CustomizeWidgets,
+    TrafficDetails,
+    CopyCfWorker,
     DpiTester(&'static str),
     DpiApplyBest,
     Feedback,
@@ -177,6 +180,7 @@ pub struct UiState {
     pub dpi_test_log: String,
     pub awg_out: String,
     pub speed_out: String,
+    pub traffic_out: String,
     pub raw_log: String,
 
     pub upd_avail: bool,
@@ -233,6 +237,7 @@ impl UiState {
             dpi_test_log: String::new(),
             awg_out: String::new(),
             speed_out: String::new(),
+            traffic_out: String::new(),
             raw_log: String::new(),
             upd_avail: false,
             upd_latest: String::new(),
@@ -662,6 +667,16 @@ impl UiState {
             }
             HitAction::PinWidget(kind) => {
                 self.emit(json!({ "cmd": "pin_widget", "kind": kind }));
+            }
+            HitAction::CustomizeWidgets => {
+                self.emit(json!({ "cmd": "customize_widgets" }));
+            }
+            HitAction::TrafficDetails => {
+                self.traffic_out = "Загружаю статистику…".into();
+                self.emit(json!({ "cmd": "traffic_details" }));
+            }
+            HitAction::CopyCfWorker => {
+                self.emit(json!({ "cmd": "copy_cf_worker" }));
             }
             HitAction::DpiTester(svc) => {
                 self.dpi_best_cmd.clear();
@@ -1255,11 +1270,17 @@ impl UiState {
         y = self.draw_switch_card(r, x, w, y, "Включить Telegram WS", "MTProto/WebSocket прокси", "enable_tgws", s.enable_tgws);
         y = self.draw_field_card(r, x, w, y, "Локальный адрес", &s.tgws_addr, "tgws_addr", false);
         y = self.draw_field_card(r, x, w, y, "Cloudflare Worker", &s.tgws_cf_workers, "tgws_cf_workers", false);
+        r.rect(x, y, w, 92.0, 16.0, C_CARD);
+        r.text("Свой Cloudflare Worker", x + 16.0, y + 25.0, 14.0, true, C_TEXT);
+        let bw2 = (w - 40.0) * 0.5;
+        self.draw_pill(r, x + 16.0, y + 40.0, bw2, 36.0, "Код Worker", false, false, HitAction::CopyCfWorker);
+        self.draw_pill(r, x + 24.0 + bw2, y + 40.0, bw2, 36.0, "Гайд CF", false, true, HitAction::OpenUrl("https://github.com/Flowseal/tg-ws-proxy/blob/main/docs/RU/CfWorker.md"));
+        y += 102.0;
         if !self.vpn.tgws_link.is_empty() {
             y = self.draw_mono_card(r, x, w, y, "MTProto ссылка", &self.vpn.tgws_link);
-            let bw2 = (w - 8.0) * 0.5;
-            self.draw_pill(r, x, y, bw2, 38.0, "Копировать", true, false, HitAction::CopyTg);
-            self.draw_pill(r, x + bw2 + 8.0, y, bw2, 38.0, "Открыть в TG", false, true, HitAction::OpenTg);
+            let bw = (w - 8.0) * 0.5;
+            self.draw_pill(r, x, y, bw, 38.0, "Копировать", true, false, HitAction::CopyTg);
+            self.draw_pill(r, x + bw + 8.0, y, bw, 38.0, "Открыть в TG", false, true, HitAction::OpenTg);
             y += 48.0;
         }
         y
@@ -1312,7 +1333,7 @@ impl UiState {
 
     fn draw_tools(&mut self, r: &mut Renderer, x: f32, w: f32, mut y: f32) -> f32 {
         // Traffic & Speedtest card
-        let th = if self.speed_out.is_empty() { 114.0 } else { 142.0 };
+        let th = if self.speed_out.is_empty() { 154.0 } else { 182.0 };
         r.rect(x, y, w, th, 18.0, C_CARD);
         r.text("Трафик и спидтест", x + 16.0, y + 26.0, 14.5, true, C_TEXT);
         let tr_txt = if self.vpn.running {
@@ -1328,13 +1349,17 @@ impl UiState {
         r.text_ellip(&tr_txt, x + 16.0, y + 48.0, w - 32.0, 12.0, false, C_TEXT2);
         let bw2 = (w - 40.0) * 0.5;
         let bw3 = (w - 44.0) / 3.0;
-        self.draw_pill(r, x + 16.0, y + 64.0, bw3, 34.0, "Спидтест", true, false, HitAction::SpeedTest);
-        self.draw_pill(r, x + 22.0 + bw3, y + 64.0, bw3, 34.0, "Trace / IP", false, true, HitAction::AwgTrace);
-        self.draw_pill(r, x + 28.0 + bw3 * 2.0, y + 64.0, bw3, 34.0, "Связь", false, true, HitAction::Probe);
+        self.draw_pill(r, x + 16.0, y + 64.0, bw2, 34.0, "По приложениям", true, false, HitAction::TrafficDetails);
+        self.draw_pill(r, x + 24.0 + bw2, y + 64.0, bw2, 34.0, "Спидтест AWG", false, true, HitAction::SpeedTest);
+        self.draw_pill(r, x + 16.0, y + 106.0, bw2, 34.0, "Trace / IP", false, true, HitAction::AwgTrace);
+        self.draw_pill(r, x + 24.0 + bw2, y + 106.0, bw2, 34.0, "Проверить связь", false, true, HitAction::Probe);
         if !self.speed_out.is_empty() {
-            r.text_ellip(&self.speed_out, x + 16.0, y + 124.0, w - 32.0, 12.0, false, C_OK);
+            r.text_ellip(&self.speed_out, x + 16.0, y + 164.0, w - 32.0, 12.0, false, C_OK);
         }
         y += th + 10.0;
+        if !self.traffic_out.is_empty() {
+            y = self.draw_mono_card(r, x, w, y, "Трафик по маршрутам и приложениям", &self.traffic_out);
+        }
         if !self.probe_text.is_empty() {
             y = self.draw_mono_card(r, x, w, y, "Проверка связи", &self.probe_text);
         }
@@ -1342,13 +1367,14 @@ impl UiState {
             y = self.draw_mono_card(r, x, w, y, "Выходной узел", &self.awg_out);
         }
 
-        // Widgets card
-        r.rect(x, y, w, 92.0, 18.0, C_CARD);
+        // Widgets card (with Customize dialog!)
+        r.rect(x, y, w, 134.0, 18.0, C_CARD);
         r.text("Виджеты на рабочий стол", x + 16.0, y + 26.0, 14.5, true, C_TEXT);
         self.draw_pill(r, x + 16.0, y + 42.0, bw3, 34.0, "Мини 1×1", true, false, HitAction::PinWidget("mini"));
         self.draw_pill(r, x + 22.0 + bw3, y + 42.0, bw3, 34.0, "Кнопка", false, true, HitAction::PinWidget("toggle"));
         self.draw_pill(r, x + 28.0 + bw3 * 2.0, y + 42.0, bw3, 34.0, "Статус", false, true, HitAction::PinWidget("status"));
-        y += 102.0;
+        self.draw_pill(r, x + 16.0, y + 84.0, w - 32.0, 34.0, "Настроить внешний вид виджетов", false, true, HitAction::CustomizeWidgets);
+        y += 144.0;
 
         // Backup card
         r.rect(x, y, w, 92.0, 18.0, C_CARD);

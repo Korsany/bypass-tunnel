@@ -405,6 +405,11 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeSetEvent(
                     u.speed_out = format!("Ошибка: {err}");
                 }
             }
+            "traffic" => {
+                if let Some(t) = v.get("text").and_then(|x| x.as_str()) {
+                    u.traffic_out = t.into();
+                }
+            }
             "warp" => {
                 if let Some(n) = v.get("name").and_then(|x| x.as_str()) {
                     u.warp_msg = format!("Создан: {n}");

@@ -56,9 +56,31 @@ aapt2 link \
   "$WORK/compiled/res.zip"
 
 echo "[4/6] Compiling Java & DEX (javac + d8)..."
-mkdir -p "$WORK/classes" "$WORK/dex"
+mkdir -p "$WORK/classes" "$WORK/dex" "$WORK/gen/dev/bypasstunnel/rust"
+python3 -c '
+import os
+props = {}
+p = "'"$ROOT"'/android/telemetry.properties"
+if os.path.isfile(p):
+    with open(p, "r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            props[k.strip()] = v.strip().replace("\\", "\\\\").replace("\"", "\\\"")
+base = props.get("url", "")
+fpath = props.get("feedbackPath", "")
+with open("'"$WORK"'/gen/dev/bypasstunnel/rust/RustTelemetryConfig.java", "w", encoding="utf-8") as out:
+    out.write("package dev.bypasstunnel.rust;\n")
+    out.write("public final class RustTelemetryConfig {\n")
+    out.write("    public static final String STATS_BASE = \"" + base + "\";\n")
+    out.write("    public static final String STATS_F = \"" + fpath + "\";\n")
+    out.write("}\n")
+'
 javac --release 17 -cp "$PLATFORM:$WORK/aar/classes.jar" -d "$WORK/classes" \
   "$AR/java/dev/bypasstunnel/rust/"*.java \
+  "$WORK/gen/dev/bypasstunnel/rust/RustTelemetryConfig.java" \
   "$WORK/gen/dev/bypasstunnel/app/rust/R.java"
 
 "$BT/d8" --release --min-api 24 --lib "$PLATFORM" \
