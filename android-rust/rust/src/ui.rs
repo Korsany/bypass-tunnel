@@ -116,6 +116,11 @@ enum HitAction {
     PuzzleNext,
     OpenUpdate,
     CheckUpdate,
+    DownloadUpdate,
+    PinWidget(&'static str),
+    DpiTester(&'static str),
+    DpiApplyBest,
+    Feedback,
 }
 
 struct HitRect {
@@ -168,6 +173,8 @@ pub struct UiState {
     pub ai_out: String,
     pub dpi_out: String,
     pub dpi_presets: Vec<(String, String)>,
+    pub dpi_best_cmd: String,
+    pub dpi_test_log: String,
     pub awg_out: String,
     pub speed_out: String,
     pub raw_log: String,
@@ -175,6 +182,7 @@ pub struct UiState {
     pub upd_avail: bool,
     pub upd_latest: String,
     pub upd_url: String,
+    pub upd_asset_url: String,
     pub upd_msg: String,
 
     pub toast: String,
@@ -221,12 +229,15 @@ impl UiState {
             ai_out: String::new(),
             dpi_out: String::new(),
             dpi_presets: Vec::new(),
+            dpi_best_cmd: String::new(),
+            dpi_test_log: String::new(),
             awg_out: String::new(),
             speed_out: String::new(),
             raw_log: String::new(),
             upd_avail: false,
             upd_latest: String::new(),
             upd_url: String::new(),
+            upd_asset_url: String::new(),
             upd_msg: "Проверяю GitHub Releases…".into(),
             toast: String::new(),
             toast_timer: 0.0,
@@ -642,6 +653,32 @@ impl UiState {
             HitAction::CheckUpdate => {
                 self.upd_msg = "Проверяю GitHub Releases…".into();
                 self.emit(json!({ "cmd": "check_update" }));
+            }
+            HitAction::DownloadUpdate => {
+                if !self.upd_asset_url.is_empty() {
+                    let u = self.upd_asset_url.clone();
+                    self.emit(json!({ "cmd": "download_update", "url": u }));
+                }
+            }
+            HitAction::PinWidget(kind) => {
+                self.emit(json!({ "cmd": "pin_widget", "kind": kind }));
+            }
+            HitAction::DpiTester(svc) => {
+                self.dpi_best_cmd.clear();
+                self.dpi_test_log = format!("Перебор команд для {svc}…");
+                self.emit(json!({ "cmd": "dpi_tester", "service": svc }));
+            }
+            HitAction::DpiApplyBest => {
+                if !self.dpi_best_cmd.is_empty() {
+                    let cmd = self.dpi_best_cmd.clone();
+                    self.store.settings.dpi_preset_or_args = cmd.clone();
+                    let _ = self.store.save_settings();
+                    self.emit(json!({ "cmd": "dpi_save_cache", "cmd": cmd }));
+                    self.push_toast("Лучшая стратегия применена");
+                }
+            }
+            HitAction::Feedback => {
+                self.emit(json!({ "cmd": "feedback" }));
             }
         }
     }
@@ -1145,6 +1182,23 @@ impl UiState {
         if !self.dpi_out.is_empty() {
             y = self.draw_mono_card(r, x, w, y, "Результат автоподбора", &self.dpi_out);
         }
+
+        // ByeByeDPI command tester
+        let has_best = !self.dpi_best_cmd.is_empty();
+        let dt_h = if has_best { 134.0 } else { 92.0 };
+        r.rect(x, y, w, dt_h, 16.0, C_CARD);
+        r.text("Перебор команд (DPI Tester)", x + 16.0, y + 25.0, 14.0, true, C_TEXT);
+        let bw2 = (w - 40.0) * 0.5;
+        self.draw_pill(r, x + 16.0, y + 40.0, bw2, 36.0, "Тест YouTube", true, false, HitAction::DpiTester("youtube"));
+        self.draw_pill(r, x + 24.0 + bw2, y + 40.0, bw2, 36.0, "Тест Discord", false, true, HitAction::DpiTester("discord"));
+        if has_best {
+            self.draw_pill(r, x + 16.0, y + 84.0, w - 32.0, 36.0, "Применить лучшую стратегию", true, false, HitAction::DpiApplyBest);
+        }
+        y += dt_h + 10.0;
+        if !self.dpi_test_log.is_empty() {
+            y = self.draw_mono_card(r, x, w, y, "Прогресс DPI Tester", &self.dpi_test_log);
+        }
+
         y = self.draw_field_card(r, x, w, y, "Домены YouTube", &s.dpi_yt_domains, "dpi_yt_domains", true);
         y = self.draw_field_card(r, x, w, y, "Домены Discord", &s.dpi_dc_domains, "dpi_dc_domains", true);
         y = self.draw_field_card(r, x, w, y, "Доп. домены DPI", &s.dpi_extra_domains, "dpi_extra_domains", false);
@@ -1288,6 +1342,14 @@ impl UiState {
             y = self.draw_mono_card(r, x, w, y, "Выходной узел", &self.awg_out);
         }
 
+        // Widgets card
+        r.rect(x, y, w, 92.0, 18.0, C_CARD);
+        r.text("Виджеты на рабочий стол", x + 16.0, y + 26.0, 14.5, true, C_TEXT);
+        self.draw_pill(r, x + 16.0, y + 42.0, bw3, 34.0, "Мини 1×1", true, false, HitAction::PinWidget("mini"));
+        self.draw_pill(r, x + 22.0 + bw3, y + 42.0, bw3, 34.0, "Кнопка", false, true, HitAction::PinWidget("toggle"));
+        self.draw_pill(r, x + 28.0 + bw3 * 2.0, y + 42.0, bw3, 34.0, "Статус", false, true, HitAction::PinWidget("status"));
+        y += 102.0;
+
         // Backup card
         r.rect(x, y, w, 92.0, 18.0, C_CARD);
         r.text("Бэкап (настройки и профили)", x + 16.0, y + 26.0, 14.5, true, C_TEXT);
@@ -1350,7 +1412,7 @@ impl UiState {
 
     fn draw_more(&mut self, r: &mut Renderer, x: f32, w: f32, mut y: f32) -> f32 {
         // About card
-        r.rect(x, y, w, 154.0, 18.0, C_CARD);
+        r.rect(x, y, w, 198.0, 18.0, C_CARD);
         r.text("Bypass Tunnel · Rust", x + 16.0, y + 26.0, 15.0, true, C_TEXT);
         let vb = format!("v{APP_VERSION}");
         let vbw = r.measure_text(&vb, 10.5, true) + 18.0;
@@ -1359,11 +1421,12 @@ impl UiState {
 
         r.text("Pure Rust UI (OpenGL ES 2.0, 0 WebView)", x + 16.0, y + 54.0, 12.0, false, C_TEXT2);
         r.text("Pure Rust Fruit Ninja · ядро: core.aar", x + 16.0, y + 72.0, 12.0, false, C_TEXT2);
-        let bw3 = (w - 44.0) / 3.0;
-        self.draw_pill(r, x + 16.0, y + 98.0, bw3, 36.0, "Fruit Ninja", true, false, HitAction::OpenFruit);
-        self.draw_pill(r, x + 22.0 + bw3, y + 98.0, bw3, 36.0, "GitHub", false, true, HitAction::OpenUrl("https://github.com/Korsany/bypass-tunnel"));
-        self.draw_pill(r, x + 28.0 + bw3 * 2.0, y + 98.0, bw3, 36.0, "Донат", false, false, HitAction::OpenUrl("https://www.donationalerts.com/r/korsanys"));
-        y += 164.0;
+        let bw2 = (w - 40.0) * 0.5;
+        self.draw_pill(r, x + 16.0, y + 96.0, bw2, 36.0, "Fruit Ninja", true, false, HitAction::OpenFruit);
+        self.draw_pill(r, x + 24.0 + bw2, y + 96.0, bw2, 36.0, "Отзыв", false, true, HitAction::Feedback);
+        self.draw_pill(r, x + 16.0, y + 142.0, bw2, 36.0, "GitHub", false, true, HitAction::OpenUrl("https://github.com/Korsany/bypass-tunnel"));
+        self.draw_pill(r, x + 24.0 + bw2, y + 142.0, bw2, 36.0, "Донат", false, false, HitAction::OpenUrl("https://www.donationalerts.com/r/korsanys"));
+        y += 208.0;
 
         // Puzzle card (Трубы — clean non-wrapping buttons!)
         let sz = self.board.size;
@@ -1447,7 +1510,9 @@ impl UiState {
                 r.text_centered(&vb, mx + mw - 20.0 - vw * 0.5, my + 34.0, 11.0, true, if self.upd_avail { C_INK } else { C_TEXT2 });
                 r.text_ellip(&self.upd_msg, mx + 20.0, my + 78.0, mw - 40.0, 13.0, false, C_TEXT2);
                 self.draw_modal_pill(r, mx + 20.0, my + mh - 52.0, 92.0, 34.0, "Проверить", false, true, HitAction::CheckUpdate);
-                if !self.upd_url.is_empty() {
+                if !self.upd_asset_url.is_empty() {
+                    self.draw_modal_pill(r, mx + mw - 196.0, my + mh - 52.0, 92.0, 34.0, "Установить", true, false, HitAction::DownloadUpdate);
+                } else if !self.upd_url.is_empty() {
                     self.draw_modal_pill(r, mx + mw - 188.0, my + mh - 52.0, 82.0, 34.0, "Открыть", true, false, HitAction::OpenUrl("https://github.com/Korsany/bypass-tunnel/releases/latest"));
                 }
                 self.draw_modal_pill(r, mx + mw - 98.0, my + mh - 52.0, 78.0, 34.0, "Закрыть", false, false, HitAction::CloseModal);

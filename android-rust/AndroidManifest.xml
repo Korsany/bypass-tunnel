@@ -12,6 +12,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:allowBackup="false"
@@ -32,6 +33,12 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name="dev.bypasstunnel.rust.RustWidgets$WidgetToggleActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <service
             android:name="dev.bypasstunnel.rust.RustVpnService"
             android:exported="false"
@@ -44,5 +51,59 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="VPN tunnel service" />
         </service>
+
+        <service
+            android:name="dev.bypasstunnel.rust.RustTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_shield"
+            android:label="Bypass Rust"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <provider
+            android:name="dev.bypasstunnel.rust.RustFileProvider"
+            android:authorities="dev.bypasstunnel.app.rust.files"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
+        <receiver
+            android:name="dev.bypasstunnel.rust.RustWidgets$ToggleWidgetProvider"
+            android:exported="true"
+            android:label="Bypass Rust — Кнопка">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="dev.bypasstunnel.app.rust.WIDGET_TOGGLE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_toggle_info" />
+        </receiver>
+
+        <receiver
+            android:name="dev.bypasstunnel.rust.RustWidgets$StatusWidgetProvider"
+            android:exported="true"
+            android:label="Bypass Rust — Статус">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_status_info" />
+        </receiver>
+
+        <receiver
+            android:name="dev.bypasstunnel.rust.RustWidgets$MiniWidgetProvider"
+            android:exported="true"
+            android:label="Bypass Rust — Мини 1×1">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_mini_info" />
+        </receiver>
     </application>
 </manifest>

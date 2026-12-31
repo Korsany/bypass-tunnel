@@ -4,13 +4,23 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.VpnService;
 import android.os.Build;
 import android.os.ParcelFileDescriptor;
+import android.os.PowerManager;
+import core.AppResolver;
 import core.Core;
 import core.Protector;
-import java.io.File;
+import java.net.InetSocketAddress;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONArray;
@@ -30,10 +40,15 @@ public class RustVpnService extends VpnService {
     private static volatile String sTgwsLink = "";
     private static volatile String sDpiPreset = "";
     private static volatile String sAiDns = "";
+    private static volatile boolean sScreenOn = true;
+    private static volatile Context sAppCtx = null;
     private static volatile Runnable sOnStateChanged = null;
 
     private final ExecutorService exec = Executors.newSingleThreadExecutor();
     private final ExecutorService stopExec = Executors.newSingleThreadExecutor();
+    private final ConcurrentHashMap<Integer, String> uidPkgCache = new ConcurrentHashMap<>();
+    private BroadcastReceiver screenReceiver = null;
+    private Thread healthThread = null;
     private volatile int gen = 0;
 
     public static void setOnStateChanged(Runnable r) {
@@ -44,6 +59,44 @@ public class RustVpnService extends VpnService {
         Runnable r = sOnStateChanged;
         if (r != null) {
             try { r.run(); } catch (Throwable ignored) {}
+        }
+        Context ctx = sAppCtx;
+        if (ctx != null) {
+            try { RustWidgets.updateAll(ctx); } catch (Throwable ignored) {}
+            try { RustTileService.requestSync(ctx); } catch (Throwable ignored) {}
+        }
+    }
+
+    public static String currentNetKey(Context ctx) {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(CONNECTIVITY_SERVICE);
+            if (cm == null) return "default";
+            Network net = cm.getActiveNetwork();
+            if (net == null) return "default";
+            NetworkCapabilities nc = cm.getNetworkCapabilities(net);
+            if (nc == null) return "default";
+            if (nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return "wifi";
+            if (nc.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) return "cell";
+            if (nc.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) return "eth";
+        } catch (Throwable ignored) {}
+        return "default";
+    }
+
+    public static void saveDpiCache(Context ctx, String strategy) {
+        if (ctx == null || strategy == null || strategy.trim().isEmpty()) return;
+        try {
+            SharedPreferences p = ctx.getSharedPreferences("rust_dpi_cache", MODE_PRIVATE);
+            p.edit().putString("dpi_" + currentNetKey(ctx), strategy.trim()).apply();
+        } catch (Throwable ignored) {}
+    }
+
+    public static String loadDpiCache(Context ctx) {
+        if (ctx == null) return "";
+        try {
+            SharedPreferences p = ctx.getSharedPreferences("rust_dpi_cache", MODE_PRIVATE);
+            return p.getString("dpi_" + currentNetKey(ctx), "");
+        } catch (Throwable ignored) {
+            return "";
         }
     }
 
@@ -86,7 +139,39 @@ public class RustVpnService extends VpnService {
     }
 
     @Override
+    public void onCreate() {
+        super.onCreate();
+        sAppCtx = getApplicationContext();
+        try {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            sScreenOn = pm == null || pm.isInteractive();
+        } catch (Throwable ignored) {}
+        screenReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (intent == null) return;
+                String act = intent.getAction();
+                if (Intent.ACTION_SCREEN_OFF.equals(act)) {
+                    sScreenOn = false;
+                    try { Core.setAWGKeepalivePaused(true); } catch (Throwable ignored) {}
+                } else if (Intent.ACTION_SCREEN_ON.equals(act)) {
+                    sScreenOn = true;
+                    try { Core.setAWGKeepalivePaused(false); } catch (Throwable ignored) {}
+                }
+            }
+        };
+        IntentFilter f = new IntentFilter();
+        f.addAction(Intent.ACTION_SCREEN_OFF);
+        f.addAction(Intent.ACTION_SCREEN_ON);
+        try {
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenReceiver, f, RECEIVER_NOT_EXPORTED);
+            else registerReceiver(screenReceiver, f);
+        } catch (Throwable ignored) {}
+    }
+
+    @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        sAppCtx = getApplicationContext();
         String action = intent != null ? intent.getAction() : ACTION_START;
         if (ACTION_STOP.equals(action)) {
             stopTunnel();
@@ -108,6 +193,10 @@ public class RustVpnService extends VpnService {
 
     @Override
     public void onDestroy() {
+        if (screenReceiver != null) {
+            try { unregisterReceiver(screenReceiver); } catch (Throwable ignored) {}
+            screenReceiver = null;
+        }
         stopTunnel();
         exec.shutdownNow();
         stopExec.shutdownNow();
@@ -116,6 +205,9 @@ public class RustVpnService extends VpnService {
 
     private void stopTunnel() {
         gen++;
+        Thread ht = healthThread;
+        healthThread = null;
+        if (ht != null) ht.interrupt();
         sConnecting = false;
         sRunning = false;
         sLabel = "";
@@ -129,6 +221,65 @@ public class RustVpnService extends VpnService {
         });
         try { stopForeground(STOP_FOREGROUND_REMOVE); } catch (Throwable ignored) {}
         stopSelf();
+    }
+
+    private AppResolver buildAppResolver() {
+        if (Build.VERSION.SDK_INT < 29) return null;
+        final ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+        if (cm == null) return null;
+        return (proto, srcIp, srcPort, dstIp, dstPort) -> {
+            try {
+                int uid = cm.getConnectionOwnerUid(
+                    (int) proto,
+                    new InetSocketAddress(srcIp, (int) srcPort),
+                    new InetSocketAddress(dstIp, (int) dstPort)
+                );
+                if (uid <= 0) return "";
+                String cached = uidPkgCache.get(uid);
+                if (cached != null) return cached;
+                String[] pkgs = getPackageManager().getPackagesForUid(uid);
+                String pkg = (pkgs != null && pkgs.length > 0) ? pkgs[0] : "";
+                if (!pkg.isEmpty()) uidPkgCache.put(uid, pkg);
+                return pkg;
+            } catch (Throwable ignored) {
+                return "";
+            }
+        };
+    }
+
+    private void startHealthLoop(final int myGen, final boolean awgActive) {
+        if (!awgActive) return;
+        Thread prev = healthThread;
+        if (prev != null) prev.interrupt();
+        Thread t = new Thread(() -> {
+            while (myGen == gen && sRunning) {
+                try {
+                    Thread.sleep(25000L);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                if (myGen != gen || !sRunning || !Core.isRouterRunning()) return;
+                if (!sScreenOn || !Core.isAWGRunning()) continue;
+                try {
+                    long age = Core.awgHandshakeAgeSec();
+                    if (age > 150) {
+                        Core.checkAWGHealth(6000);
+                    }
+                } catch (Throwable e) {
+                    if (myGen == gen && sRunning) {
+                        sConnecting = true;
+                        notifyState();
+                        updateNotif("Переподключение…");
+                        final int reconGen = ++gen;
+                        exec.execute(() -> runConnect(reconGen));
+                    }
+                    return;
+                }
+            }
+        }, "rust-awg-health");
+        t.setDaemon(true);
+        healthThread = t;
+        t.start();
     }
 
     private void runConnect(int myGen) {
@@ -170,9 +321,14 @@ public class RustVpnService extends VpnService {
 
             if (s.optBoolean("enable_dpi", false)) {
                 try {
+                    String dpiArg = s.optString("dpi_preset_or_args", "auto_chain");
+                    if (dpiArg.isEmpty() || "auto_chain".equals(dpiArg)) {
+                        String cached = loadDpiCache(this);
+                        if (!cached.isEmpty()) dpiArg = cached;
+                    }
                     Core.startDPI(
                         s.optString("dpi_addr", "127.0.0.1:1080"),
-                        s.optString("dpi_preset_or_args", "auto_chain"),
+                        dpiArg,
                         getCacheDir().getAbsolutePath(),
                         null
                     );
@@ -183,6 +339,7 @@ public class RustVpnService extends VpnService {
             int mtu = 1280;
             String label = routingMode;
             String ep = "";
+            boolean awgActive = false;
             if (s.optBoolean("enable_awg", true)) {
                 ensureBaseProfiles(this);
                 JSONObject listResp = new JSONObject(RustCore.nativeHandleCmd("list_profiles", "{}"));
@@ -205,7 +362,9 @@ public class RustVpnService extends VpnService {
 
                 Throwable lastErr = null;
                 boolean awgOk = false;
-                for (String cand : candidates) {
+                boolean checkLoc = s.optBoolean("awg_check_loc", false);
+                for (int ci = 0; ci < candidates.size(); ci++) {
+                    String cand = candidates.get(ci);
                     if (myGen != gen) break;
                     try {
                         String conf = RustCore.nativeGetProfileConf(cand);
@@ -220,12 +379,24 @@ public class RustVpnService extends VpnService {
                         }
                         Core.startAWGNetstack(cand, conf, candEp, protector);
                         if (!Core.isRunning()) throw new RuntimeException("AWG не запустился: " + cand);
+                        String locTag = "";
+                        if (checkLoc) {
+                            try {
+                                JSONObject tr = new JSONObject(Core.probeAWGTraceJSON(4000));
+                                String loc = tr.optString("loc", "");
+                                if ("RU".equalsIgnoreCase(loc) && autoSel && ci + 1 < candidates.size()) {
+                                    continue;
+                                }
+                                if (!loc.isEmpty()) locTag = " [" + loc + "]";
+                            } catch (Throwable ignored) {}
+                        }
                         mtu = candMtu;
                         ep = candEp;
-                        label = cand.replace(".conf", "");
+                        label = cand.replace(".conf", "") + locTag;
                         selName = cand;
                         RustCore.nativeHandleCmd("select_profile", new JSONObject().put("name", cand).toString());
                         awgOk = true;
+                        awgActive = true;
                         break;
                     } catch (Throwable e) {
                         lastErr = e;
@@ -250,6 +421,7 @@ public class RustVpnService extends VpnService {
                     if (!Core.isRunning()) throw new RuntimeException("AWG не запустился");
                     label = selName.replace(".conf", "");
                     awgOk = true;
+                    awgActive = true;
                 }
                 if (!awgOk) {
                     throw lastErr != null ? lastErr : new RuntimeException("Не удалось подключить AmneziaWG");
@@ -287,7 +459,7 @@ public class RustVpnService extends VpnService {
 
             ParcelFileDescriptor pfd = b.establish();
             if (pfd == null) throw new RuntimeException("Не удалось создать TUN-интерфейс");
-            Core.startRouter(pfd.detachFd(), mtu, upstreamDns, protector, null);
+            Core.startRouter(pfd.detachFd(), mtu, upstreamDns, protector, buildAppResolver());
 
             sLabel = label;
             sEndpoint = ep;
@@ -296,6 +468,7 @@ public class RustVpnService extends VpnService {
             sConnecting = false;
             notifyState();
             updateNotif("Подключено: " + label);
+            startHealthLoop(myGen, awgActive);
         } catch (Throwable e) {
             if (myGen == gen) {
                 sError = e.getMessage() != null ? e.getMessage() : e.toString();

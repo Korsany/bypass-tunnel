@@ -364,6 +364,15 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeSetEvent(
             "dpi_auto" => {
                 u.dpi_out = serde_json::to_string_pretty(&v).unwrap_or_else(|_| raw.clone());
             }
+            "dpi_tester" => {
+                let done = v.get("done").and_then(|x| x.as_u64()).unwrap_or(0);
+                let total = v.get("total").and_then(|x| x.as_u64()).unwrap_or(0);
+                let best_pct = v.get("best_pct").and_then(|x| x.as_u64()).unwrap_or(0);
+                let best_cmd = v.get("best_cmd").and_then(|x| x.as_str()).unwrap_or("");
+                let log = v.get("log").and_then(|x| x.as_str()).unwrap_or("");
+                u.dpi_best_cmd = best_cmd.into();
+                u.dpi_test_log = format!("Проверено: {done}/{total} · Лучшая: {best_pct}%\n{log}");
+            }
             "dpi_presets" => {
                 if let Some(arr) = v.as_array() {
                     u.dpi_presets = arr
@@ -414,9 +423,11 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeSetEvent(
                             let prefix = if t.is_empty() { String::new() } else { format!("{t} ") };
                             let proto = x.get("proto").and_then(|v| v.as_str()).unwrap_or("");
                             let host = x.get("host").or_else(|| x.get("dst")).and_then(|v| v.as_str()).unwrap_or("");
+                            let app = x.get("app").and_then(|v| v.as_str()).unwrap_or("");
+                            let app_part = if app.is_empty() { String::new() } else { format!(" ({app})") };
                             let route = x.get("route").and_then(|v| v.as_str()).unwrap_or("");
                             let reason = x.get("reason").and_then(|v| v.as_str()).unwrap_or("");
-                            format!("{prefix}[{proto:<3}] {host} → {route} ({reason})")
+                            format!("{prefix}[{proto:<3}] {host}{app_part} → {route} ({reason})")
                         })
                         .collect();
                     u.raw_log = lines.join("\n");
@@ -426,6 +437,7 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeSetEvent(
                 u.upd_avail = v.get("available").and_then(|x| x.as_bool()).unwrap_or(false);
                 u.upd_latest = v.get("latest").and_then(|x| x.as_str()).unwrap_or("").into();
                 u.upd_url = v.get("url").and_then(|x| x.as_str()).unwrap_or("").into();
+                u.upd_asset_url = v.get("asset_url").and_then(|x| x.as_str()).unwrap_or("").into();
                 u.upd_msg = if u.upd_avail {
                     format!("Доступен релиз v{}. Текущая: v{}.", u.upd_latest, state::APP_VERSION)
                 } else if let Some(e) = v.get("error").and_then(|x| x.as_str()) {

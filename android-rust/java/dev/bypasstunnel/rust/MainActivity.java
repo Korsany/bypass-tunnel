@@ -468,10 +468,23 @@ public class MainActivity extends Activity {
                         JSONObject rel = new JSONObject(sb.toString());
                         String tag = rel.optString("tag_name", "").replaceFirst("^v", "");
                         boolean avail = !tag.isEmpty() && compareVer(tag, APP_VER) > 0;
+                        String assetUrl = "";
+                        JSONArray assets = rel.optJSONArray("assets");
+                        if (assets != null) {
+                            for (int i = 0; i < assets.length(); i++) {
+                                JSONObject as = assets.getJSONObject(i);
+                                String an = as.optString("name", "").toLowerCase(Locale.ROOT);
+                                if (an.contains("rust") && an.endsWith(".apk")) {
+                                    assetUrl = as.optString("browser_download_url", "");
+                                    break;
+                                }
+                            }
+                        }
                         pushEvent("update", new JSONObject()
                             .put("available", avail)
                             .put("latest", tag)
                             .put("url", rel.optString("html_url", ""))
+                            .put("asset_url", assetUrl)
                             .toString());
                     } catch (Throwable e) {
                         try { pushEvent("update", new JSONObject().put("error", String.valueOf(e.getMessage())).toString()); }
@@ -479,7 +492,134 @@ public class MainActivity extends Activity {
                     }
                 });
                 break;
+            case "download_update": {
+                final String dlUrl = a.optString("url", "");
+                if (dlUrl.isEmpty()) break;
+                bg.execute(() -> {
+                    try {
+                        toast("Скачивание обновления…");
+                        java.io.File dir = new java.io.File(getCacheDir(), "updates");
+                        dir.mkdirs();
+                        java.io.File out = new java.io.File(dir, "update.apk");
+                        HttpURLConnection c = (HttpURLConnection) new URL(dlUrl).openConnection();
+                        c.setInstanceFollowRedirects(true);
+                        c.setConnectTimeout(10000);
+                        c.setReadTimeout(30000);
+                        try (InputStream is = c.getInputStream();
+                             java.io.FileOutputStream fos = new java.io.FileOutputStream(out)) {
+                            byte[] buf = new byte[16384];
+                            int n;
+                            while ((n = is.read(buf)) > 0) fos.write(buf, 0, n);
+                        }
+                        Uri uri = RustFileProvider.uriForUpdate("update.apk");
+                        main.post(() -> {
+                            try {
+                                Intent i = new Intent(Intent.ACTION_VIEW)
+                                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                                startActivity(i);
+                            } catch (Throwable e) {
+                                toast("Ошибка установки: " + e.getMessage());
+                            }
+                        });
+                    } catch (Throwable e) {
+                        toast("Ошибка загрузки: " + e.getMessage());
+                    }
+                });
+                break;
+            }
+            case "pin_widget": {
+                final String kind = a.optString("kind", "toggle");
+                main.post(() -> {
+                    RustWidgets.requestPin(this, kind);
+                    toast("Запрос на добавление виджета отправлен");
+                });
+                break;
+            }
+            case "dpi_tester": {
+                final String svc = a.optString("service", "youtube");
+                bg.execute(() -> {
+                    try {
+                        JSONObject s = new JSONObject(RustCore.nativeGetSettingsJson());
+                        String doms = "discord".equals(svc) ? s.optString("dpi_dc_domains", "") : s.optString("dpi_yt_domains", "");
+                        String rawCands = Core.dpiCandidateStrategiesJSON(svc);
+                        JSONArray arr = new JSONArray(rawCands);
+                        int total = arr.length();
+                        String bestCmd = "";
+                        int bestPct = -1;
+                        StringBuilder log = new StringBuilder();
+                        for (int i = 0; i < total; i++) {
+                            Object item = arr.get(i);
+                            String strat = item instanceof JSONObject
+                                ? ((JSONObject) item).optString("args", ((JSONObject) item).optString("strategy", item.toString()))
+                                : String.valueOf(item);
+                            String resRaw = Core.verifyDPIStrategyJSON(svc, doms, strat, getCacheDir().getAbsolutePath(), null);
+                            JSONObject res = new JSONObject(resRaw);
+                            int ok = res.optInt("ok_count", res.optBoolean("ok", false) ? 1 : 0);
+                            int tot = Math.max(1, res.optInt("total", 1));
+                            int pct = (ok * 100) / tot;
+                            if (pct > bestPct || (pct == bestPct && bestCmd.isEmpty() && pct > 0)) {
+                                bestPct = pct;
+                                bestCmd = strat;
+                            }
+                            log.append(pct).append("%  ").append(strat).append('\n');
+                            pushEvent("dpi_tester", new JSONObject()
+                                .put("done", i + 1)
+                                .put("total", total)
+                                .put("best_cmd", bestPct > 0 ? bestCmd : "")
+                                .put("best_pct", Math.max(0, bestPct))
+                                .put("log", log.toString())
+                                .toString());
+                            if (pct == 100) break;
+                        }
+                        if (!bestCmd.isEmpty() && bestPct > 0) {
+                            RustVpnService.saveDpiCache(this, bestCmd);
+                        }
+                    } catch (Throwable e) {
+                        toast("DPI Tester: " + e.getMessage());
+                    }
+                });
+                break;
+            }
+            case "dpi_save_cache": {
+                final String cmdStr = a.optString("cmd", "");
+                if (!cmdStr.isEmpty()) {
+                    RustVpnService.saveDpiCache(this, cmdStr);
+                    toast("Стратегия сохранена в кэш сети");
+                }
+                break;
+            }
+            case "feedback":
+                main.post(this::showFeedbackDialog);
+                break;
         }
+    }
+
+    private void showFeedbackDialog() {
+        EditText et = new EditText(this);
+        et.setHint("Опиши проблему или идею…");
+        et.setTextColor(Color.parseColor("#F2F2F2"));
+        et.setHintTextColor(Color.parseColor("#777777"));
+        et.setBackgroundColor(Color.parseColor("#272727"));
+        int pad = (int) (14 * getResources().getDisplayMetrics().density);
+        et.setPadding(pad, pad, pad, pad);
+        et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        et.setMinLines(4);
+        et.setMaxLines(8);
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Отзыв (Rust Beta)")
+            .setView(et)
+            .setPositiveButton("Отправить", (d, w) -> {
+                String txt = et.getText().toString().trim();
+                if (txt.isEmpty()) return;
+                String body = txt + "\n\n---\nApp: Bypass Tunnel " + APP_VER + "-rust\nAndroid: " + Build.VERSION.RELEASE + " (" + Build.MODEL + ")";
+                String url = "https://github.com/Korsany/bypass-tunnel/issues/new?title="
+                    + Uri.encode("Rust Beta Feedback") + "&body=" + Uri.encode(body);
+                try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
+                catch (Throwable ignored) { toast("Не удалось открыть браузер"); }
+            })
+            .setNegativeButton("Отмена", null)
+            .show();
     }
 
     private void showTextDialog(String key, String title, String value, boolean multi) {
