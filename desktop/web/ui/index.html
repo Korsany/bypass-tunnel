@@ -68,6 +68,17 @@ input,textarea,pre,.selectable{user-select:text}
 }
 .modal-title{color:var(--text);font-size:17px;font-weight:700}
 
+.game-bg{
+  position:fixed;inset:0;background:var(--surface);
+  display:none;flex-direction:column;z-index:60;
+}
+.game-bg.show{display:flex}
+.game-bar{
+  height:48px;padding:0 16px;background:var(--card);border-bottom:1px solid var(--divider);
+  display:flex;align-items:center;justify-content:space-between;flex:none;
+}
+.game-frame{flex:1;width:100%;border:none;background:#1a0b05}
+
 .nav{
   height:44px;padding:0 14px;border-radius:12px;border:none;
   background:transparent;color:var(--text2);
@@ -752,6 +763,14 @@ pre.mono-box{
   </div>
 </div>
 
+<div id="gameModal" class="game-bg">
+  <div class="game-bar">
+    <div class="card-title">Fruit Ninja</div>
+    <button id="btnGameClose" class="pill" type="button">← Назад</button>
+  </div>
+  <iframe id="gameFrame" class="game-frame" allow="autoplay"></iframe>
+</div>
+
 <script>
 let seq = 1;
 const pending = new Map();
@@ -1245,7 +1264,27 @@ $("#btnImpBackup").onclick = async () => {
 };
 $("#btnLogRefresh").onclick = refreshLog;
 $("#btnLogClear").onclick = async () => { await call("ipc", { cmd: "clear_flow_log" }); refreshLog(); };
-$("#btnFruitNinja").onclick = () => call("open_game").then(r => toast(r.message)).catch(e => toast(e.message));
+const closeGame = () => {
+  $("#gameModal").classList.remove("show");
+  $("#gameFrame").src = "about:blank";
+};
+$("#btnFruitNinja").onclick = async () => {
+  try {
+    const r = await call("open_game");
+    if (!r.url) throw new Error("Не удалось получить адрес игры");
+    const frame = $("#gameFrame");
+    frame.src = r.url;
+    $("#gameModal").classList.add("show");
+    frame.onload = () => { try { frame.focus(); frame.contentWindow.focus(); } catch (_) {} };
+  } catch (e) { toast(e.message); }
+};
+$("#btnGameClose").onclick = closeGame;
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    if ($("#gameModal").classList.contains("show")) closeGame();
+    else if ($("#updModal").classList.contains("show")) $("#updModal").classList.remove("show");
+  }
+});
 $("#btnPuzReset").onclick = () => call("puzzle_reset").then(renderPuzzle);
 $("#btnPuzNext").onclick = () => call("puzzle_next").then(renderPuzzle);
 

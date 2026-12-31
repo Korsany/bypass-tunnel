@@ -63,9 +63,13 @@ fn ensure_server() -> Result<u16, String> {
     Ok(port)
 }
 
-pub fn launch_fruit_ninja() -> Result<String, String> {
+pub fn game_url() -> Result<String, String> {
     let port = ensure_server()?;
-    let url = format!("http://127.0.0.1:{port}/");
+    Ok(format!("http://127.0.0.1:{port}/"))
+}
+
+pub fn launch_fruit_ninja() -> Result<String, String> {
+    let url = game_url()?;
     crate::system::open_url(&url);
     Ok("Fruit Ninja открыт во вкладке браузера (127.0.0.1)".into())
 }

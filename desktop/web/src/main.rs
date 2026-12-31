@@ -242,8 +242,8 @@ fn handle_cmd(cmd: &str, args: &Value, puz: &Arc<Mutex<PuzzleState>>, proxy: &Ev
             }
             ok_json(json!({ "opened": true }))
         }
-        "open_game" => match game::launch_fruit_ninja() {
-            Ok(msg) => ok_json(json!({ "message": msg })),
+        "open_game" => match game::game_url() {
+            Ok(url) => ok_json(json!({ "url": url })),
             Err(e) => err_json(e),
         },
         "puzzle_load" => {
