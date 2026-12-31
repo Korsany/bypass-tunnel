@@ -30,9 +30,22 @@ public class RustVpnService extends VpnService {
     private static volatile String sTgwsLink = "";
     private static volatile String sDpiPreset = "";
     private static volatile String sAiDns = "";
+    private static volatile Runnable sOnStateChanged = null;
 
     private final ExecutorService exec = Executors.newSingleThreadExecutor();
+    private final ExecutorService stopExec = Executors.newSingleThreadExecutor();
     private volatile int gen = 0;
+
+    public static void setOnStateChanged(Runnable r) {
+        sOnStateChanged = r;
+    }
+
+    private static void notifyState() {
+        Runnable r = sOnStateChanged;
+        if (r != null) {
+            try { r.run(); } catch (Throwable ignored) {}
+        }
+    }
 
     private static final long[][] LAN_EXCLUDED = {
         {ip(0,0,0,0), ip(0,255,255,255)},
@@ -83,6 +96,7 @@ public class RustVpnService extends VpnService {
         final int myGen = ++gen;
         sConnecting = true;
         sError = "";
+        notifyState();
         exec.execute(() -> runConnect(myGen));
         return START_STICKY;
     }
@@ -96,6 +110,7 @@ public class RustVpnService extends VpnService {
     public void onDestroy() {
         stopTunnel();
         exec.shutdownNow();
+        stopExec.shutdownNow();
         super.onDestroy();
     }
 
@@ -107,8 +122,10 @@ public class RustVpnService extends VpnService {
         sEndpoint = "";
         sTgwsLink = "";
         sDpiPreset = "";
-        exec.execute(() -> {
+        notifyState();
+        stopExec.execute(() -> {
             try { Core.stop(); } catch (Throwable ignored) {}
+            notifyState();
         });
         try { stopForeground(STOP_FOREGROUND_REMOVE); } catch (Throwable ignored) {}
         stopSelf();
@@ -198,7 +215,9 @@ public class RustVpnService extends VpnService {
                         int candMtu = meta.optInt("mtu", 1280);
                         if (candMtu < 1200 || candMtu > 1500) candMtu = 1280;
                         String candEp = rawEp;
-                        try { candEp = Core.resolveEndpoint(rawEp); } catch (Throwable ignored) {}
+                        if (!rawEp.matches("^\\d+\\.\\d+\\.\\d+\\.\\d+:\\d+$")) {
+                            try { candEp = Core.resolveEndpoint(rawEp); } catch (Throwable ignored) {}
+                        }
                         Core.startAWGNetstack(cand, conf, candEp, protector);
                         if (!Core.isRunning()) throw new RuntimeException("AWG не запустился: " + cand);
                         mtu = candMtu;
@@ -275,12 +294,14 @@ public class RustVpnService extends VpnService {
             sAiDns = Core.activeAIDNSProvider();
             sRunning = true;
             sConnecting = false;
+            notifyState();
             updateNotif("Подключено: " + label);
         } catch (Throwable e) {
             if (myGen == gen) {
                 sError = e.getMessage() != null ? e.getMessage() : e.toString();
                 sRunning = false;
                 sConnecting = false;
+                notifyState();
                 updateNotif("Ошибка: " + sError);
             }
         }

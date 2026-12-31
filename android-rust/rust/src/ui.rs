@@ -384,8 +384,13 @@ impl UiState {
             }
             HitAction::Power => {
                 if self.vpn.running || self.vpn.connecting {
+                    self.vpn.running = false;
+                    self.vpn.connecting = false;
+                    self.vpn.error.clear();
                     self.emit(json!({ "cmd": "vpn_down" }));
                 } else {
+                    self.vpn.connecting = true;
+                    self.vpn.error.clear();
                     self.emit(json!({ "cmd": "vpn_up" }));
                 }
             }

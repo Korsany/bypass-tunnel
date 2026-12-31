@@ -568,15 +568,28 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void pushVpnNow() {
+        final String js = RustVpnService.statusJson().toString();
+        if (glView != null) {
+            glView.queueEvent(() -> {
+                RustCore.nativeSetVpnJson(js);
+                glView.requestRender();
+            });
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
         if (glView != null) glView.onResume();
+        RustVpnService.setOnStateChanged(this::pushVpnNow);
+        pushVpnNow();
         main.post(ticker);
     }
 
     @Override
     protected void onPause() {
+        RustVpnService.setOnStateChanged(null);
         main.removeCallbacks(ticker);
         if (glView != null) glView.onPause();
         super.onPause();
@@ -591,8 +604,9 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
-        if (req == REQ_VPN && res == RESULT_OK) {
-            startVpn();
+        if (req == REQ_VPN) {
+            if (res == RESULT_OK) startVpn();
+            else pushVpnNow();
         } else if (req == REQ_PICK_CONF && res == RESULT_OK && data != null && data.getData() != null) {
             Uri uri = data.getData();
             bg.execute(() -> {
@@ -712,27 +726,21 @@ public class MainActivity extends Activity {
         try {
             Process p = new ProcessBuilder("/system/bin/ping", "-c", "1", "-W", "1", host).redirectErrorStream(true).start();
             BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream()));
+            StringBuilder out = new StringBuilder();
             String line;
-            long ms = -1;
-            while ((line = br.readLine()) != null) {
-                int idx = line.indexOf("time=");
-                if (idx >= 0) {
-                    String rest = line.substring(idx + 5).trim();
-                    int sp = rest.indexOf(' ');
-                    if (sp > 0) rest = rest.substring(0, sp);
-                    try { ms = Math.max(1, Math.round(Double.parseDouble(rest))); } catch (Throwable ignored) {}
-                }
+            while ((line = br.readLine()) != null) out.append(line).append('\n');
+            if (!p.waitFor(1500, TimeUnit.MILLISECONDS)) {
+                p.destroyForcibly();
+                return -1;
             }
-            p.waitFor(1500, TimeUnit.MILLISECONDS);
-            if (ms > 0) return ms;
-        } catch (Throwable ignored) {}
-        try {
-            long t0 = SystemClock.elapsedRealtime();
-            Socket s = new Socket();
-            s.connect(new InetSocketAddress(host, 443), 1200);
-            long dt = Math.max(1, SystemClock.elapsedRealtime() - t0);
-            s.close();
-            return dt;
+            if (p.exitValue() != 0) return -1;
+            String s = out.toString();
+            int idx = s.indexOf("time=");
+            if (idx < 0) return -1;
+            String rest = s.substring(idx + 5).trim();
+            int sp = rest.indexOf(' ');
+            if (sp > 0) rest = rest.substring(0, sp);
+            return Math.max(1L, Math.round(Double.parseDouble(rest)));
         } catch (Throwable ignored) {
             return -1;
         }
