@@ -47,9 +47,13 @@ pub fn rasterize_system_glyph(ch: char, px: u16, bold: bool) -> Option<(i32, i32
     Some((m[0], m[1], m[2] as f32, m[3] as f32, m[4] as f32 / 64.0, bytes))
 }
 
+fn jni_guard<T>(default: T, f: impl FnOnce() -> T) -> T {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or(default)
+}
+
 fn with_ui<R>(f: impl FnOnce(&mut UiState) -> R) -> Option<R> {
     let lock = UI.get()?;
-    let mut g = lock.lock().ok()?;
+    let mut g = lock.lock().unwrap_or_else(|e| e.into_inner());
     Some(f(&mut g))
 }
 
@@ -77,21 +81,23 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeInit(
     class: JClass,
     data_dir: JString,
 ) {
-    if let Ok(vm) = env.get_java_vm() {
-        let _ = JVM.set(vm);
-    }
-    if let Ok(g) = env.new_global_ref(class) {
-        let _ = CORE_CLS.set(g);
-    }
-    let dir = jstr(&mut env, data_dir);
-    if !dir.is_empty() {
-        std::env::set_var("BYPASS_CONFIG_DIR", &dir);
-    }
-    let _ = UI.get_or_init(|| {
-        let store = AppStore::load(PathBuf::from(&dir));
-        Mutex::new(UiState::new(store, &dir))
+    jni_guard((), || {
+        if let Ok(vm) = env.get_java_vm() {
+            let _ = JVM.set(vm);
+        }
+        if let Ok(g) = env.new_global_ref(class) {
+            let _ = CORE_CLS.set(g);
+        }
+        let dir = jstr(&mut env, data_dir);
+        if !dir.is_empty() {
+            std::env::set_var("BYPASS_CONFIG_DIR", &dir);
+        }
+        let _ = UI.get_or_init(|| {
+            let store = AppStore::load(PathBuf::from(&dir));
+            Mutex::new(UiState::new(store, &dir))
+        });
+        let _ = GL.get_or_init(|| Mutex::new(None));
     });
-    let _ = GL.get_or_init(|| Mutex::new(None));
 }
 
 #[no_mangle]
@@ -99,17 +105,18 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeGlCreated(
     _env: JNIEnv,
     _class: JClass,
 ) {
-    if let Some(lock) = GL.get() {
-        if let Ok(mut g) = lock.lock() {
+    jni_guard((), || {
+        if let Some(lock) = GL.get() {
+            let mut g = lock.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(mut old) = g.take() {
                 old.destroy();
             }
             *g = Some(Renderer::new());
         }
-    }
-    with_ui(|u| {
-        u.fruit.invalidate_gl();
-        u.dirty = true;
+        with_ui(|u| {
+            u.fruit.invalidate_gl();
+            u.dirty = true;
+        });
     });
 }
 
@@ -122,14 +129,15 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeUploadIcon(
     h: jint,
     alpha: jni::objects::JByteArray,
 ) {
-    let Ok(bytes) = env.convert_byte_array(alpha) else { return };
-    if let Some(lock) = GL.get() {
-        if let Ok(mut g) = lock.lock() {
+    jni_guard((), || {
+        let Ok(bytes) = env.convert_byte_array(alpha) else { return };
+        if let Some(lock) = GL.get() {
+            let mut g = lock.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(r) = g.as_mut() {
                 r.upload_icon(id, w, h, &bytes);
             }
         }
-    }
+    });
 }
 
 #[no_mangle]
@@ -140,14 +148,15 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeGlResize(
     h: jint,
     density: jfloat,
 ) {
-    if let Some(lock) = GL.get() {
-        if let Ok(mut g) = lock.lock() {
+    jni_guard((), || {
+        if let Some(lock) = GL.get() {
+            let mut g = lock.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(r) = g.as_mut() {
                 r.resize(w as f32, h as f32, density);
             }
         }
-    }
-    with_ui(|u| u.dirty = true);
+        with_ui(|u| u.dirty = true);
+    });
 }
 
 #[no_mangle]
@@ -156,17 +165,19 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeGlDraw(
     _class: JClass,
     dt: jfloat,
 ) -> jboolean {
-    let Some(gl_lock) = GL.get() else { return 0 };
-    let Ok(mut gl_g) = gl_lock.lock() else { return 0 };
-    let Some(r) = gl_g.as_mut() else { return 0 };
-    let cont = with_ui(|u| {
-        u.tick(dt, r.dp_w(), r.dp_h());
-        u.render(r);
-        u.dirty = false;
-        u.needs_continuous()
+    jni_guard(0, || {
+        let Some(gl_lock) = GL.get() else { return 0 };
+        let mut gl_g = gl_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(r) = gl_g.as_mut() else { return 0 };
+        let cont = with_ui(|u| {
+            u.tick(dt, r.dp_w(), r.dp_h());
+            u.render(r);
+            u.dirty = false;
+            u.needs_continuous()
+        })
+        .unwrap_or(false);
+        if cont { 1 } else { 0 }
     })
-    .unwrap_or(false);
-    if cont { 1 } else { 0 }
 }
 
 #[no_mangle]
@@ -177,19 +188,21 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeTouch(
     x_px: jfloat,
     y_px: jfloat,
 ) -> jboolean {
-    let (scale, dw, dh) = GL
-        .get()
-        .and_then(|l| l.lock().ok())
-        .and_then(|g| g.as_ref().map(|r| (r.scale, r.dp_w(), r.dp_h())))
-        .unwrap_or((2.75, 392.0, 872.0));
-    let dx = x_px / scale;
-    let dy = y_px / scale;
-    let cont = with_ui(|u| {
-        u.handle_touch(action, dx, dy, dw, dh);
-        u.needs_continuous() || u.dirty
+    jni_guard(0, || {
+        let (scale, dw, dh) = GL
+            .get()
+            .and_then(|l| l.lock().ok())
+            .and_then(|g| g.as_ref().map(|r| (r.scale, r.dp_w(), r.dp_h())))
+            .unwrap_or((2.75, 392.0, 872.0));
+        let dx = x_px / scale;
+        let dy = y_px / scale;
+        let cont = with_ui(|u| {
+            u.handle_touch(action, dx, dy, dw, dh);
+            u.needs_continuous() || u.dirty
+        })
+        .unwrap_or(false);
+        if cont { 1 } else { 0 }
     })
-    .unwrap_or(false);
-    if cont { 1 } else { 0 }
 }
 
 #[no_mangle]
@@ -197,9 +210,11 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeTakeAction(
     env: JNIEnv,
     _class: JClass,
 ) -> jstring {
-    let s = with_ui(|u| u.actions.pop_front().map(|v| v.to_string()).unwrap_or_default())
-        .unwrap_or_default();
-    out_str(&env, &s)
+    jni_guard(std::ptr::null_mut(), || {
+        let s = with_ui(|u| u.actions.pop_front().map(|v| v.to_string()).unwrap_or_default())
+            .unwrap_or_default();
+        out_str(&env, &s)
+    })
 }
 
 #[no_mangle]
@@ -207,33 +222,35 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeOnBack(
     _env: JNIEnv,
     _class: JClass,
 ) -> jboolean {
-    let handled = with_ui(|u| {
-        if u.in_fruit {
-            if !u.fruit.on_back() {
-                u.in_fruit = false;
+    jni_guard(0, || {
+        let handled = with_ui(|u| {
+            if u.in_fruit {
+                if !u.fruit.on_back() {
+                    u.in_fruit = false;
+                }
+                u.dirty = true;
+                return true;
             }
-            u.dirty = true;
-            return true;
-        }
-        if u.modal != ui::Modal::None {
-            u.modal = ui::Modal::None;
-            u.dirty = true;
-            return true;
-        }
-        if u.page == ui::Page::Modules && u.mod_sub != ui::ModSub::None {
-            u.mod_sub = ui::ModSub::None;
-            u.dirty = true;
-            return true;
-        }
-        if u.page != ui::Page::Home {
-            u.page = ui::Page::Home;
-            u.dirty = true;
-            return true;
-        }
-        false
+            if u.modal != ui::Modal::None {
+                u.modal = ui::Modal::None;
+                u.dirty = true;
+                return true;
+            }
+            if u.page == ui::Page::Modules && u.mod_sub != ui::ModSub::None {
+                u.mod_sub = ui::ModSub::None;
+                u.dirty = true;
+                return true;
+            }
+            if u.page != ui::Page::Home {
+                u.page = ui::Page::Home;
+                u.dirty = true;
+                return true;
+            }
+            false
+        })
+        .unwrap_or(false);
+        if handled { 1 } else { 0 }
     })
-    .unwrap_or(false);
-    if handled { 1 } else { 0 }
 }
 
 #[no_mangle]
@@ -242,24 +259,26 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeSetVpnJson(
     _class: JClass,
     json_s: JString,
 ) {
-    let raw = jstr(&mut env, json_s);
-    if let Ok(v) = serde_json::from_str::<Value>(&raw) {
-        with_ui(|u| {
-            u.vpn = VpnInfo {
-                running: v.get("running").and_then(|x| x.as_bool()).unwrap_or(false),
-                connecting: v.get("connecting").and_then(|x| x.as_bool()).unwrap_or(false),
-                label: v.get("label").and_then(|x| x.as_str()).unwrap_or("").into(),
-                endpoint: v.get("endpoint").and_then(|x| x.as_str()).unwrap_or("").into(),
-                error: v.get("error").and_then(|x| x.as_str()).unwrap_or("").into(),
-                tgws_link: v.get("tgws_link").and_then(|x| x.as_str()).unwrap_or("").into(),
-                dpi_preset: v.get("dpi_preset").and_then(|x| x.as_str()).unwrap_or("").into(),
-                ai_dns: v.get("ai_dns").and_then(|x| x.as_str()).unwrap_or("").into(),
-                tx_bytes: v.get("tx_bytes").and_then(|x| x.as_u64()).unwrap_or(0),
-                rx_bytes: v.get("rx_bytes").and_then(|x| x.as_u64()).unwrap_or(0),
-            };
-            u.dirty = true;
-        });
-    }
+    jni_guard((), || {
+        let raw = jstr(&mut env, json_s);
+        if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+            with_ui(|u| {
+                u.vpn = VpnInfo {
+                    running: v.get("running").and_then(|x| x.as_bool()).unwrap_or(false),
+                    connecting: v.get("connecting").and_then(|x| x.as_bool()).unwrap_or(false),
+                    label: v.get("label").and_then(|x| x.as_str()).unwrap_or("").into(),
+                    endpoint: v.get("endpoint").and_then(|x| x.as_str()).unwrap_or("").into(),
+                    error: v.get("error").and_then(|x| x.as_str()).unwrap_or("").into(),
+                    tgws_link: v.get("tgws_link").and_then(|x| x.as_str()).unwrap_or("").into(),
+                    dpi_preset: v.get("dpi_preset").and_then(|x| x.as_str()).unwrap_or("").into(),
+                    ai_dns: v.get("ai_dns").and_then(|x| x.as_str()).unwrap_or("").into(),
+                    tx_bytes: v.get("tx_bytes").and_then(|x| x.as_u64()).unwrap_or(0),
+                    rx_bytes: v.get("rx_bytes").and_then(|x| x.as_u64()).unwrap_or(0),
+                };
+                u.dirty = true;
+            });
+        }
+    });
 }
 
 #[no_mangle]
@@ -269,6 +288,7 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeSetEvent(
     kind: JString,
     payload: JString,
 ) {
+    jni_guard((), || {
     let k = jstr(&mut env, kind);
     let raw = jstr(&mut env, payload);
     let v: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
@@ -460,6 +480,7 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeSetEvent(
         }
         u.dirty = true;
     });
+    });
 }
 
 // Legacy/VPN service JNI helpers (kept compatible with RustVpnService.java)
@@ -470,74 +491,76 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeHandleCmd(
     cmd: JString,
     args_json: JString,
 ) -> jstring {
-    let c = jstr(&mut env, cmd);
-    let raw = jstr(&mut env, args_json);
-    let args: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
-    let resp = with_ui(|u| {
-        let out = match c.as_str() {
-            "list_profiles" => ok_json(json!({ "profiles": u.store.list_profiles() })),
-            "select_profile" => {
-                let name = args.get("name").and_then(|x| x.as_str()).unwrap_or("");
-                u.store.settings.selected_profile = name.to_string();
-                let _ = u.store.save_settings();
-                u.dirty = true;
-                ok_json(json!({ "selected": name }))
-            }
-            "save_profile" => {
-                let name = args.get("name").and_then(|x| x.as_str()).unwrap_or("profile.conf");
-                let content = args.get("content").and_then(|x| x.as_str()).unwrap_or("");
-                match u.store.save_profile(name, content) {
-                    Ok(saved) => {
-                        u.dirty = true;
-                        ok_json(json!({ "saved": saved }))
-                    }
-                    Err(e) => err_json(e),
+    jni_guard(std::ptr::null_mut(), || {
+        let c = jstr(&mut env, cmd);
+        let raw = jstr(&mut env, args_json);
+        let args: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
+        let resp = with_ui(|u| {
+            let out = match c.as_str() {
+                "list_profiles" => ok_json(json!({ "profiles": u.store.list_profiles() })),
+                "select_profile" => {
+                    let name = args.get("name").and_then(|x| x.as_str()).unwrap_or("");
+                    u.store.settings.selected_profile = name.to_string();
+                    let _ = u.store.save_settings();
+                    u.dirty = true;
+                    ok_json(json!({ "selected": name }))
                 }
-            }
-            "delete_profile" => {
-                let name = args.get("name").and_then(|x| x.as_str()).unwrap_or("");
-                let _ = u.store.delete_profile(name);
-                u.dirty = true;
-                ok_json(json!({ "deleted": name }))
-            }
-            "export_backup_json" => {
-                let profs: Vec<Value> = u
-                    .store
-                    .list_profiles()
-                    .into_iter()
-                    .filter_map(|p| {
-                        let content = u.store.read_profile(&p.name).ok()?;
-                        Some(json!({ "name": p.name, "content": content }))
-                    })
-                    .collect();
-                ok_json(json!({ "version": 1, "settings": u.store.settings, "profiles": profs }))
-            }
-            "import_backup_json" => {
-                let mut count = 0usize;
-                if let Some(s) = args.get("settings") {
-                    if let Ok(parsed) = serde_json::from_value::<state::Settings>(s.clone()) {
-                        u.store.settings = parsed;
-                        let _ = u.store.save_settings();
+                "save_profile" => {
+                    let name = args.get("name").and_then(|x| x.as_str()).unwrap_or("profile.conf");
+                    let content = args.get("content").and_then(|x| x.as_str()).unwrap_or("");
+                    match u.store.save_profile(name, content) {
+                        Ok(saved) => {
+                            u.dirty = true;
+                            ok_json(json!({ "saved": saved }))
+                        }
+                        Err(e) => err_json(e),
                     }
                 }
-                if let Some(arr) = args.get("profiles").and_then(|x| x.as_array()) {
-                    for p in arr {
-                        let n = p.get("name").and_then(|x| x.as_str()).unwrap_or("");
-                        let c = p.get("content").and_then(|x| x.as_str()).unwrap_or("");
-                        if !n.is_empty() && u.store.save_profile(n, c).is_ok() {
-                            count += 1;
+                "delete_profile" => {
+                    let name = args.get("name").and_then(|x| x.as_str()).unwrap_or("");
+                    let _ = u.store.delete_profile(name);
+                    u.dirty = true;
+                    ok_json(json!({ "deleted": name }))
+                }
+                "export_backup_json" => {
+                    let profs: Vec<Value> = u
+                        .store
+                        .list_profiles()
+                        .into_iter()
+                        .filter_map(|p| {
+                            let content = u.store.read_profile(&p.name).ok()?;
+                            Some(json!({ "name": p.name, "content": content }))
+                        })
+                        .collect();
+                    ok_json(json!({ "version": 1, "settings": u.store.settings, "profiles": profs }))
+                }
+                "import_backup_json" => {
+                    let mut count = 0usize;
+                    if let Some(s) = args.get("settings") {
+                        if let Ok(parsed) = serde_json::from_value::<state::Settings>(s.clone()) {
+                            u.store.settings = parsed;
+                            let _ = u.store.save_settings();
                         }
                     }
+                    if let Some(arr) = args.get("profiles").and_then(|x| x.as_array()) {
+                        for p in arr {
+                            let n = p.get("name").and_then(|x| x.as_str()).unwrap_or("");
+                            let c = p.get("content").and_then(|x| x.as_str()).unwrap_or("");
+                            if !n.is_empty() && u.store.save_profile(n, c).is_ok() {
+                                count += 1;
+                            }
+                        }
+                    }
+                    u.dirty = true;
+                    ok_json(json!({ "profiles": count }))
                 }
-                u.dirty = true;
-                ok_json(json!({ "profiles": count }))
-            }
-            _ => err_json(format!("unknown cmd: {c}")),
-        };
-        out
+                _ => err_json(format!("unknown cmd: {c}")),
+            };
+            out
+        })
+        .unwrap_or_else(|| err_json("not initialized"));
+        out_str(&env, &resp)
     })
-    .unwrap_or_else(|| err_json("not initialized"));
-    out_str(&env, &resp)
 }
 
 #[no_mangle]
@@ -545,9 +568,11 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeGetSettingsJson
     env: JNIEnv,
     _class: JClass,
 ) -> jstring {
-    let s = with_ui(|u| serde_json::to_string(&u.store.settings).unwrap_or_else(|_| "{}".into()))
-        .unwrap_or_else(|| "{}".into());
-    out_str(&env, &s)
+    jni_guard(std::ptr::null_mut(), || {
+        let s = with_ui(|u| serde_json::to_string(&u.store.settings).unwrap_or_else(|_| "{}".into()))
+            .unwrap_or_else(|| "{}".into());
+        out_str(&env, &s)
+    })
 }
 
 #[no_mangle]
@@ -556,9 +581,11 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeBuildPolicyJson
     _class: JClass,
     base_json: JString,
 ) -> jstring {
-    let base = jstr(&mut env, base_json);
-    let s = with_ui(|u| u.store.settings.build_policy_json(&base)).unwrap_or(base);
-    out_str(&env, &s)
+    jni_guard(std::ptr::null_mut(), || {
+        let base = jstr(&mut env, base_json);
+        let s = with_ui(|u| u.store.settings.build_policy_json(&base)).unwrap_or(base);
+        out_str(&env, &s)
+    })
 }
 
 #[no_mangle]
@@ -567,9 +594,11 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeGetProfileConf(
     _class: JClass,
     name: JString,
 ) -> jstring {
-    let n = jstr(&mut env, name);
-    let s = with_ui(|u| u.store.read_profile(&n).unwrap_or_default()).unwrap_or_default();
-    out_str(&env, &s)
+    jni_guard(std::ptr::null_mut(), || {
+        let n = jstr(&mut env, name);
+        let s = with_ui(|u| u.store.read_profile(&n).unwrap_or_default()).unwrap_or_default();
+        out_str(&env, &s)
+    })
 }
 
 #[no_mangle]
@@ -579,12 +608,14 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeSaveProfile(
     name: JString,
     content: JString,
 ) -> jstring {
-    let n = jstr(&mut env, name);
-    let c = jstr(&mut env, content);
-    let s = with_ui(|u| {
-        u.dirty = true;
-        u.store.save_profile(&n, &c).unwrap_or_default()
+    jni_guard(std::ptr::null_mut(), || {
+        let n = jstr(&mut env, name);
+        let c = jstr(&mut env, content);
+        let s = with_ui(|u| {
+            u.dirty = true;
+            u.store.save_profile(&n, &c).unwrap_or_default()
+        })
+        .unwrap_or_default();
+        out_str(&env, &s)
     })
-    .unwrap_or_default();
-    out_str(&env, &s)
 }
