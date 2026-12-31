@@ -1,34 +1,52 @@
 package dev.bypasstunnel.rust;
 
-import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.graphics.Color;
 import android.net.Uri;
 import android.net.VpnService;
+import android.opengl.GLSurfaceView;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.provider.OpenableColumns;
+import android.text.InputType;
+import android.view.MotionEvent;
 import android.view.Window;
-import android.webkit.JavascriptInterface;
-import android.webkit.WebResourceRequest;
-import android.webkit.WebResourceResponse;
-import android.webkit.WebSettings;
-import android.webkit.WebView;
-import android.webkit.WebViewClient;
+import android.widget.EditText;
+import android.widget.LinearLayout;
 import core.Core;
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import javax.microedition.khronos.egl.EGLConfig;
+import javax.microedition.khronos.opengles.GL10;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -38,26 +56,28 @@ public class MainActivity extends Activity {
     private static final int REQ_NOTIF = 103;
     private static final int REQ_EXPORT_LOG = 104;
     private static final String APP_VER = "1.5.0";
-    private volatile String pendingLogText = "";
 
-    private WebView webView;
+    private GLSurfaceView glView;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService bg = Executors.newCachedThreadPool();
+    private volatile String pendingLogText = "";
+    private long lastFrameNs = 0L;
+
     private final Runnable ticker = new Runnable() {
         @Override
         public void run() {
-            push("vpn", RustVpnService.statusJson().toString());
+            RustCore.nativeSetVpnJson(RustVpnService.statusJson().toString());
+            if (glView != null) glView.requestRender();
             main.postDelayed(this, 2000);
         }
     };
 
-    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         getWindow().setStatusBarColor(Color.parseColor("#121212"));
-        getWindow().setNavigationBarColor(Color.parseColor("#1E1E1E"));
+        getWindow().setNavigationBarColor(Color.parseColor("#1A1A1A"));
 
         RustCore.nativeInit(getFilesDir().getAbsolutePath());
         RustVpnService.ensureBaseProfiles(this);
@@ -70,54 +90,411 @@ public class MainActivity extends Activity {
             } catch (Throwable ignored) {}
         }
 
-        webView = new WebView(this);
-        webView.setBackgroundColor(Color.parseColor("#121212"));
-        WebSettings ws = webView.getSettings();
-        ws.setJavaScriptEnabled(true);
-        ws.setDomStorageEnabled(true);
-        ws.setAllowFileAccess(true);
-        ws.setAllowFileAccessFromFileURLs(true);
-        ws.setAllowUniversalAccessFromFileURLs(true);
-        ws.setMediaPlaybackRequiresUserGesture(false);
-
-        webView.setWebViewClient(new WebViewClient() {
+        final float density = getResources().getDisplayMetrics().density;
+        glView = new GLSurfaceView(this) {
             @Override
-            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
-                Uri u = req.getUrl();
-                if (u != null && "file".equals(u.getScheme()) && u.getPath() != null && u.getPath().endsWith(".wasm")) {
-                    try {
-                        String asset = u.getPath().replaceFirst("^/android_asset/", "");
-                        InputStream is = getAssets().open(asset);
-                        return new WebResourceResponse("application/wasm", null, is);
-                    } catch (Throwable ignored) {}
-                }
-                return super.shouldInterceptRequest(view, req);
+            public boolean onTouchEvent(MotionEvent e) {
+                int act = e.getActionMasked();
+                int mapped = act == MotionEvent.ACTION_DOWN ? 0
+                    : act == MotionEvent.ACTION_UP ? 1
+                    : act == MotionEvent.ACTION_MOVE ? 2 : 3;
+                final float x = e.getX();
+                final float y = e.getY();
+                queueEvent(() -> {
+                    RustCore.nativeTouch(mapped, x, y);
+                    drainActions();
+                });
+                requestRender();
+                return true;
+            }
+        };
+        glView.setEGLContextClientVersion(2);
+        glView.setEGLConfigChooser(8, 8, 8, 8, 0, 0);
+        glView.setRenderer(new GLSurfaceView.Renderer() {
+            @Override
+            public void onSurfaceCreated(GL10 gl, EGLConfig config) {
+                lastFrameNs = System.nanoTime();
+                RustCore.nativeGlCreated();
+            }
+
+            @Override
+            public void onSurfaceChanged(GL10 gl, int width, int height) {
+                RustCore.nativeGlResize(width, height, density);
+            }
+
+            @Override
+            public void onDrawFrame(GL10 gl) {
+                long now = System.nanoTime();
+                float dt = lastFrameNs == 0L ? 0.016f : Math.min(0.05f, (now - lastFrameNs) / 1_000_000_000f);
+                lastFrameNs = now;
+                boolean cont = RustCore.nativeGlDraw(dt);
+                drainActions();
+                if (cont) glView.requestRender();
             }
         });
+        glView.setRenderMode(GLSurfaceView.RENDERMODE_WHEN_DIRTY);
+        setContentView(glView);
+    }
 
-        webView.addJavascriptInterface(new Bridge(), "NativeBridge");
-        setContentView(webView);
+    private void drainActions() {
+        for (int i = 0; i < 8; i++) {
+            String raw = RustCore.nativeTakeAction();
+            if (raw == null || raw.isEmpty()) break;
+            try {
+                final JSONObject a = new JSONObject(raw);
+                final String cmd = a.optString("cmd", "");
+                handleAction(cmd, a);
+            } catch (Throwable ignored) {}
+        }
+    }
 
-        String html = RustCore.nativeGetHtml();
-        webView.loadDataWithBaseURL("file:///android_asset/", html, "text/html", "utf-8", null);
+    private void pushEvent(String kind, String payload) {
+        if (glView != null) {
+            glView.queueEvent(() -> {
+                RustCore.nativeSetEvent(kind, payload);
+                glView.requestRender();
+            });
+        }
+    }
+
+    private void toast(String msg) {
+        try {
+            pushEvent("toast", new JSONObject().put("message", msg).toString());
+        } catch (Throwable ignored) {}
+    }
+
+    private void handleAction(String cmd, JSONObject a) {
+        switch (cmd) {
+            case "vpn_up":
+                main.post(() -> {
+                    Intent prep = VpnService.prepare(this);
+                    if (prep != null) startActivityForResult(prep, REQ_VPN);
+                    else startVpn();
+                });
+                break;
+            case "vpn_down":
+                main.post(() -> startService(new Intent(this, RustVpnService.class).setAction(RustVpnService.ACTION_STOP)));
+                break;
+            case "pick_conf":
+                main.post(() -> {
+                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+                    startActivityForResult(i, REQ_PICK_CONF);
+                });
+                break;
+            case "open_url": {
+                String url = a.optString("url", "");
+                if (!url.isEmpty()) main.post(() -> {
+                    try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
+                    catch (Throwable ignored) {}
+                });
+                break;
+            }
+            case "copy_text": {
+                String text = a.optString("text", "");
+                main.post(() -> {
+                    ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Bypass Tunnel", text));
+                });
+                break;
+            }
+            case "edit_text": {
+                String key = a.optString("key", "");
+                String title = a.optString("title", "Значение");
+                String val = a.optString("value", "");
+                boolean multi = a.optBoolean("multiline", false);
+                main.post(() -> showTextDialog(key, title, val, multi));
+                break;
+            }
+            case "profile_menu": {
+                String name = a.optString("name", "");
+                String content = a.optString("content", "");
+                main.post(() -> showProfileDialog(name, content));
+                break;
+            }
+            case "export_log": {
+                pendingLogText = a.optString("text", "");
+                String ts = new SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(new Date());
+                String fname = "bypass-tunnel-log-" + ts + ".txt";
+                main.post(() -> {
+                    Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("text/plain")
+                        .putExtra(Intent.EXTRA_TITLE, fname);
+                    startActivityForResult(i, REQ_EXPORT_LOG);
+                });
+                break;
+            }
+            case "import_base_awg":
+                bg.execute(() -> {
+                    try (InputStream is = getAssets().open("awg-configs-base.zip")) {
+                        int count = RustVpnService.importZipStream(is, true);
+                        toast("Загружено профилей: " + count);
+                    } catch (Throwable e) {
+                        toast(String.valueOf(e.getMessage()));
+                    }
+                });
+                break;
+            case "list_apps":
+                bg.execute(() -> {
+                    try {
+                        PackageManager pm = getPackageManager();
+                        List<ApplicationInfo> apps = pm.getInstalledApplications(0);
+                        List<JSONObject> list = new ArrayList<>();
+                        String selfPkg = getPackageName();
+                        for (ApplicationInfo ai : apps) {
+                            if (ai.packageName == null || ai.packageName.equals(selfPkg)) continue;
+                            boolean launchable = pm.getLaunchIntentForPackage(ai.packageName) != null;
+                            boolean isUser = (ai.flags & ApplicationInfo.FLAG_SYSTEM) == 0;
+                            if (!launchable && !isUser) continue;
+                            String lbl;
+                            try { CharSequence cs = pm.getApplicationLabel(ai); lbl = cs != null ? cs.toString() : ai.packageName; }
+                            catch (Throwable ignored) { lbl = ai.packageName; }
+                            list.add(new JSONObject().put("pkg", ai.packageName).put("label", lbl));
+                        }
+                        Collections.sort(list, (x, y) -> x.optString("label").compareToIgnoreCase(y.optString("label")));
+                        JSONArray arr = new JSONArray();
+                        for (JSONObject o : list) arr.put(o);
+                        pushEvent("apps", arr.toString());
+                    } catch (Throwable e) {
+                        pushEvent("apps", "[]");
+                    }
+                });
+                break;
+            case "ping_profiles":
+                bg.execute(() -> {
+                    try {
+                        JSONObject resp = new JSONObject(RustCore.nativeHandleCmd("list_profiles", "{}"));
+                        JSONArray profs = resp.optBoolean("ok", false)
+                            ? resp.optJSONObject("data").optJSONArray("profiles")
+                            : new JSONArray();
+                        JSONObject pings = new JSONObject();
+                        List<Future<Void>> futs = new ArrayList<>();
+                        for (int i = 0; i < profs.length(); i++) {
+                            JSONObject p = profs.getJSONObject(i);
+                            final String pname = p.optString("name", "");
+                            final String ep = p.optString("endpoint", "");
+                            futs.add(bg.submit(() -> {
+                                long ms = measureEndpointMs(ep);
+                                synchronized (pings) {
+                                    try { pings.put(pname, ms); } catch (Throwable ignored) {}
+                                }
+                                return null;
+                            }));
+                        }
+                        for (Future<Void> f : futs) {
+                            try { f.get(3500, TimeUnit.MILLISECONDS); } catch (Throwable ignored) {}
+                        }
+                        pushEvent("pings", pings.toString());
+                    } catch (Throwable e) {
+                        toast(String.valueOf(e.getMessage()));
+                    }
+                });
+                break;
+            case "generate_warp":
+                bg.execute(() -> {
+                    try {
+                        String raw = Core.generateWarpConfigJSON(
+                            a.optString("type", "awg2"),
+                            a.optString("dns", "1111"),
+                            a.optBoolean("ipv6", false),
+                            null
+                        );
+                        JSONObject w = new JSONObject(raw);
+                        String name = w.optString("name", "warp.conf");
+                        String conf = w.optString("config", w.optString("conf", ""));
+                        RustCore.nativeSaveProfile(name, conf);
+                        pushEvent("warp", new JSONObject().put("name", name).toString());
+                    } catch (Throwable e) {
+                        try { pushEvent("warp", new JSONObject().put("error", String.valueOf(e.getMessage())).toString()); }
+                        catch (Throwable ignored) {}
+                    }
+                });
+                break;
+            case "probe":
+                bg.execute(() -> {
+                    try {
+                        pushEvent("probe", Core.probeServicesJSON("", 4000, null));
+                    } catch (Throwable e) {
+                        try { pushEvent("probe", new JSONObject().put("error", String.valueOf(e.getMessage())).toString()); }
+                        catch (Throwable ignored) {}
+                    }
+                });
+                break;
+            case "ai_best_dns":
+                bg.execute(() -> {
+                    try {
+                        JSONObject s = new JSONObject(RustCore.nativeGetSettingsJson());
+                        pushEvent("ai_best", Core.selectBestAIDNSJSON(s.optString("ai_dns_provider", ""), null));
+                    } catch (Throwable e) { toast(String.valueOf(e.getMessage())); }
+                });
+                break;
+            case "probe_ai_hosts":
+                bg.execute(() -> {
+                    try {
+                        JSONObject s = new JSONObject(RustCore.nativeGetSettingsJson());
+                        pushEvent("ai_probe", Core.probeAIHostsJSON(s.optString("ai_dns_provider", ""), 4000, null));
+                    } catch (Throwable e) { toast(String.valueOf(e.getMessage())); }
+                });
+                break;
+            case "ai_clear_cache":
+                bg.execute(() -> { Core.clearAIDNSCache(); toast("Кэш очищен"); });
+                break;
+            case "dpi_autoselect":
+                bg.execute(() -> {
+                    try {
+                        JSONObject s = new JSONObject(RustCore.nativeGetSettingsJson());
+                        pushEvent("dpi_auto", Core.autoSelectDPIJSON(s.optString("dpi_yt_domains", ""), s.optString("dpi_dc_domains", ""), 45000, null));
+                    } catch (Throwable e) { toast(String.valueOf(e.getMessage())); }
+                });
+                break;
+            case "flow_log":
+                bg.execute(() -> {
+                    try {
+                        String raw = Core.getFlowLogJSON();
+                        pushEvent("log", raw == null || raw.isEmpty() ? "[]" : raw);
+                    } catch (Throwable ignored) { pushEvent("log", "[]"); }
+                });
+                break;
+            case "clear_flow_log":
+                bg.execute(() -> {
+                    Core.clearFlowLog();
+                    pushEvent("log", "[]");
+                    toast("Лог очищен");
+                });
+                break;
+            case "check_update":
+                bg.execute(() -> {
+                    try {
+                        URL url = new URL("https://api.github.com/repos/Korsany/bypass-tunnel/releases/latest");
+                        HttpURLConnection c = (HttpURLConnection) url.openConnection();
+                        c.setRequestProperty("Accept", "application/vnd.github+json");
+                        c.setConnectTimeout(6000);
+                        c.setReadTimeout(6000);
+                        BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream()));
+                        StringBuilder sb = new StringBuilder();
+                        String line;
+                        while ((line = br.readLine()) != null) sb.append(line);
+                        br.close();
+                        JSONObject rel = new JSONObject(sb.toString());
+                        String tag = rel.optString("tag_name", "").replaceFirst("^v", "");
+                        boolean avail = !tag.isEmpty() && compareVer(tag, APP_VER) > 0;
+                        pushEvent("update", new JSONObject()
+                            .put("available", avail)
+                            .put("latest", tag)
+                            .put("url", rel.optString("html_url", ""))
+                            .toString());
+                    } catch (Throwable e) {
+                        try { pushEvent("update", new JSONObject().put("error", String.valueOf(e.getMessage())).toString()); }
+                        catch (Throwable ignored) {}
+                    }
+                });
+                break;
+        }
+    }
+
+    private void showTextDialog(String key, String title, String value, boolean multi) {
+        EditText et = new EditText(this);
+        et.setText(value);
+        et.setTextColor(Color.parseColor("#F2F2F2"));
+        et.setHintTextColor(Color.parseColor("#777777"));
+        et.setBackgroundColor(Color.parseColor("#272727"));
+        int pad = (int) (14 * getResources().getDisplayMetrics().density);
+        et.setPadding(pad, pad, pad, pad);
+        if (multi) {
+            et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+            et.setMinLines(4);
+            et.setMaxLines(8);
+        } else {
+            et.setInputType(InputType.TYPE_CLASS_TEXT);
+            et.setSingleLine(true);
+        }
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(title)
+            .setView(et)
+            .setPositiveButton("Сохранить", (d, w) -> {
+                try {
+                    pushEvent("field", new JSONObject()
+                        .put("key", key)
+                        .put("value", et.getText().toString())
+                        .toString());
+                } catch (Throwable ignored) {}
+            })
+            .setNegativeButton("Отмена", null)
+            .show();
+    }
+
+    private void showProfileDialog(String name, String content) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (14 * getResources().getDisplayMetrics().density);
+        box.setPadding(pad, pad / 2, pad, pad / 2);
+        EditText en = new EditText(this);
+        en.setText(name);
+        en.setSingleLine(true);
+        EditText ec = new EditText(this);
+        ec.setText(content);
+        ec.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        ec.setMinLines(6);
+        ec.setMaxLines(10);
+        box.addView(en);
+        box.addView(ec);
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(name)
+            .setView(box)
+            .setPositiveButton("Сохранить", (d, w) -> {
+                RustCore.nativeSaveProfile(en.getText().toString(), ec.getText().toString());
+                toast("Профиль сохранён");
+                if (glView != null) glView.requestRender();
+            })
+            .setNeutralButton("Удалить", (d, w) -> {
+                try {
+                    RustCore.nativeHandleCmd("delete_profile", new JSONObject().put("name", name).toString());
+                    toast("Профиль удалён");
+                    if (glView != null) glView.requestRender();
+                } catch (Throwable ignored) {}
+            })
+            .setNegativeButton("Закрыть", null)
+            .show();
+    }
+
+    private void startVpn() {
+        Intent i = new Intent(this, RustVpnService.class).setAction(RustVpnService.ACTION_START);
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
+        else startService(i);
+        RustCore.nativeSetVpnJson(RustVpnService.statusJson().toString());
+        if (glView != null) glView.requestRender();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (glView != null) {
+            glView.queueEvent(() -> {
+                boolean handled = RustCore.nativeOnBack();
+                glView.requestRender();
+                if (!handled) main.post(MainActivity.super::onBackPressed);
+            });
+        } else {
+            super.onBackPressed();
+        }
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        if (glView != null) glView.onResume();
         main.post(ticker);
     }
 
     @Override
     protected void onPause() {
         main.removeCallbacks(ticker);
+        if (glView != null) glView.onPause();
         super.onPause();
     }
 
     @Override
     protected void onDestroy() {
         bg.shutdownNow();
-        if (webView != null) webView.destroy();
         super.onDestroy();
     }
 
@@ -125,69 +502,46 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
         if (req == REQ_VPN && res == RESULT_OK) {
-            Intent i = new Intent(this, RustVpnService.class).setAction(RustVpnService.ACTION_START);
-            if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
-            else startService(i);
-            push("vpn", RustVpnService.statusJson().toString());
+            startVpn();
         } else if (req == REQ_PICK_CONF && res == RESULT_OK && data != null && data.getData() != null) {
             Uri uri = data.getData();
             bg.execute(() -> {
                 try {
                     String name = queryDisplayName(uri);
                     byte[] raw = readUriBytes(uri);
-                    boolean isZip = name.toLowerCase(java.util.Locale.ROOT).endsWith(".zip")
+                    boolean isZip = name.toLowerCase(Locale.ROOT).endsWith(".zip")
                         || (raw.length >= 2 && raw[0] == 'P' && raw[1] == 'K');
                     if (isZip) {
-                        int count = RustVpnService.importZipStream(new java.io.ByteArrayInputStream(raw), false);
-                        if (count == 0) {
-                            push("error", new JSONObject().put("message", "В архиве не найдено валидных .conf").toString());
-                            return;
-                        }
-                        JSONObject snap = new JSONObject(RustCore.nativeHandleCmd("get_state", "{}"));
-                        if (snap.optBoolean("ok", false)) {
-                            JSONObject d = snap.optJSONObject("data");
-                            d.put("imported_count", count);
-                            push("imported", d.toString());
-                        }
+                        int count = RustVpnService.importZipStream(new ByteArrayInputStream(raw), false);
+                        toast(count > 0 ? "Импортировано профилей: " + count : "В архиве нет валидных .conf");
                     } else {
                         String content = new String(raw, StandardCharsets.UTF_8);
-                        JSONObject args = new JSONObject();
-                        args.put("name", name.endsWith(".conf") ? name : name + ".conf");
-                        args.put("content", content);
-                        String out = RustCore.nativeHandleCmd("save_profile", args.toString());
-                        JSONObject resp = new JSONObject(out);
-                        if (resp.optBoolean("ok", false)) {
-                            JSONObject d = resp.optJSONObject("data");
-                            d.put("imported_count", 1);
-                            push("imported", d.toString());
-                        } else {
-                            push("error", new JSONObject().put("message", resp.optString("error", "Ошибка")).toString());
-                        }
+                        String out = RustCore.nativeSaveProfile(name.endsWith(".conf") ? name : name + ".conf", content);
+                        toast(out != null && !out.isEmpty() ? "Профиль импортирован" : "Некорректный .conf");
                     }
+                    if (glView != null) glView.requestRender();
                 } catch (Throwable e) {
-                    try { push("error", new JSONObject().put("message", String.valueOf(e.getMessage())).toString()); }
-                    catch (Throwable ignored) {}
+                    toast(String.valueOf(e.getMessage()));
                 }
             });
         } else if (req == REQ_EXPORT_LOG && res == RESULT_OK && data != null && data.getData() != null) {
             final Uri uri = data.getData();
             final String text = pendingLogText;
             bg.execute(() -> {
-                try (java.io.OutputStream os = getContentResolver().openOutputStream(uri)) {
+                try (OutputStream os = getContentResolver().openOutputStream(uri)) {
                     if (os != null) os.write(text.getBytes(StandardCharsets.UTF_8));
-                    push("exported", new JSONObject().put("message", "Лог сохранён").toString());
+                    toast("Лог сохранён");
                 } catch (Throwable e) {
-                    try { push("error", new JSONObject().put("message", String.valueOf(e.getMessage())).toString()); }
-                    catch (Throwable ignored) {}
+                    toast(String.valueOf(e.getMessage()));
                 }
             });
         }
     }
 
     private String queryDisplayName(Uri uri) {
-        try (android.database.Cursor c = getContentResolver().query(uri, null, null, null, null)) {
+        try (Cursor c = getContentResolver().query(uri, null, null, null, null)) {
             if (c != null && c.moveToFirst()) {
-                int idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                int idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
                 if (idx >= 0) {
                     String n = c.getString(idx);
                     if (n != null && !n.trim().isEmpty()) return n.trim();
@@ -207,253 +561,6 @@ public class MainActivity extends Activity {
             int n;
             while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
             return os.toByteArray();
-        }
-    }
-
-    private void reply(String id, String payload) {
-        main.post(() -> {
-            if (webView != null) webView.evaluateJavascript("window.__reply(" + id + "," + payload + ");", null);
-        });
-    }
-
-    private void push(String kind, String payload) {
-        main.post(() -> {
-            if (webView != null) webView.evaluateJavascript("window.__push(" + JSONObject.quote(kind) + "," + payload + ");", null);
-        });
-    }
-
-    private static String okJson(Object data) {
-        try {
-            return new JSONObject().put("ok", true).put("data", data).toString();
-        } catch (Throwable e) {
-            return "{\"ok\":false,\"error\":\"json\"}";
-        }
-    }
-
-    private static String errJson(String msg) {
-        try {
-            return new JSONObject().put("ok", false).put("error", msg != null ? msg : "Ошибка").toString();
-        } catch (Throwable e) {
-            return "{\"ok\":false,\"error\":\"err\"}";
-        }
-    }
-
-    private final class Bridge {
-        @JavascriptInterface
-        public void call(String id, String cmd, String argsJson) {
-            bg.execute(() -> {
-                try {
-                    JSONObject args = (argsJson == null || argsJson.isEmpty()) ? new JSONObject() : new JSONObject(argsJson);
-                    switch (cmd) {
-                        case "vpn_up": {
-                            Intent prep = VpnService.prepare(MainActivity.this);
-                            if (prep != null) {
-                                main.post(() -> startActivityForResult(prep, REQ_VPN));
-                                reply(id, okJson(RustVpnService.statusJson()));
-                            } else {
-                                Intent i = new Intent(MainActivity.this, RustVpnService.class).setAction(RustVpnService.ACTION_START);
-                                if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
-                                else startService(i);
-                                reply(id, okJson(RustVpnService.statusJson()));
-                            }
-                            return;
-                        }
-                        case "vpn_down": {
-                            startService(new Intent(MainActivity.this, RustVpnService.class).setAction(RustVpnService.ACTION_STOP));
-                            reply(id, okJson(RustVpnService.statusJson()));
-                            return;
-                        }
-                        case "vpn_status":
-                            reply(id, okJson(RustVpnService.statusJson()));
-                            return;
-                        case "pick_conf":
-                            main.post(() -> {
-                                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
-                                startActivityForResult(i, REQ_PICK_CONF);
-                            });
-                            reply(id, okJson(new JSONObject().put("opened", true)));
-                            return;
-                        case "import_base_awg": {
-                            int count;
-                            try (InputStream is = getAssets().open("awg-configs-base.zip")) {
-                                count = RustVpnService.importZipStream(is, true);
-                            }
-                            JSONObject snap = new JSONObject(RustCore.nativeHandleCmd("get_state", "{}"));
-                            JSONObject out = new JSONObject().put("count", count);
-                            if (snap.optBoolean("ok", false)) out.put("snapshot", snap.optJSONObject("data"));
-                            reply(id, okJson(out));
-                            return;
-                        }
-                        case "list_apps": {
-                            android.content.pm.PackageManager pm = getPackageManager();
-                            java.util.List<android.content.pm.ApplicationInfo> apps = pm.getInstalledApplications(0);
-                            java.util.List<JSONObject> list = new java.util.ArrayList<>();
-                            String selfPkg = getPackageName();
-                            for (android.content.pm.ApplicationInfo ai : apps) {
-                                if (ai.packageName == null || ai.packageName.equals(selfPkg)) continue;
-                                boolean launchable = pm.getLaunchIntentForPackage(ai.packageName) != null;
-                                boolean isUser = (ai.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0;
-                                if (!launchable && !isUser) continue;
-                                String lbl = "";
-                                try { CharSequence cs = pm.getApplicationLabel(ai); lbl = cs != null ? cs.toString() : ai.packageName; }
-                                catch (Throwable ignored) { lbl = ai.packageName; }
-                                list.add(new JSONObject().put("pkg", ai.packageName).put("label", lbl));
-                            }
-                            java.util.Collections.sort(list, (a, b) -> a.optString("label").compareToIgnoreCase(b.optString("label")));
-                            JSONArray arr = new JSONArray();
-                            for (JSONObject o : list) arr.put(o);
-                            reply(id, okJson(arr));
-                            return;
-                        }
-                        case "ping_profiles": {
-                            JSONObject resp = new JSONObject(RustCore.nativeHandleCmd("list_profiles", "{}"));
-                            JSONArray profs = resp.optBoolean("ok", false)
-                                ? resp.optJSONObject("data").optJSONArray("profiles")
-                                : new JSONArray();
-                            JSONObject pings = new JSONObject();
-                            java.util.List<java.util.concurrent.Future<Void>> futs = new java.util.ArrayList<>();
-                            for (int i = 0; i < profs.length(); i++) {
-                                JSONObject p = profs.getJSONObject(i);
-                                final String pname = p.optString("name", "");
-                                final String ep = p.optString("endpoint", "");
-                                futs.add(bg.submit(() -> {
-                                    long ms = measureEndpointMs(ep);
-                                    synchronized (pings) {
-                                        try { pings.put(pname, ms); } catch (Throwable ignored) {}
-                                    }
-                                    return null;
-                                }));
-                            }
-                            for (java.util.concurrent.Future<Void> f : futs) {
-                                try { f.get(3500, java.util.concurrent.TimeUnit.MILLISECONDS); } catch (Throwable ignored) {}
-                            }
-                            reply(id, okJson(pings));
-                            return;
-                        }
-                        case "open_url": {
-                            String url = args.optString("url", "");
-                            if (!url.isEmpty()) {
-                                main.post(() -> {
-                                    try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
-                                    catch (Throwable ignored) {}
-                                });
-                            }
-                            reply(id, okJson(new JSONObject().put("opened", true)));
-                            return;
-                        }
-                        case "copy_text": {
-                            String text = args.optString("text", "");
-                            main.post(() -> {
-                                ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                                if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Bypass Tunnel", text));
-                            });
-                            reply(id, okJson(new JSONObject().put("copied", true)));
-                            return;
-                        }
-                        case "generate_warp": {
-                            String raw = Core.generateWarpConfigJSON(
-                                args.optString("type", "awg2"),
-                                args.optString("dns", "1111"),
-                                args.optBoolean("ipv6", false),
-                                null
-                            );
-                            JSONObject w = new JSONObject(raw);
-                            String name = w.optString("name", "warp.conf");
-                            String conf = w.optString("config", w.optString("conf", ""));
-                            JSONObject sa = new JSONObject().put("name", name).put("content", conf);
-                            JSONObject saved = new JSONObject(RustCore.nativeHandleCmd("save_profile", sa.toString()));
-                            JSONObject out = new JSONObject().put("name", name);
-                            if (saved.optBoolean("ok", false)) out.put("snapshot", saved.optJSONObject("data"));
-                            reply(id, okJson(out));
-                            return;
-                        }
-                        case "dpi_presets":
-                            reply(id, okJson(new JSONArray(Core.dpiPresetsJSON())));
-                            return;
-                        case "dpi_autoselect": {
-                            JSONObject s = new JSONObject(RustCore.nativeGetSettingsJson());
-                            String raw = Core.autoSelectDPIJSON(
-                                s.optString("dpi_yt_domains", ""),
-                                s.optString("dpi_dc_domains", ""),
-                                45000,
-                                null
-                            );
-                            reply(id, okJson(new JSONObject(raw)));
-                            return;
-                        }
-                        case "ai_best_dns": {
-                            JSONObject s = new JSONObject(RustCore.nativeGetSettingsJson());
-                            String raw = Core.selectBestAIDNSJSON(s.optString("ai_dns_provider", ""), null);
-                            reply(id, okJson(new JSONObject(raw)));
-                            return;
-                        }
-                        case "probe_ai_hosts": {
-                            JSONObject s = new JSONObject(RustCore.nativeGetSettingsJson());
-                            String raw = Core.probeAIHostsJSON(s.optString("ai_dns_provider", ""), 4000, null);
-                            reply(id, okJson(new JSONObject(raw)));
-                            return;
-                        }
-                        case "ai_clear_cache":
-                            Core.clearAIDNSCache();
-                            reply(id, okJson(new JSONObject().put("cleared", true)));
-                            return;
-                        case "probe": {
-                            String raw = Core.probeServicesJSON("", 4000, null);
-                            reply(id, okJson(new JSONArray(raw)));
-                            return;
-                        }
-                        case "flow_log": {
-                            String raw = Core.getFlowLogJSON();
-                            reply(id, okJson(raw == null || raw.isEmpty() ? new JSONArray() : new JSONArray(raw)));
-                            return;
-                        }
-                        case "clear_flow_log":
-                            Core.clearFlowLog();
-                            reply(id, okJson(new JSONObject().put("cleared", true)));
-                            return;
-                        case "export_log": {
-                            pendingLogText = args.optString("text", "");
-                            String ts = new java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(new java.util.Date());
-                            String fname = "bypass-tunnel-log-" + ts + ".txt";
-                            main.post(() -> {
-                                Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT)
-                                    .addCategory(Intent.CATEGORY_OPENABLE)
-                                    .setType("text/plain")
-                                    .putExtra(Intent.EXTRA_TITLE, fname);
-                                startActivityForResult(i, REQ_EXPORT_LOG);
-                            });
-                            reply(id, okJson(new JSONObject().put("opened", true)));
-                            return;
-                        }
-                        case "check_update": {
-                            URL url = new URL("https://api.github.com/repos/Korsany/bypass-tunnel/releases/latest");
-                            HttpURLConnection c = (HttpURLConnection) url.openConnection();
-                            c.setRequestProperty("Accept", "application/vnd.github+json");
-                            c.setConnectTimeout(6000);
-                            c.setReadTimeout(6000);
-                            BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream()));
-                            StringBuilder sb = new StringBuilder();
-                            String line;
-                            while ((line = br.readLine()) != null) sb.append(line);
-                            br.close();
-                            JSONObject rel = new JSONObject(sb.toString());
-                            String tag = rel.optString("tag_name", "").replaceFirst("^v", "");
-                            boolean avail = !tag.isEmpty() && compareVer(tag, APP_VER) > 0;
-                            JSONObject out = new JSONObject()
-                                .put("available", avail)
-                                .put("latest", tag)
-                                .put("current", APP_VER + "-rust")
-                                .put("url", rel.optString("html_url", ""));
-                            reply(id, okJson(out));
-                            return;
-                        }
-                        default:
-                            reply(id, RustCore.nativeHandleCmd(cmd, args.toString()));
-                    }
-                } catch (Throwable e) {
-                    reply(id, errJson(e.getMessage() != null ? e.getMessage() : e.toString()));
-                }
-            });
         }
     }
 
@@ -477,17 +584,12 @@ public class MainActivity extends Activity {
     private static long measureEndpointMs(String endpoint) {
         if (endpoint == null || endpoint.isEmpty()) return -1;
         String host = endpoint.trim();
-        int port = 443;
         if (host.startsWith("[")) {
             int br = host.indexOf(']');
             if (br > 0) host = host.substring(1, br);
         } else {
             int colon = host.lastIndexOf(':');
-            if (colon > 0) {
-                port = parseInt(host.substring(colon + 1));
-                if (port <= 0) port = 443;
-                host = host.substring(0, colon);
-            }
+            if (colon > 0) host = host.substring(0, colon);
         }
         try {
             Process p = new ProcessBuilder("/system/bin/ping", "-c", "1", "-W", "1", host).redirectErrorStream(true).start();
@@ -503,14 +605,14 @@ public class MainActivity extends Activity {
                     try { ms = Math.max(1, Math.round(Double.parseDouble(rest))); } catch (Throwable ignored) {}
                 }
             }
-            p.waitFor(1500, java.util.concurrent.TimeUnit.MILLISECONDS);
+            p.waitFor(1500, TimeUnit.MILLISECONDS);
             if (ms > 0) return ms;
         } catch (Throwable ignored) {}
         try {
-            long t0 = android.os.SystemClock.elapsedRealtime();
-            java.net.Socket s = new java.net.Socket();
-            s.connect(new java.net.InetSocketAddress(host, 443), 1200);
-            long dt = Math.max(1, android.os.SystemClock.elapsedRealtime() - t0);
+            long t0 = SystemClock.elapsedRealtime();
+            Socket s = new Socket();
+            s.connect(new InetSocketAddress(host, 443), 1200);
+            long dt = Math.max(1, SystemClock.elapsedRealtime() - t0);
             s.close();
             return dt;
         } catch (Throwable ignored) {

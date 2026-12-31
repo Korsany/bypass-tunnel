@@ -1,0 +1,1496 @@
+//! Pure-Rust matte monochrome bento UI rendered via OpenGL ES 2.0 (zero WebView).
+use crate::fruit::FruitGame;
+use crate::gl::{Color, Renderer};
+use crate::puzzle::{self, Board, Save};
+use crate::state::{split_entries, AppStore, ProfileMeta, APP_VERSION};
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet, VecDeque};
+
+// Exact matte monochrome bento palette matching Kotlin colors.xml
+const C_SURFACE: Color = Color::hex(0x121212);
+const C_CARD: Color = Color::hex(0x1E1E1E);
+const C_QUICK: Color = Color::hex(0x1A1A1A);
+const C_QUICK_B: Color = Color::hex(0x262626);
+const C_NAV: Color = Color::hex(0x1A1A1A);
+const C_NAV_PILL: Color = Color::hex(0x282828);
+const C_NAV_OFF: Color = Color::hex(0x808080);
+const C_ELEV: Color = Color::hex(0x272727);
+const C_DIV: Color = Color::hex(0x2A2A2A);
+const C_BORDER: Color = Color::hex(0x323232);
+const C_LIGHT: Color = Color::hex(0xE2E2E2);
+const C_LIGHT_MUTED: Color = Color::hex(0x5C5C5C);
+const C_MUTED: Color = Color::hex(0x5C5C5C);
+const C_INK: Color = Color::hex(0x121212);
+const C_TEXT: Color = Color::hex(0xF2F2F2);
+const C_TEXT2: Color = Color::hex(0x8F8F8F);
+const C_ERR: Color = Color::hex(0xE57373);
+const C_OK: Color = Color::hex(0xA8D5A2);
+const C_OK_DOT: Color = Color::hex(0x2E7D32);
+const C_OFF_DOT: Color = Color::hex(0x8A8A8A);
+const C_PILL_BG: Color = Color::hex(0x222222);
+const C_PILL_B: Color = Color::hex(0x2E2E2E);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Home,
+    Modules,
+    Tools,
+    More,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ModSub {
+    None,
+    Ai,
+    Dpi,
+    Awg,
+    Tg,
+    Doh,
+    Lists,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum Modal {
+    None,
+    Picker,
+    Apps(String), // "blacklist" | "whitelist" | "ai"
+    Update,
+}
+
+#[derive(Clone)]
+pub struct AppEntry {
+    pub pkg: String,
+    pub label: String,
+}
+
+#[derive(Clone)]
+enum HitAction {
+    Page(Page),
+    OpenMod(ModSub),
+    ModBack,
+    Power,
+    CycleMode,
+    SetMode(&'static str),
+    Toggle(String),
+    SetExt(&'static str),
+    SetAiMode(&'static str),
+    SetAiProv(&'static str),
+    SetFilter(&'static str),
+    OpenPicker,
+    CloseModal,
+    SelectProfile(String),
+    EditProfileMenu(String),
+    PingProfiles,
+    ImportConf,
+    ImportBase,
+    Probe,
+    CopyTg,
+    EditField { key: String, title: String, multiline: bool },
+    OpenApps(String),
+    ToggleApp(String),
+    AppsSearch,
+    AppsRu,
+    AppsSave,
+    AiBest,
+    AiProbe,
+    AiClear,
+    DpiAuto,
+    SetWarpType(&'static str),
+    SetWarpDns(&'static str),
+    ToggleWarpV6,
+    GenWarp,
+    LogRef,
+    LogCopy,
+    LogExp,
+    LogClr,
+    OpenUrl(&'static str),
+    OpenFruit,
+    PuzzleTap(usize),
+    PuzzleReset,
+    PuzzleNext,
+    OpenUpdate,
+    CheckUpdate,
+}
+
+struct HitRect {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    modal_layer: bool,
+    fixed_layer: bool,
+    act: HitAction,
+}
+
+#[derive(Default)]
+pub struct VpnInfo {
+    pub running: bool,
+    pub connecting: bool,
+    pub label: String,
+    pub endpoint: String,
+    pub error: String,
+    pub tgws_link: String,
+    pub dpi_preset: String,
+    pub ai_dns: String,
+    pub tx_bytes: u64,
+    pub rx_bytes: u64,
+}
+
+pub struct UiState {
+    pub store: AppStore,
+    pub vpn: VpnInfo,
+    pub page: Page,
+    pub mod_sub: ModSub,
+    pub modal: Modal,
+    pub in_fruit: bool,
+    pub fruit: FruitGame,
+    pub save: Save,
+    pub board: Board,
+
+    pub pings: HashMap<String, i64>,
+    pub apps_cache: Vec<AppEntry>,
+    pub apps_selected: HashSet<String>,
+    pub apps_query: String,
+    pub apps_loading: bool,
+
+    pub warp_type: &'static str,
+    pub warp_dns: &'static str,
+    pub warp_v6: bool,
+    pub warp_msg: String,
+
+    pub probe_text: String,
+    pub ai_out: String,
+    pub dpi_out: String,
+    pub raw_log: String,
+
+    pub upd_avail: bool,
+    pub upd_latest: String,
+    pub upd_url: String,
+    pub upd_msg: String,
+
+    pub toast: String,
+    pub toast_timer: f32,
+
+    scroll: f32,
+    max_scroll: f32,
+    modal_scroll: f32,
+    modal_max_scroll: f32,
+
+    touch_down: Option<(f32, f32, bool)>, // (x, y, in_modal)
+    touch_last_y: f32,
+    dragging: bool,
+
+    hits: Vec<HitRect>,
+    pub dirty: bool,
+    pub actions: VecDeque<Value>,
+}
+
+impl UiState {
+    pub fn new(store: AppStore, data_dir: &str) -> Self {
+        let save = puzzle::load_save();
+        let board = Board::load(save.level);
+        Self {
+            store,
+            vpn: VpnInfo::default(),
+            page: Page::Home,
+            mod_sub: ModSub::None,
+            modal: Modal::None,
+            in_fruit: false,
+            fruit: FruitGame::new(data_dir),
+            save,
+            board,
+            pings: HashMap::new(),
+            apps_cache: Vec::new(),
+            apps_selected: HashSet::new(),
+            apps_query: String::new(),
+            apps_loading: false,
+            warp_type: "awg2",
+            warp_dns: "1111",
+            warp_v6: false,
+            warp_msg: String::new(),
+            probe_text: String::new(),
+            ai_out: String::new(),
+            dpi_out: String::new(),
+            raw_log: String::new(),
+            upd_avail: false,
+            upd_latest: String::new(),
+            upd_url: String::new(),
+            upd_msg: "Проверяю GitHub Releases…".into(),
+            toast: String::new(),
+            toast_timer: 0.0,
+            scroll: 0.0,
+            max_scroll: 0.0,
+            modal_scroll: 0.0,
+            modal_max_scroll: 0.0,
+            touch_down: None,
+            touch_last_y: 0.0,
+            dragging: false,
+            hits: Vec::new(),
+            dirty: true,
+            actions: VecDeque::new(),
+        }
+    }
+
+    pub fn push_toast(&mut self, msg: impl Into<String>) {
+        self.toast = msg.into();
+        self.toast_timer = 2.6;
+        self.dirty = true;
+    }
+
+    pub fn needs_continuous(&self) -> bool {
+        self.in_fruit || self.toast_timer > 0.0
+    }
+
+    pub fn tick(&mut self, dt: f32, w: f32, h: f32) {
+        if self.toast_timer > 0.0 {
+            self.toast_timer = (self.toast_timer - dt).max(0.0);
+            if self.toast_timer == 0.0 {
+                self.dirty = true;
+            }
+        }
+        if self.in_fruit {
+            self.fruit.tick(dt, w, h);
+            self.dirty = true;
+        }
+    }
+
+    fn emit(&mut self, v: Value) {
+        self.actions.push_back(v);
+    }
+
+    fn profiles(&self) -> Vec<ProfileMeta> {
+        self.store.list_profiles()
+    }
+
+    fn add_hit(&mut self, x: f32, y: f32, w: f32, h: f32, modal_layer: bool, fixed_layer: bool, act: HitAction) {
+        self.hits.push(HitRect { x, y, w, h, modal_layer, fixed_layer, act });
+    }
+
+    pub fn handle_touch(&mut self, action: i32, x: f32, y: f32, w: f32, h: f32) {
+        if self.in_fruit {
+            if action == 0 && x <= 110.0 && y <= 58.0 {
+                self.in_fruit = false;
+                self.dirty = true;
+                return;
+            }
+            if action == 0 && self.fruit.game_over_retry_hit(x, y, w, h) {
+                self.fruit.reset();
+                self.dirty = true;
+                return;
+            }
+            self.fruit.touch(action, x, y);
+            self.dirty = true;
+            return;
+        }
+
+        match action {
+            0 => {
+                let in_modal = self.modal != Modal::None;
+                self.touch_down = Some((x, y, in_modal));
+                self.touch_last_y = y;
+                self.dragging = false;
+            }
+            2 => {
+                if let Some((sx, sy, in_modal)) = self.touch_down {
+                    let dy = y - self.touch_last_y;
+                    self.touch_last_y = y;
+                    if (x - sx).abs() > 10.0 || (y - sy).abs() > 10.0 {
+                        self.dragging = true;
+                    }
+                    if self.dragging {
+                        if in_modal {
+                            self.modal_scroll = (self.modal_scroll - dy).clamp(0.0, self.modal_max_scroll);
+                        } else {
+                            self.scroll = (self.scroll - dy).clamp(0.0, self.max_scroll);
+                        }
+                        self.dirty = true;
+                    }
+                }
+            }
+            1 => {
+                let was_drag = self.dragging;
+                self.touch_down = None;
+                self.dragging = false;
+                if !was_drag {
+                    self.handle_tap(x, y, h);
+                }
+            }
+            _ => {
+                self.touch_down = None;
+                self.dragging = false;
+            }
+        }
+    }
+
+    fn handle_tap(&mut self, x: f32, y: f32, h: f32) {
+        let modal_open = self.modal != Modal::None;
+        let in_chrome = y < 58.0 || y > h - 64.0;
+        let hit = self
+            .hits
+            .iter()
+            .rev()
+            .find(|hr| {
+                if modal_open && !hr.modal_layer {
+                    return false;
+                }
+                if !modal_open && hr.modal_layer {
+                    return false;
+                }
+                if !modal_open && in_chrome && !hr.fixed_layer {
+                    return false;
+                }
+                x >= hr.x && x <= hr.x + hr.w && y >= hr.y && y <= hr.y + hr.h
+            })
+            .map(|hr| hr.act.clone());
+
+        if let Some(act) = hit {
+            self.run_action(act);
+            self.dirty = true;
+        }
+    }
+
+    fn run_action(&mut self, act: HitAction) {
+        match act {
+            HitAction::Page(p) => {
+                self.page = p;
+                if p == Page::Modules {
+                    self.mod_sub = ModSub::None;
+                }
+                if p == Page::Tools {
+                    self.emit(json!({ "cmd": "flow_log" }));
+                }
+                self.scroll = 0.0;
+            }
+            HitAction::OpenMod(sub) => {
+                self.page = Page::Modules;
+                self.mod_sub = sub;
+                self.scroll = 0.0;
+            }
+            HitAction::ModBack => {
+                self.mod_sub = ModSub::None;
+                self.scroll = 0.0;
+            }
+            HitAction::Power => {
+                if self.vpn.running || self.vpn.connecting {
+                    self.emit(json!({ "cmd": "vpn_down" }));
+                } else {
+                    self.emit(json!({ "cmd": "vpn_up" }));
+                }
+            }
+            HitAction::CycleMode => {
+                let next = match self.store.settings.routing_mode.as_str() {
+                    "smart" => "awg_all",
+                    "awg_all" => "dpi_only",
+                    _ => "smart",
+                };
+                self.store.settings.routing_mode = next.into();
+                let _ = self.store.save_settings();
+            }
+            HitAction::SetMode(m) => {
+                self.store.settings.routing_mode = m.into();
+                let _ = self.store.save_settings();
+                self.push_toast(format!("Режим: {}", mode_label(m)));
+            }
+            HitAction::Toggle(k) => {
+                let s = &mut self.store.settings;
+                match k.as_str() {
+                    "enable_ai" => s.enable_ai = !s.enable_ai,
+                    "ai_svc_chatgpt" => s.ai_svc_chatgpt = !s.ai_svc_chatgpt,
+                    "ai_svc_claude" => s.ai_svc_claude = !s.ai_svc_claude,
+                    "ai_svc_gemini" => s.ai_svc_gemini = !s.ai_svc_gemini,
+                    "ai_svc_others" => s.ai_svc_others = !s.ai_svc_others,
+                    "ai_svc_apps" => s.ai_svc_apps = !s.ai_svc_apps,
+                    "ai_plain_first" => s.ai_plain_first = !s.ai_plain_first,
+                    "ai_quic_drop" => s.ai_quic_drop = !s.ai_quic_drop,
+                    "ai_fallback_awg" => s.ai_fallback_awg = !s.ai_fallback_awg,
+                    "ai_route_awg" => s.ai_route_awg = !s.ai_route_awg,
+                    "enable_dpi" => s.enable_dpi = !s.enable_dpi,
+                    "enable_awg" => s.enable_awg = !s.enable_awg,
+                    "awg_auto_select" => s.awg_auto_select = !s.awg_auto_select,
+                    "awg_check_loc" => s.awg_check_loc = !s.awg_check_loc,
+                    "bypass_lan" => s.bypass_lan = !s.bypass_lan,
+                    "enable_tgws" => s.enable_tgws = !s.enable_tgws,
+                    "enable_doh" => s.enable_doh = !s.enable_doh,
+                    "enable_supercell_dns" => s.enable_supercell_dns = !s.enable_supercell_dns,
+                    "flow_log_enabled" => s.flow_log_enabled = !s.flow_log_enabled,
+                    _ => {}
+                }
+                let _ = self.store.save_settings();
+            }
+            HitAction::SetExt(v) => {
+                self.store.settings.ext_socks_mode = v.into();
+                let _ = self.store.save_settings();
+            }
+            HitAction::SetAiMode(v) => {
+                self.store.settings.ai_dns_mode = v.into();
+                let _ = self.store.save_settings();
+            }
+            HitAction::SetAiProv(v) => {
+                self.store.settings.ai_dns_provider = v.into();
+                let _ = self.store.save_settings();
+            }
+            HitAction::SetFilter(v) => {
+                self.store.settings.filter_mode = v.into();
+                let _ = self.store.save_settings();
+            }
+            HitAction::OpenPicker => {
+                self.modal = Modal::Picker;
+                self.modal_scroll = 0.0;
+            }
+            HitAction::CloseModal => {
+                self.modal = Modal::None;
+                self.modal_scroll = 0.0;
+            }
+            HitAction::SelectProfile(name) => {
+                self.store.settings.awg_auto_select = false;
+                self.store.settings.selected_profile = name.clone();
+                let _ = self.store.save_settings();
+                self.push_toast(format!("Выбран: {}", name.trim_end_matches(".conf")));
+            }
+            HitAction::EditProfileMenu(name) => {
+                let conf = self.store.read_profile(&name).unwrap_or_default();
+                self.emit(json!({ "cmd": "profile_menu", "name": name, "content": conf }));
+            }
+            HitAction::PingProfiles => {
+                self.push_toast("Пинг профилей…");
+                self.emit(json!({ "cmd": "ping_profiles" }));
+            }
+            HitAction::ImportConf => self.emit(json!({ "cmd": "pick_conf" })),
+            HitAction::ImportBase => self.emit(json!({ "cmd": "import_base_awg" })),
+            HitAction::Probe => {
+                self.probe_text = "Проверяю связь…".into();
+                self.emit(json!({ "cmd": "probe" }));
+            }
+            HitAction::CopyTg => {
+                if !self.vpn.tgws_link.is_empty() {
+                    let link = self.vpn.tgws_link.clone();
+                    self.emit(json!({ "cmd": "copy_text", "text": link }));
+                    self.push_toast("Скопировано");
+                }
+            }
+            HitAction::EditField { key, title, multiline } => {
+                let val = self.get_field(&key);
+                self.emit(json!({ "cmd": "edit_text", "key": key, "title": title, "value": val, "multiline": multiline }));
+            }
+            HitAction::OpenApps(target) => {
+                let raw = match target.as_str() {
+                    "whitelist" => &self.store.settings.whitelist_apps,
+                    "ai" => &self.store.settings.ai_apps,
+                    _ => &self.store.settings.blacklist_apps,
+                };
+                self.apps_selected = split_entries(raw).into_iter().collect();
+                self.apps_query.clear();
+                self.modal = Modal::Apps(target);
+                self.modal_scroll = 0.0;
+                if self.apps_cache.is_empty() {
+                    self.apps_loading = true;
+                    self.emit(json!({ "cmd": "list_apps" }));
+                }
+            }
+            HitAction::ToggleApp(pkg) => {
+                if !self.apps_selected.insert(pkg.clone()) {
+                    self.apps_selected.remove(&pkg);
+                }
+            }
+            HitAction::AppsSearch => {
+                let q = self.apps_query.clone();
+                self.emit(json!({ "cmd": "edit_text", "key": "__apps_search", "title": "Поиск приложений", "value": q, "multiline": false }));
+            }
+            HitAction::AppsRu => {
+                let known = [
+                    "com.idamob.tinkoff.android",
+                    "com.wildberries.ru",
+                    "com.avito.android",
+                    "com.vkontakte.android",
+                    "com.vk.vkvideo",
+                    "com.yandex.browser",
+                    "com.yandex.bank",
+                ];
+                let mut added = 0;
+                for a in &self.apps_cache {
+                    if (a.pkg.starts_with("ru.") || known.contains(&a.pkg.as_str())) && self.apps_selected.insert(a.pkg.clone()) {
+                        added += 1;
+                    }
+                }
+                self.push_toast(if added > 0 { format!("Добавлено RU: {added}") } else { "Все RU уже выбраны".into() });
+            }
+            HitAction::AppsSave => {
+                if let Modal::Apps(target) = self.modal.clone() {
+                    let mut list: Vec<String> = self.apps_selected.iter().cloned().collect();
+                    list.sort();
+                    let joined = list.join(", ");
+                    match target.as_str() {
+                        "whitelist" => self.store.settings.whitelist_apps = joined,
+                        "ai" => self.store.settings.ai_apps = joined,
+                        _ => self.store.settings.blacklist_apps = joined,
+                    }
+                    let _ = self.store.save_settings();
+                    self.push_toast(format!("Сохранено приложений: {}", list.len()));
+                }
+                self.modal = Modal::None;
+                self.modal_scroll = 0.0;
+            }
+            HitAction::AiBest => {
+                self.ai_out = "Проверяю Smart DNS…".into();
+                self.emit(json!({ "cmd": "ai_best_dns" }));
+            }
+            HitAction::AiProbe => {
+                self.ai_out = "Проверяю ИИ…".into();
+                self.emit(json!({ "cmd": "probe_ai_hosts" }));
+            }
+            HitAction::AiClear => self.emit(json!({ "cmd": "ai_clear_cache" })),
+            HitAction::DpiAuto => {
+                self.dpi_out = "Идёт подбор стратегий…".into();
+                self.emit(json!({ "cmd": "dpi_autoselect" }));
+            }
+            HitAction::SetWarpType(v) => self.warp_type = v,
+            HitAction::SetWarpDns(v) => self.warp_dns = v,
+            HitAction::ToggleWarpV6 => self.warp_v6 = !self.warp_v6,
+            HitAction::GenWarp => {
+                self.warp_msg = "Генерирую WARP…".into();
+                self.emit(json!({ "cmd": "generate_warp", "type": self.warp_type, "dns": self.warp_dns, "ipv6": self.warp_v6 }));
+            }
+            HitAction::LogRef => self.emit(json!({ "cmd": "flow_log" })),
+            HitAction::LogCopy => {
+                if self.raw_log.is_empty() {
+                    self.push_toast("Лог пуст");
+                } else {
+                    let txt = self.raw_log.clone();
+                    self.emit(json!({ "cmd": "copy_text", "text": txt }));
+                    self.push_toast("Лог скопирован");
+                }
+            }
+            HitAction::LogExp => {
+                if self.raw_log.is_empty() {
+                    self.push_toast("Лог пуст");
+                } else {
+                    let txt = self.raw_log.clone();
+                    self.emit(json!({ "cmd": "export_log", "text": txt }));
+                }
+            }
+            HitAction::LogClr => self.emit(json!({ "cmd": "clear_flow_log" })),
+            HitAction::OpenUrl(url) => self.emit(json!({ "cmd": "open_url", "url": url })),
+            HitAction::OpenFruit => {
+                self.fruit.reset();
+                self.in_fruit = true;
+            }
+            HitAction::PuzzleTap(i) => {
+                if self.board.tap(i) && !self.board.awarded {
+                    self.board.awarded = true;
+                    self.save.tokens += 1;
+                    puzzle::store_save(&self.save);
+                }
+            }
+            HitAction::PuzzleReset => self.board = Board::load(self.save.level),
+            HitAction::PuzzleNext => {
+                self.save.level += 1;
+                puzzle::store_save(&self.save);
+                self.board = Board::load(self.save.level);
+            }
+            HitAction::OpenUpdate => {
+                self.modal = Modal::Update;
+                self.upd_msg = "Проверяю GitHub Releases…".into();
+                self.emit(json!({ "cmd": "check_update" }));
+            }
+            HitAction::CheckUpdate => {
+                self.upd_msg = "Проверяю GitHub Releases…".into();
+                self.emit(json!({ "cmd": "check_update" }));
+            }
+        }
+    }
+
+    pub fn get_field(&self, key: &str) -> String {
+        let s = &self.store.settings;
+        match key {
+            "blacklist_domains" => s.blacklist_domains.clone(),
+            "whitelist_domains" => s.whitelist_domains.clone(),
+            "ai_custom_domains" => s.ai_custom_domains.clone(),
+            "dpi_addr" => s.dpi_addr.clone(),
+            "dpi_preset_or_args" => s.dpi_preset_or_args.clone(),
+            "dpi_yt_domains" => s.dpi_yt_domains.clone(),
+            "dpi_dc_domains" => s.dpi_dc_domains.clone(),
+            "tgws_addr" => s.tgws_addr.clone(),
+            "tgws_cf_workers" => s.tgws_cf_workers.clone(),
+            "doh_endpoints" => s.doh_endpoints.clone(),
+            "ext_socks_addr" => s.ext_socks_addr.clone(),
+            _ => String::new(),
+        }
+    }
+
+    pub fn set_field(&mut self, key: &str, val: String) {
+        if key == "__apps_search" {
+            self.apps_query = val;
+            self.modal_scroll = 0.0;
+            self.dirty = true;
+            return;
+        }
+        let s = &mut self.store.settings;
+        match key {
+            "blacklist_domains" => s.blacklist_domains = val,
+            "whitelist_domains" => s.whitelist_domains = val,
+            "ai_custom_domains" => s.ai_custom_domains = val,
+            "dpi_addr" => s.dpi_addr = val,
+            "dpi_preset_or_args" => s.dpi_preset_or_args = val,
+            "dpi_yt_domains" => s.dpi_yt_domains = val,
+            "dpi_dc_domains" => s.dpi_dc_domains = val,
+            "tgws_addr" => s.tgws_addr = val,
+            "tgws_cf_workers" => s.tgws_cf_workers = val,
+            "doh_endpoints" => s.doh_endpoints = val,
+            "ext_socks_addr" => s.ext_socks_addr = val,
+            _ => return,
+        }
+        let _ = self.store.save_settings();
+        self.push_toast("Сохранено");
+    }
+
+    pub fn render(&mut self, r: &mut Renderer) {
+        self.hits.clear();
+        if self.in_fruit {
+            self.fruit.render(r);
+            return;
+        }
+
+        let w = r.dp_w();
+        let h = r.dp_h();
+        let top_h = 58.0;
+        let nav_h = 64.0;
+        r.clear(C_SURFACE);
+
+        // Scrollable content clipped between topbar and bottom nav
+        r.push_clip(0.0, top_h, w, h - top_h - nav_h);
+        let mut y = top_h + 4.0 - self.scroll;
+        let start_y = y;
+        let pad = 16.0;
+        let cw = w - pad * 2.0;
+
+        match self.page {
+            Page::Home => y = self.draw_home(r, pad, cw, y),
+            Page::Modules => y = self.draw_modules(r, pad, cw, y),
+            Page::Tools => y = self.draw_tools(r, pad, cw, y),
+            Page::More => y = self.draw_more(r, pad, cw, y),
+        }
+        let content_h = (y - start_y) + 20.0;
+        let view_h = (h - top_h - nav_h).max(1.0);
+        self.max_scroll = (content_h - view_h).max(0.0);
+        if self.scroll > self.max_scroll {
+            self.scroll = self.max_scroll;
+        }
+        r.pop_clip();
+
+        // Top header bar (fixed)
+        r.rect(0.0, 0.0, w, top_h, 0.0, C_SURFACE);
+        let title = match self.page {
+            Page::Home => "Bypass Tunnel",
+            Page::Modules => "Модули",
+            Page::Tools => "Инструменты",
+            Page::More => "Ещё",
+        };
+        r.text(title, 18.0, 38.0, 22.0, true, C_TEXT);
+
+        let ver_label = format!("v{APP_VERSION}");
+        let vw = r.measure_text(&ver_label, 11.5, true) + if self.upd_avail { 34.0 } else { 24.0 };
+        let vx = w - 16.0 - vw;
+        let vy = 13.0;
+        let (vbg, vbd, vfg) = if self.upd_avail {
+            (C_LIGHT, C_LIGHT, C_INK)
+        } else {
+            (C_PILL_BG, C_PILL_B, C_TEXT)
+        };
+        r.rect_bordered(vx, vy, vw, 32.0, 16.0, vbg, 1.0, vbd);
+        let mut tx = vx + 12.0;
+        if self.upd_avail {
+            r.circle(tx + 3.0, vy + 16.0, 3.0, C_OK_DOT);
+            tx += 10.0;
+        }
+        r.text(&ver_label, tx, vy + 20.5, 11.5, true, vfg);
+        self.add_hit(vx, vy, vw, 32.0, false, true, HitAction::OpenUpdate);
+
+        // Bottom navigation bar (fixed, subtle dark pill matching Kotlin)
+        let ny = h - nav_h;
+        r.rect(0.0, ny, w, nav_h, 0.0, C_NAV);
+        let tabs = [
+            (Page::Home, "Главная"),
+            (Page::Modules, "Модули"),
+            (Page::Tools, "Инструменты"),
+            (Page::More, "Ещё"),
+        ];
+        let tw = w / 4.0;
+        for (i, (p, lbl)) in tabs.iter().enumerate() {
+            let cx = tw * (i as f32 + 0.5);
+            let active = self.page == *p;
+            let pill_bg = if active { C_NAV_PILL } else { C_NAV };
+            let fg = if active { C_TEXT } else { C_NAV_OFF };
+            if active {
+                r.rect(cx - 26.0, ny + 8.0, 52.0, 28.0, 14.0, C_NAV_PILL);
+            }
+            match p {
+                Page::Home => r.icon_home(cx, ny + 22.0, fg),
+                Page::Modules => r.icon_modules(cx, ny + 22.0, fg, pill_bg),
+                Page::Tools => r.icon_tools(cx, ny + 22.0, fg),
+                Page::More => r.icon_more(cx, ny + 22.0, fg),
+            }
+            r.text_centered(lbl, cx, ny + 52.0, 11.0, active, fg);
+            self.add_hit(tw * i as f32, ny, tw, nav_h, false, true, HitAction::Page(*p));
+        }
+
+        // Modal overlay
+        if self.modal != Modal::None {
+            self.draw_modal(r, w, h);
+        }
+
+        // Toast
+        if self.toast_timer > 0.0 && !self.toast.is_empty() {
+            let tw_b = (r.measure_text(&self.toast, 12.5, false) + 28.0).min(w - 32.0);
+            let tx = (w - tw_b) * 0.5;
+            let ty = ny - 46.0;
+            r.rect_bordered(tx, ty, tw_b, 36.0, 12.0, C_ELEV, 1.0, C_BORDER);
+            r.text_ellip(&self.toast, tx + 14.0, ty + 22.5, tw_b - 28.0, 12.5, false, C_TEXT);
+        }
+    }
+
+    fn draw_home(&mut self, r: &mut Renderer, x: f32, w: f32, mut y: f32) -> f32 {
+        let s = self.store.settings.clone();
+        let profs = self.profiles();
+        let clean_name = if !s.selected_profile.is_empty() {
+            s.selected_profile.trim_end_matches(".conf").to_string()
+        } else {
+            profs.first().map(|p| p.name.trim_end_matches(".conf").to_string()).unwrap_or_else(|| "Нет профилей".into())
+        };
+
+        // Light matte Hero card
+        let hero_h = if self.vpn.running && (self.vpn.tx_bytes > 0 || self.vpn.rx_bytes > 0) { 166.0 } else { 148.0 };
+        r.rect(x, y, w, hero_h, 22.0, C_LIGHT);
+        let dot_c = if self.vpn.running { C_OK_DOT } else { C_OFF_DOT };
+        r.circle(x + 22.0, y + 32.0, 4.5, dot_c);
+        let st_txt = if self.vpn.connecting {
+            "Подключение…"
+        } else if self.vpn.running {
+            "Подключено"
+        } else {
+            "Отключено"
+        };
+        r.text(st_txt, x + 35.0, y + 39.0, 21.0, true, C_INK);
+
+        let mlbl = mode_label(&s.routing_mode);
+        let mw = r.measure_text(mlbl, 11.0, true) + 24.0;
+        r.rect(x + w - 18.0 - mw, y + 19.0, mw, 26.0, 13.0, C_INK);
+        r.text_centered(mlbl, x + w - 18.0 - mw * 0.5, y + 36.0, 11.0, true, C_TEXT);
+        self.add_hit(x + w - 18.0 - mw, y + 19.0, mw, 26.0, false, false, HitAction::CycleMode);
+
+        let detail = if self.vpn.running {
+            if self.vpn.endpoint.is_empty() {
+                self.vpn.label.clone()
+            } else {
+                format!("{} · {}", self.vpn.label, self.vpn.endpoint)
+            }
+        } else if !self.vpn.error.is_empty() {
+            self.vpn.error.clone()
+        } else {
+            will_launch_text(&s)
+        };
+        r.text_ellip(&detail, x + 18.0, y + 65.0, w - 36.0, 12.5, false, C_LIGHT_MUTED);
+
+        let mut btn_y = y + hero_h - 64.0;
+        if self.vpn.running && (self.vpn.tx_bytes > 0 || self.vpn.rx_bytes > 0) {
+            let stats = format!("↑ {}   ↓ {}", fmt_bytes(self.vpn.tx_bytes), fmt_bytes(self.vpn.rx_bytes));
+            r.text(&stats, x + 18.0, y + 86.0, 11.5, false, C_LIGHT_MUTED);
+            btn_y = y + hero_h - 64.0;
+        }
+        r.rect(x + 18.0, btn_y, w - 36.0, 48.0, 14.0, C_INK);
+        let ptxt = if self.vpn.connecting { "Отмена" } else if self.vpn.running { "Выключить" } else { "Включить" };
+        r.text_centered(ptxt, x + w * 0.5, btn_y + 29.0, 14.5, true, C_TEXT);
+        self.add_hit(x + 18.0, btn_y, w - 36.0, 48.0, false, false, HitAction::Power);
+        y += hero_h + 10.0;
+
+        // Profile picker card
+        r.rect(x, y, w, 66.0, 16.0, C_CARD);
+        r.text("Профиль AmneziaWG (VPN)", x + 16.0, y + 25.0, 11.5, false, C_TEXT2);
+        r.text_ellip(&clean_name, x + 16.0, y + 48.0, w - 108.0, 15.0, true, C_TEXT);
+        let pchip = if s.awg_auto_select { "Авто" } else { "Выбор" };
+        let pcw = r.measure_text(pchip, 11.0, true) + 22.0;
+        r.rect(x + w - 16.0 - pcw, y + 20.0, pcw, 26.0, 13.0, C_LIGHT);
+        r.text_centered(pchip, x + w - 16.0 - pcw * 0.5, y + 37.0, 11.0, true, C_INK);
+        self.add_hit(x, y, w, 66.0, false, false, HitAction::OpenPicker);
+        y += 76.0;
+
+        // Quick 2 buttons: Импорт | Проверить
+        let bw = (w - 8.0) * 0.5;
+        r.rect_bordered(x, y, bw, 44.0, 14.0, C_QUICK, 1.0, C_QUICK_B);
+        r.text_centered("Импорт", x + bw * 0.5, y + 27.0, 13.5, true, C_TEXT);
+        self.add_hit(x, y, bw, 44.0, false, false, HitAction::ImportConf);
+
+        r.rect_bordered(x + bw + 8.0, y, bw, 44.0, 14.0, C_QUICK, 1.0, C_QUICK_B);
+        r.text_centered("Проверить", x + bw + 8.0 + bw * 0.5, y + 27.0, 13.5, true, C_TEXT);
+        self.add_hit(x + bw + 8.0, y, bw, 44.0, false, false, HitAction::Probe);
+        y += 54.0;
+
+        if !self.vpn.tgws_link.is_empty() {
+            r.rect(x, y, w, 62.0, 16.0, C_CARD);
+            r.text("Telegram MTProto", x + 16.0, y + 24.0, 11.5, false, C_TEXT2);
+            r.text_ellip(&self.vpn.tgws_link, x + 16.0, y + 46.0, w - 104.0, 11.5, false, C_TEXT);
+            self.draw_pill(r, x + w - 78.0, y + 15.0, 62.0, 32.0, "Копия", false, false, HitAction::CopyTg);
+            y += 72.0;
+        }
+
+        if !self.probe_text.is_empty() {
+            y = self.draw_mono_card(r, x, w, y, "Проверка связи", &self.probe_text);
+        }
+        if !self.vpn.error.is_empty() {
+            y = self.draw_mono_card_col(r, x, w, y, "Ошибка", &self.vpn.error, C_ERR);
+        }
+
+        // Section label
+        r.text("Активные модули", x + 2.0, y + 16.0, 12.0, false, C_TEXT2);
+        y += 26.0;
+
+        let wl = s.filter_mode == "whitelist";
+        let app_cnt = split_entries(if wl { &s.whitelist_apps } else { &s.blacklist_apps }).len();
+        let list_sub = format!(
+            "{}{}",
+            if wl { "Белый список" } else { "Чёрный список (*.ru)" },
+            if app_cnt > 0 { format!(" · прилож.: {app_cnt}") } else { String::new() }
+        );
+        let dpi_sub = if s.enable_dpi {
+            format!("Стратегия: {}", if !self.vpn.dpi_preset.is_empty() { &self.vpn.dpi_preset } else { &s.dpi_preset_or_args })
+        } else {
+            "Быстрее VPN; если тормозит — AWG".into()
+        };
+        let ai_sub = if !self.vpn.ai_dns.is_empty() {
+            format!("Умный DNS: {}", self.vpn.ai_dns)
+        } else {
+            "Умный DNS (GeoHide / DoH)".into()
+        };
+        let tg_sub = if s.enable_tgws { s.tgws_addr.clone() } else { "WS + Cloudflare Workers".into() };
+
+        let rows = [
+            ("Чёрный / белый список", list_sub.as_str(), if wl { "Белый" } else { "Чёрный" }, true, ModSub::Lists),
+            ("AmneziaWG + DoH", if s.enable_supercell_dns { "AmneziaWG + DoH DNS" } else { "AmneziaWG + DoH" }, if s.enable_awg || s.enable_doh { "Готов" } else { "Выкл" }, s.enable_awg || s.enable_doh, ModSub::Awg),
+            ("ИИ (ChatGPT / Claude / Gemini)", ai_sub.as_str(), if s.enable_ai { "Готов" } else { "Выкл" }, s.enable_ai, ModSub::Ai),
+            ("YouTube и Discord (ciadpi)", dpi_sub.as_str(), if s.enable_dpi { "Вкл" } else { "Выкл" }, s.enable_dpi, ModSub::Dpi),
+            ("Telegram (tg-ws-proxy)", tg_sub.as_str(), if s.enable_tgws { "Вкл" } else { "Выкл" }, s.enable_tgws, ModSub::Tg),
+        ];
+        for (title, sub, badge, on, target) in rows {
+            r.rect(x, y, w, 62.0, 16.0, C_CARD);
+            let bw = r.measure_text(badge, 11.0, true) + 20.0;
+            r.text_ellip(title, x + 16.0, y + 26.0, w - 42.0 - bw, 14.5, true, C_TEXT);
+            r.text_ellip(sub, x + 16.0, y + 46.0, w - 42.0 - bw, 11.5, false, C_TEXT2);
+            let bx = x + w - 16.0 - bw;
+            r.rect(bx, y + 19.0, bw, 24.0, 12.0, if on { C_LIGHT } else { C_ELEV });
+            r.text_centered(badge, bx + bw * 0.5, y + 35.0, 11.0, true, if on { C_INK } else { C_TEXT2 });
+            self.add_hit(x, y, w, 62.0, false, false, HitAction::OpenMod(target));
+            y += 70.0;
+        }
+        y
+    }
+
+    fn draw_modules(&mut self, r: &mut Renderer, x: f32, w: f32, mut y: f32) -> f32 {
+        match self.mod_sub {
+            ModSub::None => self.draw_mod_overview(r, x, w, y),
+            sub => {
+                // Back bar
+                r.rect_bordered(x, y, 92.0, 34.0, 12.0, C_CARD, 1.0, C_BORDER);
+                r.text_centered("← Назад", x + 46.0, y + 22.0, 12.5, true, C_TEXT);
+                self.add_hit(x, y, 92.0, 34.0, false, false, HitAction::ModBack);
+                let title = match sub {
+                    ModSub::Ai => "ИИ-фикс",
+                    ModSub::Dpi => "YouTube и Discord",
+                    ModSub::Awg => "AmneziaWG (VPN)",
+                    ModSub::Tg => "Telegram (tg-ws-proxy)",
+                    ModSub::Doh => "DoH DNS и Supercell",
+                    ModSub::Lists => "Чёрный / белый список",
+                    ModSub::None => "",
+                };
+                r.text(title, x + 104.0, y + 23.0, 17.0, true, C_TEXT);
+                y += 46.0;
+                match sub {
+                    ModSub::Ai => self.draw_sub_ai(r, x, w, y),
+                    ModSub::Dpi => self.draw_sub_dpi(r, x, w, y),
+                    ModSub::Awg => self.draw_sub_awg(r, x, w, y),
+                    ModSub::Tg => self.draw_sub_tg(r, x, w, y),
+                    ModSub::Doh => self.draw_sub_doh(r, x, w, y),
+                    ModSub::Lists => self.draw_sub_lists(r, x, w, y),
+                    ModSub::None => y,
+                }
+            }
+        }
+    }
+
+    fn draw_mod_overview(&mut self, r: &mut Renderer, x: f32, w: f32, mut y: f32) -> f32 {
+        let s = self.store.settings.clone();
+        // Routing mode card
+        r.rect(x, y, w, 108.0, 18.0, C_CARD);
+        r.text("Режим маршрутизации", x + 16.0, y + 26.0, 14.5, true, C_TEXT);
+        let modes = [("smart", "Smart"), ("awg_all", "AWG All"), ("dpi_only", "DPI Only")];
+        let mut cx = x + 16.0;
+        for (id, lbl) in modes {
+            let cw = r.measure_text(lbl, 12.0, true) + 26.0;
+            self.draw_chip(r, cx, y + 40.0, cw, 30.0, lbl, s.routing_mode == id, HitAction::SetMode(id));
+            cx += cw + 8.0;
+        }
+        let hint = match s.routing_mode.as_str() {
+            "awg_all" => "Весь трафик (кроме исключений) через AmneziaWG.",
+            "dpi_only" => "YouTube/Discord и основной трафик через ciadpi.",
+            _ => "ИИ, чёрный/белый список, автовыбор маршрута.",
+        };
+        r.text_ellip(hint, x + 16.0, y + 92.0, w - 32.0, 11.5, false, C_TEXT2);
+        y += 118.0;
+
+        let bl_cnt = split_entries(&s.blacklist_apps).len();
+        let wl_cnt = split_entries(&s.whitelist_apps).len();
+        let clean = if !s.selected_profile.is_empty() {
+            s.selected_profile.trim_end_matches(".conf").to_string()
+        } else {
+            self.profiles().first().map(|p| p.name.trim_end_matches(".conf").to_string()).unwrap_or_else(|| "Авто".into())
+        };
+        let ai_sub = format!("Умный DNS: {}", if !self.vpn.ai_dns.is_empty() { &self.vpn.ai_dns } else if s.ai_dns_mode == "manual" && !s.ai_dns_provider.is_empty() { &s.ai_dns_provider } else { "авто" });
+        let dpi_sub = format!("Стратегия: {}", s.dpi_preset_or_args);
+        let awg_sub = format!("{} · {}", if s.awg_auto_select { "Авто" } else { "Ручной" }, clean);
+        let list_sub = format!("Чёрный: {bl_cnt} · Белый: {wl_cnt} прилож.");
+
+        y = self.draw_mcard(r, x, w, y, "ИИ-фикс", &ai_sub, Some(("enable_ai", s.enable_ai)), if s.enable_ai { "Вкл" } else { "Выкл" }, s.enable_ai, ModSub::Ai);
+        y = self.draw_mcard(r, x, w, y, "YouTube и Discord", &dpi_sub, Some(("enable_dpi", s.enable_dpi)), if s.enable_dpi { "Вкл" } else { "Выкл" }, s.enable_dpi, ModSub::Dpi);
+        y = self.draw_mcard(r, x, w, y, "AmneziaWG (VPN)", &awg_sub, Some(("enable_awg", s.enable_awg)), if s.enable_awg { "Вкл" } else { "Выкл" }, s.enable_awg, ModSub::Awg);
+        y = self.draw_mcard(r, x, w, y, "Telegram (tg-ws-proxy)", "работает отдельно от VPN", Some(("enable_tgws", s.enable_tgws)), if s.enable_tgws { "Вкл" } else { "Выкл" }, s.enable_tgws, ModSub::Tg);
+        y = self.draw_mcard(r, x, w, y, "DoH DNS и Supercell", "1.1.1.1 / Supercell DNS", Some(("enable_doh", s.enable_doh)), if s.enable_doh { "Вкл" } else { "Выкл" }, s.enable_doh, ModSub::Doh);
+        y = self.draw_mcard(r, x, w, y, "Чёрный / белый список", &list_sub, None, if s.filter_mode == "whitelist" { "Белый" } else { "Чёрный" }, true, ModSub::Lists);
+        y
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_mcard(&mut self, r: &mut Renderer, x: f32, w: f32, y: f32, title: &str, sub: &str, sw: Option<(&str, bool)>, badge: &str, on: bool, target: ModSub) -> f32 {
+        let h = 114.0;
+        r.rect(x, y, w, h, 18.0, C_CARD);
+        let bw = r.measure_text(badge, 10.5, true) + 18.0;
+        r.rect(x + 16.0, y + 14.0, bw, 20.0, 10.0, if on { C_LIGHT } else { C_ELEV });
+        r.text_centered(badge, x + 16.0 + bw * 0.5, y + 27.5, 10.5, true, if on { C_INK } else { C_TEXT2 });
+        let sw_space = if sw.is_some() { 64.0 } else { 16.0 };
+        r.text_ellip(title, x + 16.0, y + 54.0, w - 16.0 - sw_space, 15.5, true, C_TEXT);
+        r.text_ellip(sub, x + 16.0, y + 72.0, w - 16.0 - sw_space, 12.0, false, C_TEXT2);
+        if let Some((key, val)) = sw {
+            self.draw_switch(r, x + w - 64.0, y + 28.0, val, key);
+        }
+        r.rect(x, y + 80.0, w, 1.0, 0.0, C_DIV);
+        r.text("Настроить", x + 16.0, y + 102.0, 13.0, true, C_TEXT);
+        r.icon_chevron_right(x + w - 22.0, y + 97.0, C_TEXT2);
+        self.add_hit(x, y + 80.0, w, 34.0, false, false, HitAction::OpenMod(target));
+        y + h + 10.0
+    }
+
+    fn draw_sub_ai(&mut self, r: &mut Renderer, x: f32, w: f32, mut y: f32) -> f32 {
+        let s = self.store.settings.clone();
+        y = self.draw_switch_card(r, x, w, y, "Включить обход ИИ", "Smart DNS только для доменов ИИ", "enable_ai", s.enable_ai);
+        r.rect(x, y, w, 142.0, 16.0, C_CARD);
+        r.text("Сервисы ИИ", x + 16.0, y + 24.0, 14.0, true, C_TEXT);
+        let svcs = [("ai_svc_chatgpt", "ChatGPT", s.ai_svc_chatgpt), ("ai_svc_claude", "Claude", s.ai_svc_claude), ("ai_svc_gemini", "Gemini", s.ai_svc_gemini), ("ai_svc_others", "Прочие", s.ai_svc_others)];
+        let mut cx = x + 16.0;
+        let mut ry = y + 36.0;
+        for (k, lbl, on) in svcs {
+            let cw = r.measure_text(lbl, 11.5, true) + 22.0;
+            if cx + cw > x + w - 16.0 {
+                cx = x + 16.0;
+                ry += 34.0;
+            }
+            self.draw_chip(r, cx, ry, cw, 28.0, lbl, on, HitAction::Toggle(k.into()));
+            cx += cw + 6.0;
+        }
+        let acnt = split_entries(&s.ai_apps).len();
+        self.draw_pill(r, x + 16.0, y + 94.0, (w - 40.0) * 0.5, 34.0, "Свои домены", false, false, HitAction::EditField { key: "ai_custom_domains".into(), title: "Свои домены ИИ".into(), multiline: false });
+        let albl = format!("Прилож. ({acnt})");
+        self.draw_pill(r, x + 24.0 + (w - 40.0) * 0.5, y + 94.0, (w - 40.0) * 0.5, 34.0, &albl, false, true, HitAction::OpenApps("ai".into()));
+        y += 152.0;
+
+        y = self.draw_switch_card(r, x, w, y, "ИИ-программы", "Antigravity, Cursor, OpenCode, Copilot", "ai_svc_apps", s.ai_svc_apps);
+
+        let prov_h = if s.ai_dns_mode == "manual" { 166.0 } else { 126.0 };
+        r.rect(x, y, w, prov_h, 16.0, C_CARD);
+        let now = if self.vpn.ai_dns.is_empty() { "авто" } else { &self.vpn.ai_dns };
+        r.text(&format!("Smart DNS ({now})"), x + 16.0, y + 25.0, 14.0, true, C_TEXT);
+        self.draw_chip(r, x + 16.0, y + 36.0, 70.0, 28.0, "Авто", s.ai_dns_mode != "manual", HitAction::SetAiMode("auto"));
+        self.draw_chip(r, x + 94.0, y + 36.0, 88.0, 28.0, "Вручную", s.ai_dns_mode == "manual", HitAction::SetAiMode("manual"));
+        let mut by = y + 76.0;
+        if s.ai_dns_mode == "manual" {
+            let mut px = x + 16.0;
+            for (id, lbl) in [("geohide", "GeoHide"), ("bezmezhau", "Bezmezhau"), ("geodema", "Geodema"), ("malw", "Malw"), ("comss", "Comss")] {
+                let cw = r.measure_text(lbl, 11.0, true) + 18.0;
+                if px + cw > x + w - 12.0 { break; }
+                self.draw_chip(r, px, y + 72.0, cw, 26.0, lbl, s.ai_dns_provider == id, HitAction::SetAiProv(id));
+                px += cw + 5.0;
+            }
+            by = y + 114.0;
+        }
+        let bw3 = (w - 44.0) / 3.0;
+        self.draw_pill(r, x + 16.0, by, bw3, 34.0, "Подобрать", true, false, HitAction::AiBest);
+        self.draw_pill(r, x + 22.0 + bw3, by, bw3, 34.0, "Проверить", false, true, HitAction::AiProbe);
+        self.draw_pill(r, x + 28.0 + bw3 * 2.0, by, bw3, 34.0, "Кэш", false, true, HitAction::AiClear);
+        y += prov_h + 10.0;
+
+        if !self.ai_out.is_empty() {
+            y = self.draw_mono_card(r, x, w, y, "Результат Smart DNS", &self.ai_out);
+        }
+        y = self.draw_switch_card(r, x, w, y, "Plain DNS сначала", "GeoHide UDP 53 (быстрее)", "ai_plain_first", s.ai_plain_first);
+        y = self.draw_switch_card(r, x, w, y, "Блокировать QUIC", "UDP 443 — переводит ИИ на TCP", "ai_quic_drop", s.ai_quic_drop);
+        y = self.draw_switch_card(r, x, w, y, "Fallback на AWG", "При сбое Smart DNS", "ai_fallback_awg", s.ai_fallback_awg);
+        y = self.draw_switch_card(r, x, w, y, "Трафик ИИ через AWG", "Проксировать домены ИИ", "ai_route_awg", s.ai_route_awg);
+        y
+    }
+
+    fn draw_sub_dpi(&mut self, r: &mut Renderer, x: f32, w: f32, mut y: f32) -> f32 {
+        let s = self.store.settings.clone();
+        y = self.draw_switch_card(r, x, w, y, "Включить ciadpi", "Обход DPI для YouTube и Discord", "enable_dpi", s.enable_dpi);
+        y = self.draw_field_card(r, x, w, y, "Адрес ciadpi", &s.dpi_addr, "dpi_addr", false);
+        y = self.draw_field_card(r, x, w, y, "Стратегия / аргументы", &s.dpi_preset_or_args, "dpi_preset_or_args", false);
+        self.draw_pill(r, x, y, w, 40.0, "Автоподбор YT + Discord", true, false, HitAction::DpiAuto);
+        y += 50.0;
+        if !self.dpi_out.is_empty() {
+            y = self.draw_mono_card(r, x, w, y, "Автоподбор", &self.dpi_out);
+        }
+        y = self.draw_field_card(r, x, w, y, "Домены YouTube", &s.dpi_yt_domains, "dpi_yt_domains", true);
+        y = self.draw_field_card(r, x, w, y, "Домены Discord", &s.dpi_dc_domains, "dpi_dc_domains", true);
+        y
+    }
+
+    fn draw_sub_awg(&mut self, r: &mut Renderer, x: f32, w: f32, mut y: f32) -> f32 {
+        let s = self.store.settings.clone();
+        y = self.draw_switch_card(r, x, w, y, "Включить AmneziaWG", "Зашифрованный туннель (netstack)", "enable_awg", s.enable_awg);
+        y = self.draw_switch_card(r, x, w, y, "Автовыбор (мин. пинг)", "Выбирает быстрый профиль", "awg_auto_select", s.awg_auto_select);
+        y = self.draw_switch_card(r, x, w, y, "Отсекать RU-выход", "Проверяет /cdn-cgi/trace", "awg_check_loc", s.awg_check_loc);
+        y = self.draw_switch_card(r, x, w, y, "Локальная сеть мимо VPN", "192.168/16 и другие LAN", "bypass_lan", s.bypass_lan);
+
+        r.rect(x, y, w, 92.0, 16.0, C_CARD);
+        let cnt = self.profiles().len();
+        r.text(&format!("Профили ({cnt})"), x + 16.0, y + 26.0, 14.0, true, C_TEXT);
+        let bw3 = (w - 44.0) / 3.0;
+        self.draw_pill(r, x + 16.0, y + 42.0, bw3, 34.0, "Выбрать", true, false, HitAction::OpenPicker);
+        self.draw_pill(r, x + 22.0 + bw3, y + 42.0, bw3, 34.0, "База ZIP", false, true, HitAction::ImportBase);
+        self.draw_pill(r, x + 28.0 + bw3 * 2.0, y + 42.0, bw3, 34.0, "Импорт", false, true, HitAction::ImportConf);
+        y += 102.0;
+
+        r.rect(x, y, w, 96.0, 16.0, C_CARD);
+        r.text("Внешний SOCKS5", x + 16.0, y + 24.0, 14.0, true, C_TEXT);
+        let mut cx = x + 16.0;
+        for (id, lbl) in [("off", "Выкл"), ("ai", "Только ИИ"), ("awg", "Вместо AWG")] {
+            let cw = r.measure_text(lbl, 11.5, true) + 22.0;
+            self.draw_chip(r, cx, y + 36.0, cw, 28.0, lbl, s.ext_socks_mode == id, HitAction::SetExt(id));
+            cx += cw + 6.0;
+        }
+        let addr_lbl = if s.ext_socks_addr.is_empty() { "Задать адрес…" } else { &s.ext_socks_addr };
+        r.text_ellip(addr_lbl, x + 16.0, y + 83.0, w - 32.0, 12.0, false, C_TEXT2);
+        self.add_hit(x + 16.0, y + 66.0, w - 32.0, 26.0, false, false, HitAction::EditField { key: "ext_socks_addr".into(), title: "Внешний SOCKS5".into(), multiline: false });
+        y += 106.0;
+        y
+    }
+
+    fn draw_sub_tg(&mut self, r: &mut Renderer, x: f32, w: f32, mut y: f32) -> f32 {
+        let s = self.store.settings.clone();
+        y = self.draw_switch_card(r, x, w, y, "Включить Telegram WS", "MTProto/WebSocket прокси", "enable_tgws", s.enable_tgws);
+        y = self.draw_field_card(r, x, w, y, "Локальный адрес", &s.tgws_addr, "tgws_addr", false);
+        y = self.draw_field_card(r, x, w, y, "Cloudflare Worker", &s.tgws_cf_workers, "tgws_cf_workers", false);
+        if !self.vpn.tgws_link.is_empty() {
+            y = self.draw_mono_card(r, x, w, y, "MTProto ссылка", &self.vpn.tgws_link);
+            self.draw_pill(r, x, y, w, 38.0, "Копировать tg://", true, false, HitAction::CopyTg);
+            y += 48.0;
+        }
+        y
+    }
+
+    fn draw_sub_doh(&mut self, r: &mut Renderer, x: f32, w: f32, mut y: f32) -> f32 {
+        let s = self.store.settings.clone();
+        y = self.draw_switch_card(r, x, w, y, "Включить DoH", "Защищённый DNS через HTTPS", "enable_doh", s.enable_doh);
+        y = self.draw_field_card(r, x, w, y, "DoH серверы", &s.doh_endpoints, "doh_endpoints", true);
+        y = self.draw_switch_card(r, x, w, y, "Supercell DNS", "Для Brawl Stars / Clash", "enable_supercell_dns", s.enable_supercell_dns);
+        y
+    }
+
+    fn draw_sub_lists(&mut self, r: &mut Renderer, x: f32, w: f32, mut y: f32) -> f32 {
+        let s = self.store.settings.clone();
+        r.rect(x, y, w, 82.0, 16.0, C_CARD);
+        r.text("Режим фильтрации", x + 16.0, y + 25.0, 14.0, true, C_TEXT);
+        self.draw_chip(r, x + 16.0, y + 38.0, 130.0, 30.0, "Чёрный список", s.filter_mode != "whitelist", HitAction::SetFilter("blacklist"));
+        self.draw_chip(r, x + 154.0, y + 38.0, 126.0, 30.0, "Белый список", s.filter_mode == "whitelist", HitAction::SetFilter("whitelist"));
+        y += 92.0;
+
+        let blc = split_entries(&s.blacklist_apps).len();
+        let wlc = split_entries(&s.whitelist_apps).len();
+        r.rect(x, y, w, 92.0, 16.0, C_CARD);
+        r.text("Приложения", x + 16.0, y + 25.0, 14.0, true, C_TEXT);
+        let bw2 = (w - 40.0) * 0.5;
+        self.draw_pill(r, x + 16.0, y + 40.0, bw2, 36.0, &format!("Чёрный ({blc})"), true, false, HitAction::OpenApps("blacklist".into()));
+        self.draw_pill(r, x + 24.0 + bw2, y + 40.0, bw2, 36.0, &format!("Белый ({wlc})"), false, true, HitAction::OpenApps("whitelist".into()));
+        y += 102.0;
+
+        y = self.draw_field_card(r, x, w, y, "Домены — чёрный список", &s.blacklist_domains, "blacklist_domains", true);
+        y = self.draw_field_card(r, x, w, y, "Домены — белый список", &s.whitelist_domains, "whitelist_domains", true);
+        y
+    }
+
+    fn draw_tools(&mut self, r: &mut Renderer, x: f32, w: f32, mut y: f32) -> f32 {
+        // WARP generator card
+        let wh = if self.warp_msg.is_empty() { 166.0 } else { 196.0 };
+        r.rect(x, y, w, wh, 18.0, C_CARD);
+        r.text("Генератор Cloudflare WARP", x + 16.0, y + 26.0, 14.5, true, C_TEXT);
+
+        let mut cx = x + 16.0;
+        for (id, lbl) in [("awg2", "AWG 2.0"), ("awg1", "AWG 1.0"), ("wg", "WG")] {
+            let cw = r.measure_text(lbl, 11.5, true) + 24.0;
+            self.draw_chip(r, cx, y + 40.0, cw, 30.0, lbl, self.warp_type == id, HitAction::SetWarpType(id));
+            cx += cw + 8.0;
+        }
+        let mut dx = x + 16.0;
+        for (id, lbl) in [("1111", "1.1.1.1"), ("adguard", "AdGuard"), ("google", "Google")] {
+            let cw = r.measure_text(lbl, 11.5, true) + 22.0;
+            self.draw_chip(r, dx, y + 78.0, cw, 30.0, lbl, self.warp_dns == id, HitAction::SetWarpDns(id));
+            dx += cw + 6.0;
+        }
+        self.draw_chip(r, dx, y + 78.0, 56.0, 30.0, "IPv6", self.warp_v6, HitAction::ToggleWarpV6);
+
+        self.draw_pill(r, x + 16.0, y + 118.0, 132.0, 34.0, "Сгенерировать", true, false, HitAction::GenWarp);
+        self.draw_pill(r, x + 156.0, y + 118.0, 116.0, 34.0, "Базовый ZIP", false, true, HitAction::ImportBase);
+        if !self.warp_msg.is_empty() {
+            r.text_ellip(&self.warp_msg, x + 16.0, y + 178.0, w - 32.0, 12.0, false, C_OK);
+        }
+        y += wh + 10.0;
+
+        // Flow log card with Copy & Export
+        let log_lines: Vec<String> = if self.raw_log.is_empty() {
+            vec!["Лог пуст.".into()]
+        } else {
+            self.raw_log.lines().take(24).map(|s| s.to_string()).collect()
+        };
+        let box_h = (log_lines.len() as f32 * 15.0 + 20.0).clamp(64.0, 300.0);
+        let lh = 136.0 + box_h;
+        r.rect(x, y, w, lh, 18.0, C_CARD);
+        r.text("Лог маршрутов", x + 16.0, y + 26.0, 14.5, true, C_TEXT);
+        r.text("Запись лога", x + 16.0, y + 56.0, 13.0, true, C_TEXT);
+        r.text("Показывать домены и решения", x + 16.0, y + 72.0, 11.0, false, C_TEXT2);
+        self.draw_switch(r, x + w - 64.0, y + 46.0, self.store.settings.flow_log_enabled, "flow_log_enabled");
+
+        let bw4 = (w - 50.0) / 4.0;
+        self.draw_pill(r, x + 16.0, y + 86.0, bw4, 30.0, "Обнов.", true, false, HitAction::LogRef);
+        self.draw_pill(r, x + 22.0 + bw4, y + 86.0, bw4, 30.0, "Копия", false, false, HitAction::LogCopy);
+        self.draw_pill(r, x + 28.0 + bw4 * 2.0, y + 86.0, bw4, 30.0, "Экспорт", false, true, HitAction::LogExp);
+        self.draw_pill(r, x + 34.0 + bw4 * 3.0, y + 86.0, bw4, 30.0, "Очист.", false, true, HitAction::LogClr);
+
+        r.rect(x + 16.0, y + 124.0, w - 32.0, box_h, 12.0, C_ELEV);
+        for (i, line) in log_lines.iter().enumerate() {
+            r.text_ellip(line, x + 26.0, y + 142.0 + i as f32 * 15.0, w - 52.0, 10.5, false, C_TEXT2);
+        }
+        y + lh + 10.0
+    }
+
+    fn draw_more(&mut self, r: &mut Renderer, x: f32, w: f32, mut y: f32) -> f32 {
+        // About card
+        r.rect(x, y, w, 154.0, 18.0, C_CARD);
+        r.text("Bypass Tunnel · Rust", x + 16.0, y + 26.0, 15.0, true, C_TEXT);
+        let vb = format!("v{APP_VERSION}");
+        let vbw = r.measure_text(&vb, 10.5, true) + 18.0;
+        r.rect(x + w - 16.0 - vbw, y + 12.0, vbw, 22.0, 11.0, C_LIGHT);
+        r.text_centered(&vb, x + w - 16.0 - vbw * 0.5, y + 26.5, 10.5, true, C_INK);
+
+        r.text("Pure Rust UI (OpenGL ES 2.0, 0 WebView)", x + 16.0, y + 54.0, 12.0, false, C_TEXT2);
+        r.text("Pure Rust Fruit Ninja · ядро: core.aar", x + 16.0, y + 72.0, 12.0, false, C_TEXT2);
+        let bw3 = (w - 44.0) / 3.0;
+        self.draw_pill(r, x + 16.0, y + 98.0, bw3, 36.0, "Fruit Ninja", true, false, HitAction::OpenFruit);
+        self.draw_pill(r, x + 22.0 + bw3, y + 98.0, bw3, 36.0, "GitHub", false, true, HitAction::OpenUrl("https://github.com/Korsany/bypass-tunnel"));
+        self.draw_pill(r, x + 28.0 + bw3 * 2.0, y + 98.0, bw3, 36.0, "Донат", false, false, HitAction::OpenUrl("https://www.donationalerts.com/r/korsanys"));
+        y += 164.0;
+
+        // Puzzle card (Трубы — clean non-wrapping buttons!)
+        let sz = self.board.size;
+        let tile_s = ((w - 44.0 - (sz as f32 - 1.0) * 6.0) / sz as f32).min(60.0);
+        let grid_w = sz as f32 * tile_s + (sz as f32 - 1.0) * 6.0;
+        let card_h = 84.0 + grid_w + 18.0;
+        r.rect(x, y, w, card_h, 18.0, C_CARD);
+        r.text("Трубы (Rust)", x + 16.0, y + 26.0, 15.0, true, C_TEXT);
+        let meta = format!("Уровень {} · Баллы: {}{}", self.save.level, self.save.tokens, if self.board.solved { " · Решено!" } else { "" });
+        r.text_ellip(&meta, x + 16.0, y + 52.0, w - 180.0, 12.0, false, C_TEXT2);
+        if self.board.solved {
+            self.draw_pill(r, x + w - 166.0, y + 34.0, 72.0, 30.0, "Заново", false, true, HitAction::PuzzleReset);
+            self.draw_pill(r, x + w - 88.0, y + 34.0, 72.0, 30.0, "Дальше", true, false, HitAction::PuzzleNext);
+        } else {
+            self.draw_pill(r, x + w - 88.0, y + 34.0, 72.0, 30.0, "Заново", false, true, HitAction::PuzzleReset);
+        }
+
+        let gx0 = x + (w - grid_w) * 0.5;
+        let gy0 = y + 78.0;
+        for row in 0..sz {
+            for col in 0..sz {
+                let i = row * sz + col;
+                let tx = gx0 + col as f32 * (tile_s + 6.0);
+                let ty = gy0 + row as f32 * (tile_s + 6.0);
+                let lit = self.board.lit[i];
+                let mask = self.board.tiles[i];
+                r.rect_bordered(
+                    tx,
+                    ty,
+                    tile_s,
+                    tile_s,
+                    10.0,
+                    if lit { Color::hex(0x202B1F) } else { C_ELEV },
+                    1.0,
+                    if lit { C_OK } else { C_BORDER },
+                );
+                let stroke = if lit { C_OK } else { C_LIGHT };
+                let cx = tx + tile_s * 0.5;
+                let cy = ty + tile_s * 0.5;
+                let half = tile_s * 0.5 - 2.0;
+                if mask & 1 != 0 { r.line(cx, cy, cx, cy - half, 5.5, stroke); }
+                if mask & 2 != 0 { r.line(cx, cy, cx + half, cy, 5.5, stroke); }
+                if mask & 4 != 0 { r.line(cx, cy, cx, cy + half, 5.5, stroke); }
+                if mask & 8 != 0 { r.line(cx, cy, cx - half, cy, 5.5, stroke); }
+                if mask != 0 { r.circle(cx, cy, 3.8, stroke); }
+                self.add_hit(tx, ty, tile_s, tile_s, false, false, HitAction::PuzzleTap(i));
+            }
+        }
+        y + card_h + 10.0
+    }
+
+    fn draw_modal(&mut self, r: &mut Renderer, w: f32, h: f32) {
+        r.rect(0.0, 0.0, w, h, 0.0, Color::rgba(0, 0, 0, 175));
+        let mw = (w - 32.0).min(410.0);
+        let mx = (w - mw) * 0.5;
+        let modal = self.modal.clone();
+
+        match modal {
+            Modal::None => {}
+            Modal::Update => {
+                let mh = 186.0;
+                let my = (h - mh) * 0.5;
+                r.rect_bordered(mx, my, mw, mh, 24.0, C_CARD, 1.0, C_BORDER);
+                r.text("Обновление", mx + 20.0, my + 36.0, 18.0, true, C_TEXT);
+                let vb = if self.upd_latest.is_empty() { format!("v{APP_VERSION}") } else { format!("v{}", self.upd_latest) };
+                let vw = r.measure_text(&vb, 11.0, true) + 20.0;
+                r.rect(mx + mw - 20.0 - vw, my + 18.0, vw, 24.0, 12.0, if self.upd_avail { C_LIGHT } else { C_ELEV });
+                r.text_centered(&vb, mx + mw - 20.0 - vw * 0.5, my + 34.0, 11.0, true, if self.upd_avail { C_INK } else { C_TEXT2 });
+                r.text_ellip(&self.upd_msg, mx + 20.0, my + 78.0, mw - 40.0, 13.0, false, C_TEXT2);
+                self.draw_modal_pill(r, mx + 20.0, my + mh - 52.0, 92.0, 34.0, "Проверить", false, true, HitAction::CheckUpdate);
+                if !self.upd_url.is_empty() {
+                    self.draw_modal_pill(r, mx + mw - 188.0, my + mh - 52.0, 82.0, 34.0, "Открыть", true, false, HitAction::OpenUrl("https://github.com/Korsany/bypass-tunnel/releases/latest"));
+                }
+                self.draw_modal_pill(r, mx + mw - 98.0, my + mh - 52.0, 78.0, 34.0, "Закрыть", false, false, HitAction::CloseModal);
+            }
+            Modal::Picker => {
+                let profs = self.profiles();
+                let mh = (h * 0.78).min(560.0);
+                let my = (h - mh) * 0.5;
+                r.rect_bordered(mx, my, mw, mh, 26.0, C_CARD, 1.0, C_BORDER);
+                r.text(&format!("Профили AmneziaWG ({})", profs.len()), mx + 20.0, my + 36.0, 19.0, true, C_TEXT);
+                // Auto-select row
+                r.text("Автовыбор (мин. пинг)", mx + 20.0, my + 66.0, 13.5, true, C_TEXT);
+                r.text("Выбирает профиль с мин. пингом", mx + 20.0, my + 82.0, 11.0, false, C_TEXT2);
+                let sx = mx + mw - 66.0;
+                let sy = my + 52.0;
+                r.rect(sx, sy, 46.0, 26.0, 13.0, if self.store.settings.awg_auto_select { C_LIGHT } else { C_DIV });
+                let kx = if self.store.settings.awg_auto_select { sx + 24.0 } else { sx + 4.0 };
+                r.circle(kx + 9.0, sy + 13.0, 9.0, if self.store.settings.awg_auto_select { C_INK } else { C_MUTED });
+                self.add_hit(sx - 6.0, sy - 6.0, 58.0, 38.0, true, false, HitAction::Toggle("awg_auto_select".into()));
+
+                let list_top = my + 98.0;
+                let list_h = mh - 154.0;
+                r.rect(mx + 16.0, list_top - 4.0, mw - 32.0, 1.0, 0.0, C_DIV);
+                r.push_clip(mx + 10.0, list_top, mw - 20.0, list_h);
+                let mut ly = list_top - self.modal_scroll;
+                let row_h = 46.0;
+                self.modal_max_scroll = (profs.len() as f32 * row_h - list_h).max(0.0);
+                for p in &profs {
+                    if ly + row_h >= list_top && ly <= list_top + list_h {
+                        let sel = p.name == self.store.settings.selected_profile;
+                        r.circle(mx + 26.0, ly + 23.0, 5.0, if sel { C_LIGHT } else { Color::hex(0x444444) });
+                        r.text_ellip(p.name.trim_end_matches(".conf"), mx + 40.0, ly + 28.0, mw - 146.0, 14.5, sel, C_TEXT);
+                        let ptxt = match self.pings.get(&p.name).copied() {
+                            Some(ms) if ms > 0 => format!("{ms} ms"),
+                            Some(-1) => "офф".into(),
+                            _ => "—".into(),
+                        };
+                        let pw = r.measure_text(&ptxt, 12.0, false);
+                        r.text(&ptxt, mx + mw - 54.0 - pw, ly + 27.5, 12.0, false, C_TEXT2);
+                        r.text_centered("⋮", mx + mw - 32.0, ly + 28.0, 18.0, true, C_TEXT2);
+                        r.rect(mx + 20.0, ly + row_h - 1.0, mw - 40.0, 1.0, 0.0, C_DIV);
+                        self.add_hit(mx + 16.0, ly, mw - 66.0, row_h, true, false, HitAction::SelectProfile(p.name.clone()));
+                        self.add_hit(mx + mw - 48.0, ly, 36.0, row_h, true, false, HitAction::EditProfileMenu(p.name.clone()));
+                    }
+                    ly += row_h;
+                }
+                r.pop_clip();
+
+                r.rect(mx + 16.0, my + mh - 54.0, mw - 32.0, 1.0, 0.0, C_DIV);
+                self.draw_modal_pill(r, mx + 20.0, my + mh - 46.0, 74.0, 34.0, "Пинг", false, true, HitAction::PingProfiles);
+                self.draw_modal_pill(r, mx + mw - 98.0, my + mh - 46.0, 78.0, 34.0, "Закрыть", false, false, HitAction::CloseModal);
+            }
+            Modal::Apps(target) => {
+                let mh = (h * 0.80).min(580.0);
+                let my = (h - mh) * 0.5;
+                r.rect_bordered(mx, my, mw, mh, 26.0, C_CARD, 1.0, C_BORDER);
+                let ttl = match target.as_str() {
+                    "whitelist" => "Белый список",
+                    "ai" => "Приложения ИИ",
+                    _ => "Чёрный список",
+                };
+                r.text(ttl, mx + 20.0, my + 36.0, 18.0, true, C_TEXT);
+                if target == "blacklist" {
+                    self.draw_modal_pill(r, mx + mw - 66.0, my + 16.0, 46.0, 28.0, "RU", false, true, HitAction::AppsRu);
+                }
+                // Search field button
+                let s_lbl = if self.apps_query.is_empty() { "Поиск приложений…" } else { &self.apps_query };
+                r.rect_bordered(mx + 18.0, my + 52.0, mw - 36.0, 36.0, 12.0, C_ELEV, 1.0, C_DIV);
+                r.text_ellip(s_lbl, mx + 30.0, my + 75.0, mw - 60.0, 13.0, false, if self.apps_query.is_empty() { C_TEXT2 } else { C_TEXT });
+                self.add_hit(mx + 18.0, my + 52.0, mw - 36.0, 36.0, true, false, HitAction::AppsSearch);
+
+                let list_top = my + 98.0;
+                let list_h = mh - 156.0;
+                let q = self.apps_query.to_lowercase();
+                let mut filtered: Vec<AppEntry> = self
+                    .apps_cache
+                    .iter()
+                    .filter(|a| q.is_empty() || a.label.to_lowercase().contains(&q) || a.pkg.to_lowercase().contains(&q))
+                    .cloned()
+                    .collect();
+                filtered.sort_by(|a, b| {
+                    let sa = self.apps_selected.contains(&a.pkg);
+                    let sb = self.apps_selected.contains(&b.pkg);
+                    sb.cmp(&sa).then_with(|| a.label.to_lowercase().cmp(&b.label.to_lowercase()))
+                });
+
+                r.push_clip(mx + 12.0, list_top, mw - 24.0, list_h);
+                if self.apps_loading {
+                    r.text("Загружаю список…", mx + 24.0, list_top + 28.0, 13.0, false, C_TEXT2);
+                } else {
+                    let row_h = 48.0;
+                    self.modal_max_scroll = (filtered.len() as f32 * row_h - list_h).max(0.0);
+                    let mut ly = list_top - self.modal_scroll;
+                    for a in &filtered {
+                        if ly + row_h >= list_top && ly <= list_top + list_h {
+                            let chk = self.apps_selected.contains(&a.pkg);
+                            r.rect_bordered(
+                                mx + 20.0,
+                                ly + 15.0,
+                                18.0,
+                                18.0,
+                                5.0,
+                                if chk { C_LIGHT } else { C_ELEV },
+                                1.0,
+                                if chk { C_LIGHT } else { C_BORDER },
+                            );
+                            if chk {
+                                r.text_centered("✓", mx + 29.0, ly + 29.0, 12.0, true, C_INK);
+                            }
+                            r.text_ellip(&a.label, mx + 48.0, ly + 21.0, mw - 72.0, 13.5, true, C_TEXT);
+                            r.text_ellip(&a.pkg, mx + 48.0, ly + 37.0, mw - 72.0, 10.5, false, C_TEXT2);
+                            r.rect(mx + 20.0, ly + row_h - 1.0, mw - 40.0, 1.0, 0.0, C_DIV);
+                            self.add_hit(mx + 16.0, ly, mw - 32.0, row_h, true, false, HitAction::ToggleApp(a.pkg.clone()));
+                        }
+                        ly += row_h;
+                    }
+                }
+                r.pop_clip();
+
+                r.rect(mx + 16.0, my + mh - 54.0, mw - 32.0, 1.0, 0.0, C_DIV);
+                self.draw_modal_pill(r, mx + 20.0, my + mh - 46.0, 82.0, 34.0, "Отмена", false, false, HitAction::CloseModal);
+                self.draw_modal_pill(r, mx + mw - 118.0, my + mh - 46.0, 98.0, 34.0, "Сохранить", true, false, HitAction::AppsSave);
+            }
+        }
+    }
+
+    fn draw_switch(&mut self, r: &mut Renderer, x: f32, y: f32, on: bool, key: &str) {
+        r.rect(x, y, 48.0, 26.0, 13.0, if on { C_LIGHT } else { C_DIV });
+        let kx = if on { x + 26.0 } else { x + 4.0 };
+        r.circle(kx + 9.0, y + 13.0, 9.0, if on { C_INK } else { C_MUTED });
+        self.add_hit(x - 6.0, y - 6.0, 60.0, 38.0, false, false, HitAction::Toggle(key.into()));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_switch_card(&mut self, r: &mut Renderer, x: f32, w: f32, y: f32, title: &str, sub: &str, key: &str, on: bool) -> f32 {
+        r.rect(x, y, w, 62.0, 16.0, C_CARD);
+        r.text_ellip(title, x + 16.0, y + 26.0, w - 84.0, 14.0, true, C_TEXT);
+        r.text_ellip(sub, x + 16.0, y + 45.0, w - 84.0, 11.5, false, C_TEXT2);
+        self.draw_switch(r, x + w - 64.0, y + 18.0, on, key);
+        y + 70.0
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_field_card(&mut self, r: &mut Renderer, x: f32, w: f32, y: f32, title: &str, val: &str, key: &str, multiline: bool) -> f32 {
+        r.rect(x, y, w, 68.0, 16.0, C_CARD);
+        r.text(title, x + 16.0, y + 24.0, 12.0, false, C_TEXT2);
+        let disp = if val.trim().is_empty() { "Нажми, чтобы задать…" } else { val.trim() };
+        r.text_ellip(disp, x + 16.0, y + 47.0, w - 52.0, 13.0, false, if val.trim().is_empty() { C_MUTED } else { C_TEXT });
+        r.icon_chevron_right(x + w - 22.0, y + 36.0, C_TEXT2);
+        self.add_hit(x, y, w, 68.0, false, false, HitAction::EditField { key: key.into(), title: title.into(), multiline });
+        y + 76.0
+    }
+
+    fn draw_mono_card(&self, r: &mut Renderer, x: f32, w: f32, y: f32, title: &str, text: &str) -> f32 {
+        self.draw_mono_card_col(r, x, w, y, title, text, C_TEXT)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_mono_card_col(&self, r: &mut Renderer, x: f32, w: f32, y: f32, title: &str, text: &str, title_col: Color) -> f32 {
+        let lines: Vec<&str> = text.lines().take(10).collect();
+        let h = 44.0 + lines.len() as f32 * 14.5 + 12.0;
+        r.rect(x, y, w, h, 16.0, C_CARD);
+        r.text(title, x + 16.0, y + 24.0, 13.5, true, title_col);
+        for (i, line) in lines.iter().enumerate() {
+            r.text_ellip(line, x + 16.0, y + 44.0 + i as f32 * 14.5, w - 32.0, 10.5, false, C_TEXT2);
+        }
+        y + h + 10.0
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_chip(&mut self, r: &mut Renderer, x: f32, y: f32, w: f32, h: f32, label: &str, on: bool, act: HitAction) {
+        r.rect(x, y, w, h, h * 0.5, if on { C_LIGHT } else { C_ELEV });
+        r.text_centered(label, x + w * 0.5, y + h * 0.5 + 4.0, 11.5, true, if on { C_INK } else { C_TEXT2 });
+        self.add_hit(x, y, w, h, false, false, act);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_pill(&mut self, r: &mut Renderer, x: f32, y: f32, w: f32, h: f32, label: &str, primary: bool, outlined: bool, act: HitAction) {
+        if outlined {
+            r.rect_bordered(x, y, w, h, 11.0, C_SURFACE, 1.0, C_BORDER);
+        } else {
+            r.rect(x, y, w, h, 11.0, if primary { C_LIGHT } else { C_ELEV });
+        }
+        r.text_centered(label, x + w * 0.5, y + h * 0.5 + 4.0, 12.0, true, if primary { C_INK } else { C_TEXT });
+        self.add_hit(x, y, w, h, false, false, act);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_modal_pill(&mut self, r: &mut Renderer, x: f32, y: f32, w: f32, h: f32, label: &str, primary: bool, outlined: bool, act: HitAction) {
+        if outlined {
+            r.rect_bordered(x, y, w, h, 11.0, C_CARD, 1.0, C_BORDER);
+        } else {
+            r.rect(x, y, w, h, 11.0, if primary { C_LIGHT } else { C_ELEV });
+        }
+        r.text_centered(label, x + w * 0.5, y + h * 0.5 + 4.0, 12.0, true, if primary { C_INK } else { C_TEXT });
+        self.add_hit(x, y, w, h, true, false, act);
+    }
+}
+
+fn mode_label(m: &str) -> &'static str {
+    match m {
+        "awg_all" => "AWG All",
+        "dpi_only" => "DPI Only",
+        _ => "Smart",
+    }
+}
+
+fn will_launch_text(s: &crate::state::Settings) -> String {
+    let mut parts = Vec::new();
+    if s.enable_awg { parts.push("VPN"); }
+    if s.enable_ai { parts.push("ИИ"); }
+    if s.enable_doh { parts.push("DoH"); }
+    if s.enable_dpi { parts.push("ciadpi"); }
+    if s.enable_tgws { parts.push("TG"); }
+    if parts.is_empty() {
+        "Включи хотя бы один модуль".into()
+    } else {
+        format!("Будет запущено: {}", parts.join(" + "))
+    }
+}
+
+fn fmt_bytes(n: u64) -> String {
+    if n < 1024 {
+        format!("{n} B")
+    } else if n < 1_048_576 {
+        format!("{:.1} KB", n as f64 / 1024.0)
+    } else {
+        format!("{:.1} MB", n as f64 / 1_048_576.0)
+    }
+}
