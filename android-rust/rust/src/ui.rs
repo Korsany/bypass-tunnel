@@ -9,8 +9,6 @@ use std::collections::{HashMap, HashSet, VecDeque};
 // Exact matte monochrome bento palette matching Kotlin colors.xml
 const C_SURFACE: Color = Color::hex(0x121212);
 const C_CARD: Color = Color::hex(0x1E1E1E);
-const C_QUICK: Color = Color::hex(0x1A1A1A);
-const C_QUICK_B: Color = Color::hex(0x262626);
 const C_NAV: Color = Color::hex(0x1A1A1A);
 const C_NAV_PILL: Color = Color::hex(0x282828);
 const C_NAV_OFF: Color = Color::hex(0x808080);
@@ -871,17 +869,6 @@ impl UiState {
         self.add_hit(x, y, w, 66.0, false, false, HitAction::OpenPicker);
         y += 76.0;
 
-        // Quick 2 buttons: Импорт | Проверить
-        let bw = (w - 8.0) * 0.5;
-        r.rect_bordered(x, y, bw, 44.0, 14.0, C_QUICK, 1.0, C_QUICK_B);
-        r.text_centered("Импорт", x + bw * 0.5, y + 27.0, 13.5, true, C_TEXT);
-        self.add_hit(x, y, bw, 44.0, false, false, HitAction::ImportConf);
-
-        r.rect_bordered(x + bw + 8.0, y, bw, 44.0, 14.0, C_QUICK, 1.0, C_QUICK_B);
-        r.text_centered("Проверить", x + bw + 8.0 + bw * 0.5, y + 27.0, 13.5, true, C_TEXT);
-        self.add_hit(x + bw + 8.0, y, bw, 44.0, false, false, HitAction::Probe);
-        y += 54.0;
-
         if !self.vpn.tgws_link.is_empty() {
             r.rect(x, y, w, 62.0, 16.0, C_CARD);
             r.text("Telegram MTProto", x + 16.0, y + 24.0, 11.5, false, C_TEXT2);
@@ -1281,12 +1268,17 @@ impl UiState {
         };
         r.text_ellip(&tr_txt, x + 16.0, y + 48.0, w - 32.0, 12.0, false, C_TEXT2);
         let bw2 = (w - 40.0) * 0.5;
-        self.draw_pill(r, x + 16.0, y + 64.0, bw2, 34.0, "Спидтест AWG", true, false, HitAction::SpeedTest);
-        self.draw_pill(r, x + 24.0 + bw2, y + 64.0, bw2, 34.0, "Trace / IP", false, true, HitAction::AwgTrace);
+        let bw3 = (w - 44.0) / 3.0;
+        self.draw_pill(r, x + 16.0, y + 64.0, bw3, 34.0, "Спидтест", true, false, HitAction::SpeedTest);
+        self.draw_pill(r, x + 22.0 + bw3, y + 64.0, bw3, 34.0, "Trace / IP", false, true, HitAction::AwgTrace);
+        self.draw_pill(r, x + 28.0 + bw3 * 2.0, y + 64.0, bw3, 34.0, "Связь", false, true, HitAction::Probe);
         if !self.speed_out.is_empty() {
             r.text_ellip(&self.speed_out, x + 16.0, y + 124.0, w - 32.0, 12.0, false, C_OK);
         }
         y += th + 10.0;
+        if !self.probe_text.is_empty() {
+            y = self.draw_mono_card(r, x, w, y, "Проверка связи", &self.probe_text);
+        }
         if !self.awg_out.is_empty() {
             y = self.draw_mono_card(r, x, w, y, "Выходной узел", &self.awg_out);
         }

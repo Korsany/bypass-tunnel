@@ -6,9 +6,9 @@ mod state;
 mod ui;
 
 use gl::Renderer;
-use jni::objects::{JClass, JString};
+use jni::objects::{GlobalRef, JByteArray, JClass, JString, JValue};
 use jni::sys::{jboolean, jfloat, jint, jstring};
-use jni::JNIEnv;
+use jni::{JNIEnv, JavaVM};
 use serde_json::{json, Value};
 use state::AppStore;
 use std::path::PathBuf;
@@ -17,6 +17,35 @@ use ui::{AppEntry, UiState, VpnInfo};
 
 static UI: OnceLock<Mutex<UiState>> = OnceLock::new();
 static GL: OnceLock<Mutex<Option<Renderer>>> = OnceLock::new();
+static JVM: OnceLock<JavaVM> = OnceLock::new();
+static CORE_CLS: OnceLock<GlobalRef> = OnceLock::new();
+
+pub fn rasterize_system_glyph(ch: char, px: u16, bold: bool) -> Option<(i32, i32, f32, f32, f32, Vec<u8>)> {
+    let vm = JVM.get()?;
+    let cls_ref = CORE_CLS.get()?;
+    let mut env = vm.attach_current_thread().ok()?;
+    let metrics_arr = env.new_int_array(5).ok()?;
+    let cls = <&JClass>::from(cls_ref.as_obj());
+    let ret = env
+        .call_static_method(
+            cls,
+            "rasterizeGlyph",
+            "(IFZ[I)[B",
+            &[
+                JValue::Int(ch as i32),
+                JValue::Float(px as f32),
+                JValue::Bool(if bold { 1 } else { 0 }),
+                JValue::Object(&metrics_arr),
+            ],
+        )
+        .ok()?
+        .l()
+        .ok()?;
+    let mut m = [0i32; 5];
+    env.get_int_array_region(&metrics_arr, 0, &mut m).ok()?;
+    let bytes = env.convert_byte_array(JByteArray::from(ret)).ok()?;
+    Some((m[0], m[1], m[2] as f32, m[3] as f32, m[4] as f32 / 64.0, bytes))
+}
 
 fn with_ui<R>(f: impl FnOnce(&mut UiState) -> R) -> Option<R> {
     let lock = UI.get()?;
@@ -45,9 +74,15 @@ fn err_json(msg: impl ToString) -> String {
 #[no_mangle]
 pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeInit(
     mut env: JNIEnv,
-    _class: JClass,
+    class: JClass,
     data_dir: JString,
 ) {
+    if let Ok(vm) = env.get_java_vm() {
+        let _ = JVM.set(vm);
+    }
+    if let Ok(g) = env.new_global_ref(class) {
+        let _ = CORE_CLS.set(g);
+    }
     let dir = jstr(&mut env, data_dir);
     if !dir.is_empty() {
         std::env::set_var("BYPASS_CONFIG_DIR", &dir);

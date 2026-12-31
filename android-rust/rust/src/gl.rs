@@ -1,5 +1,4 @@
-//! Minimal zero-dependency OpenGL ES 2.0 SDF UI renderer with fontdue glyph atlas.
-use fontdue::{Font, FontSettings};
+//! Minimal zero-dependency OpenGL ES 2.0 SDF UI renderer with native Android system-font glyph atlas.
 use std::collections::HashMap;
 use std::ffi::{c_char, c_float, c_int, c_uint, c_void, CString};
 
@@ -217,10 +216,6 @@ pub struct Renderer {
     glyphs: HashMap<GlyphKey, GlyphEntry>,
     icons: HashMap<i32, IconEntry>,
 
-    font_reg: Option<Font>,
-    font_bold: Option<Font>,
-    has_real_bold: bool,
-
     pub w: f32,
     pub h: f32,
     pub scale: f32,
@@ -273,17 +268,6 @@ fn aloc(prog: GLuint, name: &str) -> GLint {
     unsafe { glGetAttribLocation(prog, c.as_ptr()) }
 }
 
-fn load_system_font(paths: &[&str]) -> Option<Font> {
-    for p in paths {
-        if let Ok(bytes) = std::fs::read(p) {
-            if let Ok(f) = Font::from_bytes(bytes, FontSettings::default()) {
-                return Some(f);
-            }
-        }
-    }
-    None
-}
-
 impl Renderer {
     pub fn new() -> Self {
         let rect_prog = link_program(RECT_VS, RECT_FS);
@@ -312,22 +296,6 @@ impl Renderer {
             );
         }
 
-        let font_reg = load_system_font(&[
-            "/system/fonts/RobotoStatic-Regular.ttf",
-            "/system/fonts/Roboto-Regular.ttf",
-            "/system/fonts/NotoSans-Regular.ttf",
-            "/system/fonts/DroidSans.ttf",
-        ]);
-        let real_bold = load_system_font(&[
-            "/system/fonts/RobotoStatic-Bold.ttf",
-            "/system/fonts/Roboto-Bold.ttf",
-            "/system/fonts/RobotoStatic-Medium.ttf",
-            "/system/fonts/Roboto-Medium.ttf",
-            "/system/fonts/NotoSans-Bold.ttf",
-        ]);
-        let has_real_bold = real_bold.is_some();
-        let font_bold = real_bold.or_else(|| font_reg.clone());
-
         Self {
             rect_prog,
             r_pos: aloc(rect_prog, "aPos"),
@@ -350,9 +318,6 @@ impl Renderer {
             atlas_row_h: 0,
             glyphs: HashMap::new(),
             icons: HashMap::new(),
-            font_reg,
-            font_bold,
-            has_real_bold,
             w: 1080.0,
             h: 2400.0,
             scale: 2.75,
@@ -591,35 +556,7 @@ impl Renderer {
         if let Some(&g) = self.glyphs.get(&key) {
             return Some(g);
         }
-        let font = if bold {
-            self.font_bold.as_ref().or(self.font_reg.as_ref())?
-        } else {
-            self.font_reg.as_ref()?
-        };
-        let (metrics, raw_bitmap) = font.rasterize(ch, px as f32);
-        let faux = bold && !self.has_real_bold && metrics.width > 0 && metrics.height > 0;
-        let (gw, gh, bitmap, adv_extra) = if faux {
-            let extra = if px >= 48 { 2 } else { 1 };
-            let nw = metrics.width + extra;
-            let mut dst = vec![0u8; nw * metrics.height];
-            for row in 0..metrics.height {
-                for col in 0..nw {
-                    let mut v = 0u8;
-                    for d in 0..=extra {
-                        if col >= d && col - d < metrics.width {
-                            let s = raw_bitmap[row * metrics.width + (col - d)];
-                            if s > v {
-                                v = s;
-                            }
-                        }
-                    }
-                    dst[row * nw + col] = v;
-                }
-            }
-            (nw as i32, metrics.height as i32, dst, extra as f32 * 0.7)
-        } else {
-            (metrics.width as i32, metrics.height as i32, raw_bitmap, 0.0)
-        };
+        let (gw, gh, xmin, ymin, adv, bitmap) = crate::rasterize_system_glyph(ch, px, bold)?;
         if self.atlas_x + gw + 2 >= ATLAS_SIZE {
             self.atlas_x = 1;
             self.atlas_y += self.atlas_row_h + 2;
@@ -662,9 +599,9 @@ impl Renderer {
             v1: (ay + gh) as f32 / ATLAS_SIZE as f32,
             w: gw as f32,
             h: gh as f32,
-            xmin: metrics.xmin as f32,
-            ymin: metrics.ymin as f32,
-            adv: metrics.advance_width + adv_extra,
+            xmin,
+            ymin,
+            adv,
         };
         self.glyphs.insert(key, entry);
         Some(entry)
