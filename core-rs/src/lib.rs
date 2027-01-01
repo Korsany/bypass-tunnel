@@ -1,3 +1,4 @@
+pub mod awg;
 pub mod config;
 pub mod doh;
 pub mod doh_client;

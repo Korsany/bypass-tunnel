@@ -20,6 +20,8 @@ rustls-pki-types = "1"
 webpki-roots = "1"
 # raw sockets so protect(fd) runs before connect() on Android VPN
 libc = "0.2"
+# WireGuard + AmneziaWG 1.0/1.5/2.0 userspace tunnel (requires rustc 1.97+)
+awgtun = { git = "https://github.com/AYastrebov/awgtun", rev = "6992ff75c6d7e8af0296705812ba1ec50adf1c23" }
 
 [profile.release]
 opt-level = "z"
