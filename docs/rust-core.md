@@ -42,4 +42,5 @@
   Отличие: порт endpoint именем службы (host:https) не поддерживается.
   Заметка: `.gitignore` исключал `*.conf` — добавлено исключение `!core-rs/tests/golden/*.conf`.
 - router: перенесён (`core-rs/src/router.rs`), `cargo test` прошёл (28/28 golden против Go `core/cmd/routergolden` + `DefaultPolicy` smart/awg_all/dpi_only + JSON roundtrip).
-- doh, dpi, awg, netstack, tgws, probe, warpgen: не начаты.
+- doh (wire + cache): перенесён (`core-rs/src/doh.rs`), `cargo test` прошёл (2 unit-теста). Осталось: HTTPS/DoH транспорт, Smart DNS (`aidns.go`), plain DNS (`aiplain.go`).
+- dpi, awg, netstack, tgws, probe, warpgen: не начаты.
