@@ -1705,7 +1705,7 @@ impl UiState {
                     self.draw_modal_pill(r, mx + mw - 66.0, my + 16.0, 46.0, 28.0, "RU", false, true, HitAction::AppsRu);
                 }
                 // Inline search input box (native EditText overlays this exact rect while active)
-                let s_border = if searching { C_OK } else { C_DIV };
+                let s_border = if searching { Color::hex(0x5A5A5A) } else { C_DIV };
                 r.rect_bordered(mx + 18.0, my + 52.0, mw - 36.0, 38.0, 12.0, C_ELEV, 1.0, s_border);
                 if !searching {
                     let s_lbl = if self.apps_query.is_empty() { "Поиск приложений…" } else { &self.apps_query };
@@ -1799,7 +1799,7 @@ impl UiState {
         let bx = x + 12.0;
         let by = y + 32.0;
         let bw = w - 24.0;
-        r.rect_bordered(bx, by, bw, box_h, 11.0, C_ELEV, 1.0, if active { C_OK } else { C_DIV });
+        r.rect_bordered(bx, by, bw, box_h, 11.0, C_ELEV, 1.0, if active { Color::hex(0x5A5A5A) } else { C_DIV });
         if !active {
             let disp = if val.trim().is_empty() { "Нажми для ввода…" } else { val.trim() };
             r.text_ellip(disp, bx + 12.0, by + box_h * 0.5 + 4.5, bw - 24.0, 13.0, false, if val.trim().is_empty() { C_MUTED } else { C_TEXT });

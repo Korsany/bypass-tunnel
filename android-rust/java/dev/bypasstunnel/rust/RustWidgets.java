@@ -502,12 +502,12 @@ public final class RustWidgets {
         root.setPadding(0, 0, 0, (int) (14 * d));
         card.addView(root);
 
-        android.content.res.ColorStateList greenTint = android.content.res.ColorStateList.valueOf(0xFF4ADE80);
+        android.content.res.ColorStateList accentTint = android.content.res.ColorStateList.valueOf(0xFFEDEDED);
         if (Build.VERSION.SDK_INT >= 21) {
-            sbOpacity.setProgressTintList(greenTint);
-            sbOpacity.setThumbTintList(greenTint);
-            sbRadius.setProgressTintList(greenTint);
-            sbRadius.setThumbTintList(greenTint);
+            sbOpacity.setProgressTintList(accentTint);
+            sbOpacity.setThumbTintList(accentTint);
+            sbRadius.setProgressTintList(accentTint);
+            sbRadius.setThumbTintList(accentTint);
         }
 
         LinearLayout btns = new LinearLayout(ctx);

@@ -204,7 +204,7 @@ public class MainActivity extends Activity {
         inlineEdit.setVisibility(android.view.View.GONE);
         inlineEdit.setTextColor(Color.parseColor("#F5F5F5"));
         inlineEdit.setHintTextColor(Color.parseColor("#7E7E7E"));
-        inlineEdit.setBackground(roundedBg("#1E1E1E", 11f, "#4ADE80", 1.2f));
+        inlineEdit.setBackground(roundedBg("#1E1E1E", 11f, "#5A5A5A", 1f));
         inlineEdit.setIncludeFontPadding(false);
         inlineEdit.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -962,7 +962,7 @@ public class MainActivity extends Activity {
         et.setBackground(roundedBg("#202020", 14f, "#343434", 1f));
         et.setPadding(dp(14), dp(12), dp(14), dp(12));
         et.setOnFocusChangeListener((v, hasFocus) ->
-            v.setBackground(roundedBg("#202020", 14f, hasFocus ? "#4ADE80" : "#343434", hasFocus ? 1.2f : 1f))
+            v.setBackground(roundedBg("#202020", 14f, hasFocus ? "#666666" : "#343434", 1f))
         );
         if (multi) {
             et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
