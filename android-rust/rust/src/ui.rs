@@ -166,6 +166,7 @@ pub struct UiState {
     pub apps_selected: HashSet<String>,
     pub apps_query: String,
     pub apps_loading: bool,
+    pub active_inline_key: String,
 
     pub warp_type: &'static str,
     pub warp_dns: &'static str,
@@ -225,6 +226,7 @@ impl UiState {
             apps_selected: HashSet::new(),
             apps_query: String::new(),
             apps_loading: false,
+            active_inline_key: String::new(),
             warp_type: "awg2",
             warp_dns: "1111",
             warp_v6: false,
@@ -318,6 +320,9 @@ impl UiState {
                         self.dragging = true;
                     }
                     if self.dragging {
+                        if !self.active_inline_key.is_empty() && self.active_inline_key != "__apps_search" {
+                            self.close_inline_edit();
+                        }
                         if in_modal {
                             self.modal_scroll = (self.modal_scroll - dy).clamp(0.0, self.modal_max_scroll);
                         } else {
@@ -342,6 +347,13 @@ impl UiState {
         }
     }
 
+    fn close_inline_edit(&mut self) {
+        if !self.active_inline_key.is_empty() {
+            self.active_inline_key.clear();
+            self.emit(json!({ "cmd": "close_inline_edit" }));
+        }
+    }
+
     fn handle_tap(&mut self, x: f32, y: f32, h: f32) {
         let modal_open = self.modal != Modal::None;
         let in_chrome = y < 58.0 || y > h - 64.0;
@@ -361,17 +373,21 @@ impl UiState {
                 }
                 x >= hr.x && x <= hr.x + hr.w && y >= hr.y && y <= hr.y + hr.h
             })
-            .map(|hr| hr.act.clone());
+            .map(|hr| (hr.act.clone(), [hr.x, hr.y, hr.w, hr.h]));
 
-        if let Some(act) = hit {
-            self.run_action(act);
+        if let Some((act, rect)) = hit {
+            self.run_action(act, rect);
+            self.dirty = true;
+        } else if !self.active_inline_key.is_empty() && self.active_inline_key != "__apps_search" {
+            self.close_inline_edit();
             self.dirty = true;
         }
     }
 
-    fn run_action(&mut self, act: HitAction) {
+    fn run_action(&mut self, act: HitAction, rect: [f32; 4]) {
         match act {
             HitAction::Page(p) => {
+                self.close_inline_edit();
                 self.page = p;
                 if p == Page::Modules {
                     self.mod_sub = ModSub::None;
@@ -382,11 +398,13 @@ impl UiState {
                 self.scroll = 0.0;
             }
             HitAction::OpenMod(sub) => {
+                self.close_inline_edit();
                 self.page = Page::Modules;
                 self.mod_sub = sub;
                 self.scroll = 0.0;
             }
             HitAction::ModBack => {
+                self.close_inline_edit();
                 self.mod_sub = ModSub::None;
                 self.scroll = 0.0;
             }
@@ -463,6 +481,7 @@ impl UiState {
                 self.modal_scroll = 0.0;
             }
             HitAction::CloseModal => {
+                self.close_inline_edit();
                 self.modal = Modal::None;
                 self.modal_scroll = 0.0;
             }
@@ -495,9 +514,21 @@ impl UiState {
             }
             HitAction::EditField { key, title, multiline } => {
                 let val = self.get_field(&key);
-                self.emit(json!({ "cmd": "edit_text", "key": key, "title": title, "value": val, "multiline": multiline }));
+                self.active_inline_key = key.clone();
+                self.emit(json!({
+                    "cmd": "inline_edit",
+                    "key": key,
+                    "title": title,
+                    "value": val,
+                    "multiline": multiline,
+                    "x": rect[0],
+                    "y": rect[1],
+                    "w": rect[2],
+                    "h": rect[3],
+                }));
             }
             HitAction::OpenApps(target) => {
+                self.close_inline_edit();
                 let raw = match target.as_str() {
                     "whitelist" => &self.store.settings.whitelist_apps,
                     "ai" => &self.store.settings.ai_apps,
@@ -519,7 +550,18 @@ impl UiState {
             }
             HitAction::AppsSearch => {
                 let q = self.apps_query.clone();
-                self.emit(json!({ "cmd": "edit_text", "key": "__apps_search", "title": "Поиск приложений", "value": q, "multiline": false }));
+                self.active_inline_key = "__apps_search".into();
+                self.emit(json!({
+                    "cmd": "inline_edit",
+                    "key": "__apps_search",
+                    "title": "Поиск приложений…",
+                    "value": q,
+                    "multiline": false,
+                    "x": rect[0],
+                    "y": rect[1],
+                    "w": rect[2],
+                    "h": rect[3],
+                }));
             }
             HitAction::AppsRu => {
                 let known = [
@@ -540,6 +582,7 @@ impl UiState {
                 self.push_toast(if added > 0 { format!("Добавлено RU: {added}") } else { "Все RU уже выбраны".into() });
             }
             HitAction::AppsSave => {
+                self.close_inline_edit();
                 if let Modal::Apps(target) = self.modal.clone() {
                     let mut list: Vec<String> = self.apps_selected.iter().cloned().collect();
                     list.sort();
@@ -710,6 +753,17 @@ impl UiState {
     }
 
     pub fn set_field(&mut self, key: &str, val: String) {
+        if self.active_inline_key == key {
+            self.active_inline_key.clear();
+        }
+        self.set_field_inner(key, val, true);
+    }
+
+    pub fn set_field_live(&mut self, key: &str, val: String) {
+        self.set_field_inner(key, val, false);
+    }
+
+    fn set_field_inner(&mut self, key: &str, val: String, show_toast: bool) {
         if key == "__apps_search" {
             self.apps_query = val;
             self.modal_scroll = 0.0;
@@ -733,7 +787,10 @@ impl UiState {
             _ => return,
         }
         let _ = self.store.save_settings();
-        self.push_toast("Сохранено");
+        if show_toast {
+            self.push_toast("Сохранено");
+        }
+        self.dirty = true;
     }
 
     pub fn render(&mut self, r: &mut Renderer) {
@@ -1085,11 +1142,11 @@ impl UiState {
             cx += cw + 6.0;
         }
         let acnt = split_entries(&s.ai_apps).len();
-        self.draw_pill(r, x + 16.0, y + 94.0, (w - 40.0) * 0.5, 34.0, "Свои домены", false, false, HitAction::EditField { key: "ai_custom_domains".into(), title: "Свои домены ИИ".into(), multiline: false });
-        let albl = format!("Прилож. ({acnt})");
-        self.draw_pill(r, x + 24.0 + (w - 40.0) * 0.5, y + 94.0, (w - 40.0) * 0.5, 34.0, &albl, false, true, HitAction::OpenApps("ai".into()));
+        let albl = format!("Выбрать приложения ИИ ({acnt})");
+        self.draw_pill(r, x + 16.0, y + 94.0, w - 32.0, 34.0, &albl, false, true, HitAction::OpenApps("ai".into()));
         y += 152.0;
 
+        y = self.draw_field_card(r, x, w, y, "Свои домены ИИ", &s.ai_custom_domains, "ai_custom_domains", false);
         y = self.draw_switch_card(r, x, w, y, "ИИ-программы", "Antigravity, Cursor, OpenCode, Copilot", "ai_svc_apps", s.ai_svc_apps);
 
         let prov_h = if s.ai_dns_mode == "manual" { 196.0 } else { 126.0 };
@@ -1634,8 +1691,9 @@ impl UiState {
                 self.draw_modal_pill(r, mx + mw - 98.0, my + mh - 46.0, 78.0, 34.0, "Закрыть", false, false, HitAction::CloseModal);
             }
             Modal::Apps(target) => {
+                let searching = self.active_inline_key == "__apps_search";
                 let mh = (h * 0.80).min(580.0);
-                let my = (h - mh) * 0.5;
+                let my = (h * 0.07).max(36.0).min((h - mh) * 0.5);
                 r.rect_bordered(mx, my, mw, mh, 26.0, C_CARD, 1.0, C_BORDER);
                 let ttl = match target.as_str() {
                     "whitelist" => "Белый список",
@@ -1646,14 +1704,17 @@ impl UiState {
                 if target == "blacklist" {
                     self.draw_modal_pill(r, mx + mw - 66.0, my + 16.0, 46.0, 28.0, "RU", false, true, HitAction::AppsRu);
                 }
-                // Search field button
-                let s_lbl = if self.apps_query.is_empty() { "Поиск приложений…" } else { &self.apps_query };
-                r.rect_bordered(mx + 18.0, my + 52.0, mw - 36.0, 36.0, 12.0, C_ELEV, 1.0, C_DIV);
-                r.text_ellip(s_lbl, mx + 30.0, my + 75.0, mw - 60.0, 13.0, false, if self.apps_query.is_empty() { C_TEXT2 } else { C_TEXT });
-                self.add_hit(mx + 18.0, my + 52.0, mw - 36.0, 36.0, true, false, HitAction::AppsSearch);
+                // Inline search input box (native EditText overlays this exact rect while active)
+                let s_border = if searching { C_OK } else { C_DIV };
+                r.rect_bordered(mx + 18.0, my + 52.0, mw - 36.0, 38.0, 12.0, C_ELEV, 1.0, s_border);
+                if !searching {
+                    let s_lbl = if self.apps_query.is_empty() { "Поиск приложений…" } else { &self.apps_query };
+                    r.text_ellip(s_lbl, mx + 30.0, my + 76.0, mw - 60.0, 13.5, false, if self.apps_query.is_empty() { C_TEXT2 } else { C_TEXT });
+                }
+                self.add_hit(mx + 18.0, my + 52.0, mw - 36.0, 38.0, true, false, HitAction::AppsSearch);
 
-                let list_top = my + 98.0;
-                let list_h = mh - 156.0;
+                let list_top = my + 100.0;
+                let list_h = mh - 158.0;
                 let q = self.apps_query.to_lowercase();
                 let mut filtered: Vec<AppEntry> = self
                     .apps_cache
@@ -1730,13 +1791,21 @@ impl UiState {
 
     #[allow(clippy::too_many_arguments)]
     fn draw_field_card(&mut self, r: &mut Renderer, x: f32, w: f32, y: f32, title: &str, val: &str, key: &str, multiline: bool) -> f32 {
-        r.rect(x, y, w, 68.0, 16.0, C_CARD);
-        r.text(title, x + 16.0, y + 24.0, 12.0, false, C_TEXT2);
-        let disp = if val.trim().is_empty() { "Нажми, чтобы задать…" } else { val.trim() };
-        r.text_ellip(disp, x + 16.0, y + 47.0, w - 52.0, 13.0, false, if val.trim().is_empty() { C_MUTED } else { C_TEXT });
-        r.icon_chevron_right(x + w - 22.0, y + 36.0, C_TEXT2);
-        self.add_hit(x, y, w, 68.0, false, false, HitAction::EditField { key: key.into(), title: title.into(), multiline });
-        y + 76.0
+        let active = self.active_inline_key == key;
+        let box_h = if multiline { 42.0 } else { 36.0 };
+        let card_h = 36.0 + box_h + 10.0;
+        r.rect(x, y, w, card_h, 16.0, C_CARD);
+        r.text(title, x + 16.0, y + 22.0, 12.0, false, C_TEXT2);
+        let bx = x + 12.0;
+        let by = y + 32.0;
+        let bw = w - 24.0;
+        r.rect_bordered(bx, by, bw, box_h, 11.0, C_ELEV, 1.0, if active { C_OK } else { C_DIV });
+        if !active {
+            let disp = if val.trim().is_empty() { "Нажми для ввода…" } else { val.trim() };
+            r.text_ellip(disp, bx + 12.0, by + box_h * 0.5 + 4.5, bw - 24.0, 13.0, false, if val.trim().is_empty() { C_MUTED } else { C_TEXT });
+        }
+        self.add_hit(bx, by, bw, box_h, false, false, HitAction::EditField { key: key.into(), title: title.into(), multiline });
+        y + card_h + 8.0
     }
 
     fn draw_mono_card(&self, r: &mut Renderer, x: f32, w: f32, y: f32, title: &str, text: &str) -> f32 {

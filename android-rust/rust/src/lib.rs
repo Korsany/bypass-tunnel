@@ -117,7 +117,6 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeGlCreated(
         }
         with_ui(|u| {
             u.fruit.invalidate_gl();
-            u.apps_cache.clear();
             u.dirty = true;
         });
     });
@@ -259,6 +258,12 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeOnBack(
                 u.dirty = true;
                 return true;
             }
+            if !u.active_inline_key.is_empty() {
+                u.active_inline_key.clear();
+                u.actions.push_back(json!({ "cmd": "close_inline_edit" }));
+                u.dirty = true;
+                return true;
+            }
             if u.modal != ui::Modal::None {
                 u.modal = ui::Modal::None;
                 u.dirty = true;
@@ -331,6 +336,11 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeSetEvent(
                 let key = v.get("key").and_then(|x| x.as_str()).unwrap_or("");
                 let val = v.get("value").and_then(|x| x.as_str()).unwrap_or("");
                 u.set_field(key, val.into());
+            }
+            "field_live" => {
+                let key = v.get("key").and_then(|x| x.as_str()).unwrap_or("");
+                let val = v.get("value").and_then(|x| x.as_str()).unwrap_or("");
+                u.set_field_live(key, val.into());
             }
             "pings" => {
                 if let Some(map) = v.as_object() {

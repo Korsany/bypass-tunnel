@@ -60,6 +60,11 @@ public class MainActivity extends Activity {
     private static final String APP_VER = "1.5.1";
 
     private GLSurfaceView glView;
+    private android.widget.FrameLayout rootLayout;
+    private EditText inlineEdit;
+    private String activeInlineKey = "";
+    private boolean inlineUpdating = false;
+    private final List<String> cachedAppPkgs = Collections.synchronizedList(new ArrayList<>());
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService bg = Executors.newCachedThreadPool();
     private volatile String pendingLogText = "";
@@ -124,6 +129,7 @@ public class MainActivity extends Activity {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         getWindow().setStatusBarColor(Color.parseColor("#121212"));
         getWindow().setNavigationBarColor(Color.parseColor("#1A1A1A"));
+        getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
 
         RustCore.nativeInit(getFilesDir().getAbsolutePath());
         RustVpnService.ensureBaseProfiles(this);
@@ -169,6 +175,7 @@ public class MainActivity extends Activity {
                 uploadDrawableIcon(0, dev.bypasstunnel.app.rust.R.drawable.ic_home, iconPx);
                 uploadDrawableIcon(1, dev.bypasstunnel.app.rust.R.drawable.ic_auto, iconPx);
                 uploadDrawableIcon(2, dev.bypasstunnel.app.rust.R.drawable.ic_pro, iconPx);
+                reuploadCachedAppIcons();
             }
 
             @Override
@@ -187,7 +194,44 @@ public class MainActivity extends Activity {
             }
         });
         glView.setRenderMode(GLSurfaceView.RENDERMODE_WHEN_DIRTY);
-        setContentView(glView);
+
+        rootLayout = new android.widget.FrameLayout(this);
+        rootLayout.addView(glView, new android.widget.FrameLayout.LayoutParams(
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+
+        inlineEdit = new EditText(this);
+        inlineEdit.setVisibility(android.view.View.GONE);
+        inlineEdit.setTextColor(Color.parseColor("#F5F5F5"));
+        inlineEdit.setHintTextColor(Color.parseColor("#7E7E7E"));
+        inlineEdit.setBackground(roundedBg("#1E1E1E", 11f, "#4ADE80", 1.2f));
+        inlineEdit.setIncludeFontPadding(false);
+        inlineEdit.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(android.text.Editable s) {
+                if (inlineUpdating || activeInlineKey.isEmpty()) return;
+                try {
+                    pushEvent("field_live", new JSONObject()
+                        .put("key", activeInlineKey)
+                        .put("value", s.toString())
+                        .toString());
+                } catch (Throwable ignored) {}
+            }
+        });
+        inlineEdit.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+                || actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) {
+                closeInlineEdit(true);
+                return true;
+            }
+            return false;
+        });
+        rootLayout.addView(inlineEdit, new android.widget.FrameLayout.LayoutParams(
+            android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+            android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        setContentView(rootLayout);
     }
 
     private void drainActions() {
@@ -251,6 +295,21 @@ public class MainActivity extends Activity {
                 });
                 break;
             }
+            case "inline_edit": {
+                String key = a.optString("key", "");
+                String hint = a.optString("title", "Введите значение…");
+                String val = a.optString("value", "");
+                boolean multi = a.optBoolean("multiline", false);
+                float x = (float) a.optDouble("x", 16.0);
+                float y = (float) a.optDouble("y", 100.0);
+                float w = (float) a.optDouble("w", 280.0);
+                float h = (float) a.optDouble("h", 38.0);
+                main.post(() -> showInlineEdit(key, val, hint, multi, x, y, w, h));
+                break;
+            }
+            case "close_inline_edit":
+                main.post(() -> closeInlineEdit(false));
+                break;
             case "edit_text": {
                 String key = a.optString("key", "");
                 String title = a.optString("title", "Значение");
@@ -311,9 +370,13 @@ public class MainActivity extends Activity {
                         pushEvent("apps", arr.toString());
                         final int iconSz = 48;
                         final List<String> pkgs = new ArrayList<>(list.size());
+                        cachedAppPkgs.clear();
                         for (JSONObject o : list) {
                             String p = o.optString("pkg", "");
-                            if (!p.isEmpty() && uploadedAppIcons.add(p)) pkgs.add(p);
+                            if (!p.isEmpty()) {
+                                cachedAppPkgs.add(p);
+                                if (uploadedAppIcons.add(p)) pkgs.add(p);
+                            }
                         }
                         if (!pkgs.isEmpty() && glView != null) {
                             final List<Object[]> batch = new ArrayList<>(12);
@@ -990,6 +1053,115 @@ public class MainActivity extends Activity {
             }
         }
         return dlg;
+    }
+
+    private void reuploadCachedAppIcons() {
+        if (cachedAppPkgs.isEmpty()) return;
+        final List<String> copy;
+        synchronized (cachedAppPkgs) {
+            copy = new ArrayList<>(cachedAppPkgs);
+        }
+        bg.execute(() -> {
+            PackageManager pm = getPackageManager();
+            final int iconSz = 48;
+            final List<Object[]> batch = new ArrayList<>(12);
+            for (int i = 0; i < copy.size(); i++) {
+                String pkg = copy.get(i);
+                if (!uploadedAppIcons.add(pkg)) continue;
+                try {
+                    android.graphics.drawable.Drawable d = pm.getApplicationIcon(pkg);
+                    if (d != null) batch.add(new Object[]{pkg, renderAppIconRgba(d, iconSz)});
+                } catch (Throwable ignored) {}
+                if (batch.size() >= 12 || i == copy.size() - 1) {
+                    if (!batch.isEmpty() && glView != null) {
+                        final List<Object[]> send = new ArrayList<>(batch);
+                        batch.clear();
+                        glView.queueEvent(() -> {
+                            for (Object[] it : send) {
+                                RustCore.nativeUploadAppIcon((String) it[0], iconSz, iconSz, (byte[]) it[1]);
+                            }
+                            glView.requestRender();
+                        });
+                    }
+                }
+            }
+        });
+    }
+
+    private void showInlineEdit(String key, String value, String hint, boolean multi, float xDp, float yDp, float wDp, float hDp) {
+        if (inlineEdit == null) return;
+        inlineUpdating = true;
+        activeInlineKey = key;
+
+        int maxScreenW = rootLayout != null && rootLayout.getWidth() > 0
+            ? rootLayout.getWidth() : getResources().getDisplayMetrics().widthPixels;
+        int maxScreenH = rootLayout != null && rootLayout.getHeight() > 0
+            ? rootLayout.getHeight() : getResources().getDisplayMetrics().heightPixels;
+
+        int left = Math.max(0, dp(xDp));
+        int width = Math.max(dp(120), Math.min(dp(wDp), maxScreenW - left));
+        int height = multi ? Math.max(dp(88), dp(hDp)) : Math.max(dp(36), dp(hDp));
+        int top = Math.max(dp(8), dp(yDp));
+        // If field sits near the bottom half where the keyboard opens, float it into the upper half.
+        int kbSafeBottom = Math.round(maxScreenH * 0.54f);
+        if (!"__apps_search".equals(key) && top + height > kbSafeBottom) {
+            top = Math.max(dp(48), kbSafeBottom - height - dp(12));
+        }
+
+        android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(width, height);
+        lp.leftMargin = left;
+        lp.topMargin = top;
+        inlineEdit.setLayoutParams(lp);
+        inlineEdit.setPadding(dp(12), multi ? dp(10) : dp(6), dp(12), multi ? dp(10) : dp(6));
+        inlineEdit.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, multi ? 13.0f : 13.5f);
+        inlineEdit.setHint(hint);
+
+        if (multi) {
+            inlineEdit.setSingleLine(false);
+            inlineEdit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            inlineEdit.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
+            inlineEdit.setHorizontallyScrolling(false);
+            inlineEdit.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NONE);
+        } else {
+            inlineEdit.setSingleLine(true);
+            inlineEdit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            inlineEdit.setGravity(android.view.Gravity.CENTER_VERTICAL | android.view.Gravity.START);
+            inlineEdit.setImeOptions("__apps_search".equals(key)
+                ? android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+                : android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        }
+        inlineEdit.setText(value);
+        inlineEdit.setSelection(inlineEdit.getText().length());
+        inlineEdit.setVisibility(android.view.View.VISIBLE);
+        inlineEdit.requestFocus();
+        inlineUpdating = false;
+
+        inlineEdit.post(() -> {
+            android.view.inputmethod.InputMethodManager imm =
+                (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null) imm.showSoftInput(inlineEdit, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+        });
+    }
+
+    private void closeInlineEdit(boolean commit) {
+        if (inlineEdit == null) return;
+        String key = activeInlineKey;
+        String val = inlineEdit.getText() != null ? inlineEdit.getText().toString() : "";
+        activeInlineKey = "";
+        inlineEdit.setVisibility(android.view.View.GONE);
+        inlineEdit.clearFocus();
+        android.view.inputmethod.InputMethodManager imm =
+            (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null) imm.hideSoftInputFromWindow(inlineEdit.getWindowToken(), 0);
+        if (commit && !key.isEmpty()) {
+            try {
+                pushEvent("field", new JSONObject().put("key", key).put("value", val).toString());
+            } catch (Throwable ignored) {}
+        } else if (!key.isEmpty()) {
+            try {
+                pushEvent("field_live", new JSONObject().put("key", key).put("value", val).toString());
+            } catch (Throwable ignored) {}
+        }
     }
 
     private void showTextDialog(String key, String title, String value, boolean multi) {
