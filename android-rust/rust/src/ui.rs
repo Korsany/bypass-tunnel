@@ -1324,40 +1324,8 @@ impl UiState {
     }
 
     fn draw_tools(&mut self, r: &mut Renderer, x: f32, w: f32, mut y: f32) -> f32 {
-        // Traffic & Speedtest card
-        let th = if self.speed_out.is_empty() { 154.0 } else { 182.0 };
-        r.rect(x, y, w, th, 18.0, C_CARD);
-        r.text("Трафик и спидтест", x + 16.0, y + 26.0, 14.5, true, C_TEXT);
-        let tr_txt = if self.vpn.running {
-            format!(
-                "↑ {}   ↓ {}   Всего: {}",
-                fmt_bytes(self.vpn.tx_bytes),
-                fmt_bytes(self.vpn.rx_bytes),
-                fmt_bytes(self.vpn.tx_bytes + self.vpn.rx_bytes)
-            )
-        } else {
-            "Туннель отключён — включи для статистики".into()
-        };
-        r.text_ellip(&tr_txt, x + 16.0, y + 48.0, w - 32.0, 12.0, false, C_TEXT2);
         let bw2 = (w - 40.0) * 0.5;
         let bw3 = (w - 44.0) / 3.0;
-        self.draw_pill(r, x + 16.0, y + 64.0, bw2, 34.0, "По приложениям", true, false, HitAction::TrafficDetails);
-        self.draw_pill(r, x + 24.0 + bw2, y + 64.0, bw2, 34.0, "Спидтест AWG", false, true, HitAction::SpeedTest);
-        self.draw_pill(r, x + 16.0, y + 106.0, bw2, 34.0, "Trace / IP", false, true, HitAction::AwgTrace);
-        self.draw_pill(r, x + 24.0 + bw2, y + 106.0, bw2, 34.0, "Проверить связь", false, true, HitAction::Probe);
-        if !self.speed_out.is_empty() {
-            r.text_ellip(&self.speed_out, x + 16.0, y + 164.0, w - 32.0, 12.0, false, C_OK);
-        }
-        y += th + 10.0;
-        if !self.traffic_out.is_empty() {
-            y = self.draw_mono_card(r, x, w, y, "Трафик по маршрутам и приложениям", &self.traffic_out);
-        }
-        if !self.probe_text.is_empty() {
-            y = self.draw_mono_card(r, x, w, y, "Проверка связи", &self.probe_text);
-        }
-        if !self.awg_out.is_empty() {
-            y = self.draw_mono_card(r, x, w, y, "Выходной узел", &self.awg_out);
-        }
 
         // Widgets card (with Customize dialog!)
         r.rect(x, y, w, 134.0, 18.0, C_CARD);
@@ -1401,13 +1369,79 @@ impl UiState {
         }
         y += wh + 10.0;
 
-        // Flow log card with Copy & Export
+        // Traffic & Diagnostics (single combined card above Flow Log)
+        let mut sections: Vec<(&str, Vec<String>, Color)> = Vec::new();
+        if !self.speed_out.is_empty() {
+            let col = if self.speed_out.starts_with("Ошибка") { C_ERR } else { C_OK };
+            sections.push(("Спидтест AWG", self.speed_out.lines().take(3).map(|s| s.to_string()).collect(), col));
+        }
+        if !self.awg_out.is_empty() {
+            let col = if self.awg_out.starts_with("Ошибка") { C_ERR } else { C_TEXT2 };
+            sections.push(("Выходной узел (IP)", self.awg_out.lines().take(3).map(|s| s.to_string()).collect(), col));
+        }
+        if !self.traffic_out.is_empty() {
+            sections.push(("Расход по маршрутам и приложениям", self.traffic_out.lines().take(12).map(|s| s.to_string()).collect(), C_TEXT2));
+        }
+        if !self.probe_text.is_empty() {
+            sections.push(("Доступность сайтов", self.probe_text.lines().take(12).map(|s| s.to_string()).collect(), C_TEXT2));
+        }
+
+        let extra_h: f32 = if sections.is_empty() {
+            0.0
+        } else {
+            let mut h_acc = 12.0;
+            for (_, lines, _) in &sections {
+                h_acc += 20.0 + lines.len() as f32 * 14.5 + 10.0;
+            }
+            h_acc + 6.0
+        };
+        let th = 166.0 + extra_h;
+        r.rect(x, y, w, th, 18.0, C_CARD);
+        r.text("Трафик и диагностика", x + 16.0, y + 26.0, 14.5, true, C_TEXT);
+        r.text_ellip("Расход, скорость AWG, выходной IP и тест сайтов", x + 16.0, y + 44.0, w - 32.0, 11.0, false, C_TEXT2);
+        let tr_txt = if self.vpn.running {
+            format!(
+                "↑ {}   ↓ {}   Всего: {}",
+                fmt_bytes(self.vpn.tx_bytes),
+                fmt_bytes(self.vpn.rx_bytes),
+                fmt_bytes(self.vpn.tx_bytes + self.vpn.rx_bytes)
+            )
+        } else {
+            "Туннель выключен — включи для статистики".into()
+        };
+        r.text_ellip(&tr_txt, x + 16.0, y + 64.0, w - 32.0, 12.0, false, C_TEXT2);
+        self.draw_pill(r, x + 16.0, y + 78.0, bw2, 34.0, "Трафик", true, false, HitAction::TrafficDetails);
+        self.draw_pill(r, x + 24.0 + bw2, y + 78.0, bw2, 34.0, "Спидтест AWG", false, true, HitAction::SpeedTest);
+        self.draw_pill(r, x + 16.0, y + 120.0, bw2, 34.0, "Выходной IP", false, true, HitAction::AwgTrace);
+        self.draw_pill(r, x + 24.0 + bw2, y + 120.0, bw2, 34.0, "Тест сайтов", false, true, HitAction::Probe);
+
+        if !sections.is_empty() {
+            let mut sy = y + 166.0;
+            r.rect(x + 16.0, sy, w - 32.0, 1.0, 0.0, C_DIV);
+            sy += 12.0;
+            let inner_h = extra_h - 14.0;
+            r.push_clip(x + 14.0, sy - 4.0, w - 28.0, inner_h);
+            for (title, lines, col) in sections {
+                r.text_ellip(title, x + 16.0, sy + 11.0, w - 32.0, 11.5, true, C_TEXT);
+                sy += 20.0;
+                for line in lines {
+                    r.text_ellip(&line, x + 16.0, sy + 10.0, w - 32.0, 10.8, false, col);
+                    sy += 14.5;
+                }
+                sy += 10.0;
+            }
+            r.pop_clip();
+        }
+        y += th + 10.0;
+
+        // Flow log card with Copy & Export (newest entries first, strictly clipped)
         let log_lines: Vec<String> = if self.raw_log.is_empty() {
             vec!["Лог пуст.".into()]
         } else {
-            self.raw_log.lines().take(24).map(|s| s.to_string()).collect()
+            self.raw_log.lines().rev().take(20).map(|s| s.to_string()).collect()
         };
-        let box_h = (log_lines.len() as f32 * 15.0 + 20.0).clamp(64.0, 300.0);
+        let row_h = 14.5;
+        let box_h = (log_lines.len() as f32 * row_h + 18.0).clamp(58.0, 320.0);
         let lh = 136.0 + box_h;
         r.rect(x, y, w, lh, 18.0, C_CARD);
         r.text("Лог маршрутов", x + 16.0, y + 26.0, 14.5, true, C_TEXT);
@@ -1421,10 +1455,19 @@ impl UiState {
         self.draw_pill(r, x + 28.0 + bw4 * 2.0, y + 86.0, bw4, 30.0, "Экспорт", false, true, HitAction::LogExp);
         self.draw_pill(r, x + 34.0 + bw4 * 3.0, y + 86.0, bw4, 30.0, "Очист.", false, true, HitAction::LogClr);
 
-        r.rect(x + 16.0, y + 124.0, w - 32.0, box_h, 12.0, C_ELEV);
+        let box_x = x + 16.0;
+        let box_y = y + 124.0;
+        let box_w = w - 32.0;
+        r.rect(box_x, box_y, box_w, box_h, 12.0, C_ELEV);
+        r.push_clip(box_x + 4.0, box_y + 4.0, box_w - 8.0, box_h - 8.0);
         for (i, line) in log_lines.iter().enumerate() {
-            r.text_ellip(line, x + 26.0, y + 142.0 + i as f32 * 15.0, w - 52.0, 10.5, false, C_TEXT2);
+            let ly = box_y + 18.0 + i as f32 * row_h;
+            if ly - row_h > box_y + box_h - 4.0 {
+                break;
+            }
+            r.text_ellip(line, box_x + 10.0, ly, box_w - 20.0, 10.2, false, C_TEXT2);
         }
+        r.pop_clip();
         y + lh + 10.0
     }
 

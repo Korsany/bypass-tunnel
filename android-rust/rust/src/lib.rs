@@ -371,9 +371,15 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeSetEvent(
                         .iter()
                         .map(|x| {
                             let ok = if x.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) { "OK " } else { "ERR" };
-                            let name = x.get("name").or_else(|| x.get("host")).and_then(|v| v.as_str()).unwrap_or("");
+                            let name = x
+                                .get("id")
+                                .or_else(|| x.get("name"))
+                                .or_else(|| x.get("host"))
+                                .or_else(|| x.get("url"))
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("?");
                             let ms = x.get("latency_ms").and_then(|v| v.as_i64()).unwrap_or(0);
-                            format!("{ok} {name:<14} {ms}ms")
+                            format!("{ok}  {name}  ·  {ms} ms")
                         })
                         .collect();
                     u.probe_text = lines.join("\n");
@@ -477,15 +483,25 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeSetEvent(
                     let lines: Vec<String> = arr
                         .iter()
                         .map(|x| {
-                            let t = x.get("time").and_then(|v| v.as_str()).unwrap_or("");
+                            let t = x
+                                .get("ts")
+                                .or_else(|| x.get("time"))
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("");
                             let prefix = if t.is_empty() { String::new() } else { format!("{t} ") };
                             let proto = x.get("proto").and_then(|v| v.as_str()).unwrap_or("");
-                            let host = x.get("host").or_else(|| x.get("dst")).and_then(|v| v.as_str()).unwrap_or("");
+                            let domain = x
+                                .get("domain")
+                                .or_else(|| x.get("host"))
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("");
+                            let dst = x.get("dst").and_then(|v| v.as_str()).unwrap_or("");
+                            let target = if !domain.is_empty() { domain } else { dst };
                             let app = x.get("app").and_then(|v| v.as_str()).unwrap_or("");
                             let app_part = if app.is_empty() { String::new() } else { format!(" ({app})") };
                             let route = x.get("route").and_then(|v| v.as_str()).unwrap_or("");
                             let reason = x.get("reason").and_then(|v| v.as_str()).unwrap_or("");
-                            format!("{prefix}[{proto:<3}] {host}{app_part} → {route} ({reason})")
+                            format!("{prefix}[{proto:<3}] {target}{app_part} → {route} ({reason})")
                         })
                         .collect();
                     u.raw_log = lines.join("\n");

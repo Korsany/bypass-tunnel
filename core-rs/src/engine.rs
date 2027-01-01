@@ -929,6 +929,7 @@ fn oneshot_https_download(
     let mut got_bytes = 0usize;
     let mut started_rx: Option<Instant> = None;
     let mut buf = vec![0u8; 16 * 1024];
+    let mut tls_buf = vec![0u8; 16 * 1024];
     let mut pending_tx: Vec<u8> = Vec::new();
     let mut pending_tx_off = 0usize;
     let mut tls_eof = false;
@@ -981,34 +982,21 @@ fn oneshot_https_download(
                             Ok(0) => break,
                             Ok(_) => {}
                             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                            Err(e) if e.to_string().contains("message buffer full") => {
+                                tls.process_new_packets().map_err(|pe| format!("tls error: {pe}"))?;
+                                drain_tls_reader(&mut tls, &mut tls_buf, &mut started_rx, &mut got_bytes, &mut tls_eof)?;
+                                continue;
+                            }
                             Err(e) => return Err(format!("tls read: {e}")),
                         }
+                        tls.process_new_packets().map_err(|e| format!("tls error: {e}"))?;
+                        drain_tls_reader(&mut tls, &mut tls_buf, &mut started_rx, &mut got_bytes, &mut tls_eof)?;
                     }
-                    tls.process_new_packets().map_err(|e| format!("tls error: {e}"))?;
                 }
                 Err(_) => break,
             }
         }
-        loop {
-            match tls.reader().read(&mut buf) {
-                Ok(0) => {
-                    tls_eof = true;
-                    break;
-                }
-                Ok(n) => {
-                    if started_rx.is_none() {
-                        started_rx = Some(Instant::now());
-                    }
-                    got_bytes += n;
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
-                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
-                    tls_eof = true;
-                    break;
-                }
-                Err(e) => return Err(format!("tls body read: {e}")),
-            }
-        }
+        drain_tls_reader(&mut tls, &mut tls_buf, &mut started_rx, &mut got_bytes, &mut tls_eof)?;
         if matches!(s.state(), tcp::State::Closed | tcp::State::TimeWait) {
             break;
         }
@@ -1021,6 +1009,35 @@ fn oneshot_https_download(
     }
     let dt = started_rx.map(|s| s.elapsed().as_secs_f64()).unwrap_or_else(|| t0.elapsed().as_secs_f64()).max(0.001);
     Ok((got_bytes as f64) * 8.0 / 1e6 / dt)
+}
+
+fn drain_tls_reader(
+    tls: &mut ClientConnection,
+    buf: &mut [u8],
+    started_rx: &mut Option<Instant>,
+    got_bytes: &mut usize,
+    tls_eof: &mut bool,
+) -> Result<(), String> {
+    loop {
+        match tls.reader().read(buf) {
+            Ok(0) => {
+                *tls_eof = true;
+                return Ok(());
+            }
+            Ok(n) => {
+                if started_rx.is_none() {
+                    *started_rx = Some(Instant::now());
+                }
+                *got_bytes += n;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                *tls_eof = true;
+                return Ok(());
+            }
+            Err(e) => return Err(format!("tls body read: {e}")),
+        }
+    }
 }
 
 fn start_github_probe(protect: Option<ProtectFn>) {
