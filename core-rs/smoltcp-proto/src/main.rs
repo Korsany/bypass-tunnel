@@ -1,22 +1,73 @@
-//! Prototype benchmark for replacing gVisor with smoltcp in bypass-tunnel.
-//! Tests: TCP IPv4/IPv6 transparent intercept (any_ip), UDP IPv4/IPv6, DNS port 53 hijack,
-//! MTU 1280 & 1400 enforcement, 256 concurrent TCP + 100 UDP flows, idle poll_delay(),
-//! throughput (MB/s), and peak/current RSS from /proc/self/status.
+//! Fair benchmark comparing smoltcp 0.12 against Go gVisor (core/cmd/netbench).
+//! Identical buffer sizes (256 KiB TCP, 16 KiB concurrency), identical deterministic
+//! xorshift64 drop model, real wall-clock RTT delay, both upload and download.
 
 use smoltcp::iface::{Config, Interface, SocketHandle, SocketSet};
 use smoltcp::phy::{Device, DeviceCapabilities, Medium, RxToken, TxToken};
 use smoltcp::socket::{tcp, udp};
-use smoltcp::time::{Duration, Instant};
+use smoltcp::time::Instant;
 use smoltcp::wire::{
     HardwareAddress, IpAddress, IpCidr, IpEndpoint, IpProtocol, Ipv4Address, Ipv4Packet,
     Ipv6Address, Ipv6Packet, TcpPacket, UdpPacket,
 };
 use std::collections::{HashMap, VecDeque};
-use std::time::Instant as WallInstant;
+use std::time::{Duration as WallDuration, Instant as WallInstant};
 
 const TCP_BUF: usize = 256 * 1024;
 const UDP_META: usize = 16;
 const UDP_BUF: usize = 16 * 1024;
+const RNG_SEED: u64 = 0xDEAD_BEEF_CAFE_BABE;
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+    fn should_drop(&mut self, loss_bps: u64) -> bool {
+        loss_bps > 0 && (self.next() % 10_000) < loss_bps
+    }
+}
+
+struct Wire {
+    delay_us: i64,
+    loss_bps: u64,
+    rng: Rng,
+    q: VecDeque<(i64, Vec<u8>)>,
+    sent: u64,
+    dropped: u64,
+}
+
+impl Wire {
+    fn new(delay_us: i64, loss_bps: u64, seed: u64) -> Self {
+        Self { delay_us, loss_bps, rng: Rng(seed), q: VecDeque::new(), sent: 0, dropped: 0 }
+    }
+    fn push(&mut self, now_us: i64, pkt: Vec<u8>) {
+        self.sent += 1;
+        if self.rng.should_drop(self.loss_bps) {
+            self.dropped += 1;
+            return;
+        }
+        self.q.push_back((now_us + self.delay_us, pkt));
+    }
+    fn drain_ready(&mut self, now_us: i64, dst: &mut VecDeque<Vec<u8>>) {
+        while let Some((at, _)) = self.q.front() {
+            if *at <= now_us {
+                let (_, pkt) = self.q.pop_front().unwrap();
+                dst.push_back(pkt);
+            } else {
+                break;
+            }
+        }
+    }
+    fn next_due_us(&self) -> Option<i64> {
+        self.q.front().map(|(at, _)| *at)
+    }
+}
 
 struct MemDev {
     mtu: usize,
@@ -131,58 +182,42 @@ fn make_udp() -> udp::Socket<'static> {
     )
 }
 
-fn pump(
-    c_dev: &mut MemDev,
-    p_dev: &mut MemDev,
-    c_iface: &mut Interface,
-    p_iface: &mut Interface,
-    c_socks: &mut SocketSet<'_>,
+fn intercept_syn_and_udp(
+    pkt: &[u8],
     p_socks: &mut SocketSet<'_>,
     tcp_flows: &mut HashMap<FlowKey, SocketHandle>,
     udp_flows: &mut HashMap<FlowKey, SocketHandle>,
     dns_hits: &mut usize,
     tcp_buf_sz: usize,
-    now: Instant,
 ) {
-    // Intercept new client->proxy SYNs and UDP flows before proxy polls
-    for pkt in &c_dev.tx {
-        if let Some((proto, src_ip, dst_ip, l4)) = parse_ip_tuple(pkt) {
-            if proto == IpProtocol::Tcp {
-                if let Ok(t) = TcpPacket::new_checked(l4) {
-                    if t.syn() && !t.ack() {
-                        let key = FlowKey {
-                            src: IpEndpoint::new(src_ip, t.src_port()),
-                            dst: IpEndpoint::new(dst_ip, t.dst_port()),
-                        };
-                        tcp_flows.entry(key).or_insert_with(|| p_socks.add(make_proxy_tcp(key.dst, tcp_buf_sz)));
-                    }
-                }
-            } else if proto == IpProtocol::Udp {
-                if let Ok(u) = UdpPacket::new_checked(l4) {
-                    if u.dst_port() == 53 {
-                        *dns_hits += 1;
-                    }
+    if let Some((proto, src_ip, dst_ip, l4)) = parse_ip_tuple(pkt) {
+        if proto == IpProtocol::Tcp {
+            if let Ok(t) = TcpPacket::new_checked(l4) {
+                if t.syn() && !t.ack() {
                     let key = FlowKey {
-                        src: IpEndpoint::new(src_ip, u.src_port()),
-                        dst: IpEndpoint::new(dst_ip, u.dst_port()),
+                        src: IpEndpoint::new(src_ip, t.src_port()),
+                        dst: IpEndpoint::new(dst_ip, t.dst_port()),
                     };
-                    udp_flows.entry(key).or_insert_with(|| {
-                        let mut s = make_udp();
-                        s.bind(key.dst).unwrap();
-                        p_socks.add(s)
-                    });
+                    tcp_flows.entry(key).or_insert_with(|| p_socks.add(make_proxy_tcp(key.dst, tcp_buf_sz)));
                 }
+            }
+        } else if proto == IpProtocol::Udp {
+            if let Ok(u) = UdpPacket::new_checked(l4) {
+                if u.dst_port() == 53 {
+                    *dns_hits += 1;
+                }
+                let key = FlowKey {
+                    src: IpEndpoint::new(src_ip, u.src_port()),
+                    dst: IpEndpoint::new(dst_ip, u.dst_port()),
+                };
+                udp_flows.entry(key).or_insert_with(|| {
+                    let mut s = make_udp();
+                    s.bind(key.dst).unwrap();
+                    p_socks.add(s)
+                });
             }
         }
     }
-    while let Some(pkt) = c_dev.tx.pop_front() {
-        p_dev.rx.push_back(pkt);
-    }
-    p_iface.poll(now, p_dev, p_socks);
-    while let Some(pkt) = p_dev.tx.pop_front() {
-        c_dev.rx.push_back(pkt);
-    }
-    c_iface.poll(now, c_dev, c_socks);
 }
 
 fn rss_kb() -> (usize, usize) {
@@ -199,17 +234,49 @@ fn rss_kb() -> (usize, usize) {
     (rss, hwm)
 }
 
-fn bench_tcp_throughput(mtu: usize, total_bytes: usize, ipv6: bool) -> (f64, usize) {
-    let now = Instant::from_millis(0);
+#[derive(Clone, Copy)]
+enum Dir {
+    Upload,   // client -> proxy
+    Download, // proxy -> client
+}
+
+impl Dir {
+    fn label(self) -> &'static str {
+        match self {
+            Dir::Upload => "up",
+            Dir::Download => "down",
+        }
+    }
+}
+
+struct BenchRes {
+    mibs: f64,
+    elapsed_s: f64,
+    max_pkt: usize,
+    c2p_sent: u64,
+    c2p_drop: u64,
+    p2c_sent: u64,
+    p2c_drop: u64,
+}
+
+fn bench_tcp(mtu: usize, total_bytes: usize, rtt_ms: i64, loss_bps: u64, dir: Dir) -> BenchRes {
+    let one_way_us = (rtt_ms * 1000) / 2;
+    let t0 = WallInstant::now();
+    let start = Instant::from_micros(0);
+
     let mut c_dev = MemDev::new(mtu);
     let mut p_dev = MemDev::new(mtu);
-    let mut c_iface = make_iface(&mut c_dev, now, false);
-    let mut p_iface = make_iface(&mut p_dev, now, true);
+    let mut c_iface = make_iface(&mut c_dev, start, false);
+    let mut p_iface = make_iface(&mut p_dev, start, true);
     let mut c_socks = SocketSet::new(vec![]);
     let mut p_socks = SocketSet::new(vec![]);
     let mut tcp_flows = HashMap::new();
     let mut udp_flows = HashMap::new();
     let mut dns_hits = 0usize;
+
+    // Distinct seeds per direction so drop streams are independent & reproducible.
+    let mut c2p = Wire::new(one_way_us, loss_bps, RNG_SEED);
+    let mut p2c = Wire::new(one_way_us, loss_bps, RNG_SEED ^ 0x5555_5555_AAAA_AAAA);
 
     let mut c_sock = tcp::Socket::new(
         tcp::SocketBuffer::new(vec![0u8; TCP_BUF]),
@@ -218,54 +285,139 @@ fn bench_tcp_throughput(mtu: usize, total_bytes: usize, ipv6: bool) -> (f64, usi
     c_sock.set_congestion_control(tcp::CongestionControl::Cubic);
     c_sock.set_ack_delay(None);
     c_sock.set_nagle_enabled(false);
-    let dst = if ipv6 {
-        IpEndpoint::new(IpAddress::Ipv6(Ipv6Address::new(0x2606, 0x4700, 0x4700, 0, 0, 0, 0, 0x1111)), 443)
-    } else {
-        IpEndpoint::new(IpAddress::v4(1, 1, 1, 1), 443)
-    };
-    let local_port = 40000;
+    let dst = IpEndpoint::new(IpAddress::v4(1, 1, 1, 1), 443);
     let c_h = c_socks.add(c_sock);
-    c_socks.get_mut::<tcp::Socket>(c_h).connect(c_iface.context(), dst, local_port).unwrap();
+    c_socks.get_mut::<tcp::Socket>(c_h).connect(c_iface.context(), dst, 40000).unwrap();
 
     let payload = vec![0xABu8; 32 * 1024];
     let mut recv_buf = vec![0u8; 32 * 1024];
     let mut sent = 0usize;
     let mut recvd = 0usize;
-    let t0 = WallInstant::now();
-    let mut ms = 0i64;
+    let mut p_h: Option<SocketHandle> = None;
 
+    let deadline = WallDuration::from_secs(60);
     while recvd < total_bytes {
-        let now = Instant::from_millis(ms);
-        c_iface.poll(now, &mut c_dev, &mut c_socks);
-        pump(&mut c_dev, &mut p_dev, &mut c_iface, &mut p_iface, &mut c_socks, &mut p_socks, &mut tcp_flows, &mut udp_flows, &mut dns_hits, TCP_BUF, now);
-
-        let cs = c_socks.get_mut::<tcp::Socket>(c_h);
-        if cs.can_send() && sent < total_bytes {
-            let chunk = (total_bytes - sent).min(payload.len());
-            if let Ok(n) = cs.send_slice(&payload[..chunk]) {
-                sent += n;
-            }
+        if t0.elapsed() > deadline {
+            let cs = c_socks.get::<tcp::Socket>(c_h);
+            let ps_info = p_h.map(|h| {
+                let ps = p_socks.get::<tcp::Socket>(h);
+                format!("p={:?}(sq={},rq={})", ps.state(), ps.send_queue(), ps.recv_queue())
+            }).unwrap_or_else(|| "p=none".into());
+            eprintln!(
+                "TIMEOUT rtt={rtt_ms} loss_bps={loss_bps} dir={} sent={sent}/{total_bytes} recvd={recvd}/{total_bytes} c={:?}(sq={},rq={}) {ps_info}",
+                dir.label(), cs.state(), cs.send_queue(), cs.recv_queue()
+            );
+            break;
         }
-        for &ph in tcp_flows.values() {
-            let ps = p_socks.get_mut::<tcp::Socket>(ph);
-            while ps.can_recv() {
-                if let Ok(n) = ps.recv_slice(&mut recv_buf) {
-                    if n == 0 { break; }
-                    recvd += n;
-                } else {
-                    break;
+        let now_us = t0.elapsed().as_micros() as i64;
+        let now = Instant::from_micros(now_us);
+
+        c2p.drain_ready(now_us, &mut p_dev.rx);
+        p2c.drain_ready(now_us, &mut c_dev.rx);
+
+        for pkt in &p_dev.rx {
+            intercept_syn_and_udp(pkt, &mut p_socks, &mut tcp_flows, &mut udp_flows, &mut dns_hits, TCP_BUF);
+        }
+        if p_h.is_none() {
+            p_h = tcp_flows.values().copied().next();
+        }
+
+        c_iface.poll(now, &mut c_dev, &mut c_socks);
+        p_iface.poll(now, &mut p_dev, &mut p_socks);
+
+        while let Some(pkt) = c_dev.tx.pop_front() {
+            c2p.push(now_us, pkt);
+        }
+        while let Some(pkt) = p_dev.tx.pop_front() {
+            p2c.push(now_us, pkt);
+        }
+
+        match dir {
+            Dir::Upload => {
+                let cs = c_socks.get_mut::<tcp::Socket>(c_h);
+                while cs.can_send() && sent < total_bytes {
+                    let chunk = (total_bytes - sent).min(payload.len());
+                    match cs.send_slice(&payload[..chunk]) {
+                        Ok(n) if n > 0 => sent += n,
+                        _ => break,
+                    }
+                }
+                if let Some(h) = p_h {
+                    let ps = p_socks.get_mut::<tcp::Socket>(h);
+                    while ps.can_recv() {
+                        match ps.recv_slice(&mut recv_buf) {
+                            Ok(n) if n > 0 => recvd += n,
+                            _ => break,
+                        }
+                    }
+                }
+            }
+            Dir::Download => {
+                if let Some(h) = p_h {
+                    let ps = p_socks.get_mut::<tcp::Socket>(h);
+                    while ps.can_send() && sent < total_bytes {
+                        let chunk = (total_bytes - sent).min(payload.len());
+                        match ps.send_slice(&payload[..chunk]) {
+                            Ok(n) if n > 0 => sent += n,
+                            _ => break,
+                        }
+                    }
+                }
+                let cs = c_socks.get_mut::<tcp::Socket>(c_h);
+                while cs.can_recv() {
+                    match cs.recv_slice(&mut recv_buf) {
+                        Ok(n) if n > 0 => recvd += n,
+                        _ => break,
+                    }
                 }
             }
         }
-        if c_dev.tx.is_empty() && p_dev.tx.is_empty() {
-            ms += 1;
+
+        // Poll once more if we queued data, so segments hit the wire without extra wait.
+        c_iface.poll(now, &mut c_dev, &mut c_socks);
+        p_iface.poll(now, &mut p_dev, &mut p_socks);
+        while let Some(pkt) = c_dev.tx.pop_front() {
+            c2p.push(now_us, pkt);
+        }
+        while let Some(pkt) = p_dev.tx.pop_front() {
+            p2c.push(now_us, pkt);
+        }
+
+        if rtt_ms > 0 || loss_bps > 0 {
+            let now2_us = t0.elapsed().as_micros() as i64;
+            let now2 = Instant::from_micros(now2_us);
+            let mut wait_us = 2_000i64;
+            if let Some(at) = c2p.next_due_us() {
+                wait_us = wait_us.min(at - now2_us);
+            }
+            if let Some(at) = p2c.next_due_us() {
+                wait_us = wait_us.min(at - now2_us);
+            }
+            if let Some(d) = c_iface.poll_delay(now2, &c_socks) {
+                wait_us = wait_us.min(d.total_micros() as i64);
+            }
+            if let Some(d) = p_iface.poll_delay(now2, &p_socks) {
+                wait_us = wait_us.min(d.total_micros() as i64);
+            }
+            if wait_us > 150 {
+                std::thread::sleep(WallDuration::from_micros(wait_us.min(5_000) as u64));
+            }
         }
     }
-    let dt = t0.elapsed().as_secs_f64();
-    let mbps = (total_bytes as f64 / (1024.0 * 1024.0)) / dt;
+
+    let elapsed_s = t0.elapsed().as_secs_f64();
+    let mibs = (recvd as f64 / (1024.0 * 1024.0)) / elapsed_s;
     let max_pkt = c_dev.max_tx_len.max(p_dev.max_tx_len);
     assert!(max_pkt <= mtu, "packet {max_pkt} exceeded MTU {mtu}");
-    (mbps, max_pkt)
+    BenchRes {
+        mibs,
+        elapsed_s,
+        max_pkt,
+        c2p_sent: c2p.sent,
+        c2p_drop: c2p.dropped,
+        p2c_sent: p2c.sent,
+        p2c_drop: p2c.dropped,
+    }
 }
 
 fn test_udp_dns_and_concurrency() {
@@ -280,13 +432,11 @@ fn test_udp_dns_and_concurrency() {
     let mut udp_flows = HashMap::new();
     let mut dns_hits = 0usize;
 
-    // 1. Idle poll_delay check
     let idle_delay = p_iface.poll_delay(now, &p_socks);
     assert!(idle_delay.is_none(), "expected no idle wakeup timer, got {idle_delay:?}");
 
-    // 2. 256 concurrent TCP flows (IPv4 + IPv6 mix)
-    let mut c_tcp = Vec::new();
     let flow_buf = 16 * 1024;
+    let mut c_tcp = Vec::new();
     for i in 0..256usize {
         let mut s = tcp::Socket::new(
             tcp::SocketBuffer::new(vec![0u8; flow_buf]),
@@ -303,7 +453,6 @@ fn test_udp_dns_and_concurrency() {
         c_tcp.push(h);
     }
 
-    // 3. 100 concurrent UDP flows (first 20 to DNS port 53)
     let mut c_udp = Vec::new();
     for i in 0..100usize {
         let mut s = make_udp();
@@ -315,25 +464,31 @@ fn test_udp_dns_and_concurrency() {
         c_udp.push((h, dst));
     }
 
-    // Drive handshake + echo
     let mut ok_tcp = 0usize;
     let mut ok_udp = 0usize;
     let mut buf = [0u8; 2048];
     for step in 0..1500i64 {
         let t = Instant::from_millis(step);
         c_iface.poll(t, &mut c_dev, &mut c_socks);
-        pump(&mut c_dev, &mut p_dev, &mut c_iface, &mut p_iface, &mut c_socks, &mut p_socks, &mut tcp_flows, &mut udp_flows, &mut dns_hits, flow_buf, t);
+        for pkt in &c_dev.tx {
+            intercept_syn_and_udp(pkt, &mut p_socks, &mut tcp_flows, &mut udp_flows, &mut dns_hits, flow_buf);
+        }
+        while let Some(pkt) = c_dev.tx.pop_front() {
+            p_dev.rx.push_back(pkt);
+        }
+        p_iface.poll(t, &mut p_dev, &mut p_socks);
+        while let Some(pkt) = p_dev.tx.pop_front() {
+            c_dev.rx.push_back(pkt);
+        }
+        c_iface.poll(t, &mut c_dev, &mut c_socks);
 
-        // Echo UDP
-        for (key, &ph) in &udp_flows {
+        for &ph in udp_flows.values() {
             let ps = p_socks.get_mut::<udp::Socket>(ph);
             if let Ok((data, meta)) = ps.recv() {
                 let copy = data.to_vec();
                 let _ = ps.send_slice(&copy, meta.endpoint);
-                let _ = key;
             }
         }
-        // Check TCP established & send small payload
         for &h in &c_tcp {
             let cs = c_socks.get_mut::<tcp::Socket>(h);
             if cs.may_send() && cs.send_queue() == 0 && cs.state() == tcp::State::Established {
@@ -363,26 +518,48 @@ fn test_udp_dns_and_concurrency() {
 
     let (rss, hwm) = rss_kb();
     let max_pkt = c_dev.max_tx_len.max(p_dev.max_tx_len);
-    println!("CONCURRENCY: tcp_established={ok_tcp}/256 udp_echo={ok_udp}/100 dns_hits={dns_hits} idle_poll={idle_delay:?} max_pkt={max_pkt}");
-    println!("MEMORY (256 TCP + 100 UDP active): VmRSS={rss} KiB VmHWM={hwm} KiB");
+    println!("CONCURRENCY: tcp={ok_tcp}/256 udp={ok_udp}/100 dns_hits={dns_hits} idle_poll={idle_delay:?} max_pkt={max_pkt} VmRSS={rss} KiB VmHWM={hwm} KiB");
     assert_eq!(ok_tcp, 256);
     assert_eq!(ok_udp, 100);
     assert!(dns_hits >= 20);
 }
 
 fn main() {
-    // Warm / check baseline RSS
     let (r0, _) = rss_kb();
-    println!("RSS_START: {r0} KiB");
+    println!("STACK=smoltcp-0.12 CC=cubic BUF=256KiB RSS_START={r0} KiB");
 
     test_udp_dns_and_concurrency();
 
-    let total = 64 * 1024 * 1024;
-    for (mtu, v6) in [(1280, false), (1280, true), (1400, false)] {
-        let (mbs, max_pkt) = bench_tcp_throughput(mtu, total, v6);
-        let (rss, hwm) = rss_kb();
-        println!("TCP_64MB mtu={mtu} ipv6={v6}: {mbs:.1} MiB/s max_pkt={max_pkt} VmRSS={rss} KiB VmHWM={hwm} KiB");
+    let scenarios: &[(i64, u64, usize, usize)] = &[
+        // (rtt_ms, loss_bps, mtu, total_bytes)
+        (0, 0, 1280, 16 * 1024 * 1024),
+        (0, 0, 1400, 16 * 1024 * 1024),
+        (50, 0, 1280, 2 * 1024 * 1024),
+        (50, 100, 1280, 2 * 1024 * 1024),
+        (50, 300, 1280, 2 * 1024 * 1024),
+        (150, 100, 1280, 2 * 1024 * 1024),
+        (150, 300, 1280, 2 * 1024 * 1024),
+        (150, 300, 1400, 2 * 1024 * 1024),
+    ];
+
+    for &(rtt, loss_bps, mtu, total) in scenarios {
+        for dir in [Dir::Upload, Dir::Download] {
+            let r = bench_tcp(mtu, total, rtt, loss_bps, dir);
+            println!(
+                "TCP mtu={mtu} rtt={rtt}ms loss={:.1}% dir={} size={}MiB: {:.2} MiB/s ({:.2}s) max_pkt={} c2p={}/{} p2c={}/{}",
+                loss_bps as f64 / 100.0,
+                dir.label(),
+                total / (1024 * 1024),
+                r.mibs,
+                r.elapsed_s,
+                r.max_pkt,
+                r.c2p_drop,
+                r.c2p_sent,
+                r.p2c_drop,
+                r.p2c_sent,
+            );
+        }
     }
-    // Check idle poll delay with one established vs empty
-    let _ = Duration::from_millis(0);
+    let (rss, hwm) = rss_kb();
+    println!("RSS_END={rss} KiB VmHWM={hwm} KiB");
 }
