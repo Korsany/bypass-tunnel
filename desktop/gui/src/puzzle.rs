@@ -96,9 +96,21 @@ pub struct Board {
 
 impl Board {
     pub fn load(level: i32) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::time::{SystemTime, UNIX_EPOCH};
+        static COUNTER: AtomicU64 = AtomicU64::new(1);
+
         let lvl = level.max(1);
         let size = if lvl <= 3 { 4 } else if lvl <= 10 { 5 } else { 6 };
-        let mut rng = Rng((lvl as u64).wrapping_mul(7919).wrapping_add(1337));
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0x9E37_79B9_7F4A_7C15);
+        let ctr = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let seed = nanos
+            ^ (lvl as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+            ^ ctr.wrapping_mul(0x94D0_49BB_1331_11EB);
+        let mut rng = Rng(if seed == 0 { 1337 } else { seed });
         let path = build_path(size, &mut rng);
 
         let mut tiles = vec![0u8; size * size];

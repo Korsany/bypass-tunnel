@@ -1446,24 +1446,34 @@ impl UiState {
         self.draw_pill(r, x + 24.0 + bw2, y + 142.0, bw2, 36.0, "Донат", false, false, HitAction::OpenUrl("https://www.donationalerts.com/r/korsanys"));
         y += 208.0;
 
-        // Puzzle card (Трубы — clean non-wrapping buttons!)
+        // Puzzle card (Трубы)
         let sz = self.board.size;
-        let tile_s = ((w - 44.0 - (sz as f32 - 1.0) * 6.0) / sz as f32).min(60.0);
+        let tile_s = ((w - 56.0 - (sz as f32 - 1.0) * 6.0) / sz as f32).min(60.0);
         let grid_w = sz as f32 * tile_s + (sz as f32 - 1.0) * 6.0;
-        let card_h = 84.0 + grid_w + 18.0;
+        let card_h = 102.0 + grid_w + 18.0;
         r.rect(x, y, w, card_h, 18.0, C_CARD);
-        r.text("Трубы (Rust)", x + 16.0, y + 26.0, 15.0, true, C_TEXT);
+        r.text("Трубы", x + 16.0, y + 26.0, 15.0, true, C_TEXT);
         let meta = format!("Уровень {} · Баллы: {}{}", self.save.level, self.save.tokens, if self.board.solved { " · Решено!" } else { "" });
-        r.text_ellip(&meta, x + 16.0, y + 52.0, w - 180.0, 12.0, false, C_TEXT2);
+        r.text_ellip(&meta, x + 16.0, y + 50.0, w - 180.0, 12.0, false, C_TEXT2);
+        r.text_ellip("Нажимай на клетки — соедини вход слева с выходом справа", x + 16.0, y + 72.0, w - 32.0, 11.0, false, C_TEXT2);
         if self.board.solved {
-            self.draw_pill(r, x + w - 166.0, y + 34.0, 72.0, 30.0, "Заново", false, true, HitAction::PuzzleReset);
-            self.draw_pill(r, x + w - 88.0, y + 34.0, 72.0, 30.0, "Дальше", true, false, HitAction::PuzzleNext);
+            self.draw_pill(r, x + w - 166.0, y + 24.0, 72.0, 30.0, "Заново", false, true, HitAction::PuzzleReset);
+            self.draw_pill(r, x + w - 88.0, y + 24.0, 72.0, 30.0, "Дальше", true, false, HitAction::PuzzleNext);
         } else {
-            self.draw_pill(r, x + w - 88.0, y + 34.0, 72.0, 30.0, "Заново", false, true, HitAction::PuzzleReset);
+            self.draw_pill(r, x + w - 88.0, y + 24.0, 72.0, 30.0, "Заново", false, true, HitAction::PuzzleReset);
         }
 
         let gx0 = x + (w - grid_w) * 0.5;
-        let gy0 = y + 78.0;
+        let gy0 = y + 92.0;
+        // Entry arrow (left of top-left tile)
+        let in_y = gy0 + tile_s * 0.5;
+        r.triangle(gx0 - 12.0, in_y - 5.5, gx0 - 12.0, in_y + 5.5, gx0 - 3.0, in_y, C_OK);
+        // Exit arrow (right of bottom-right tile)
+        let out_x = gx0 + grid_w;
+        let out_y = gy0 + (sz - 1) as f32 * (tile_s + 6.0) + tile_s * 0.5;
+        let out_c = if self.board.solved { C_OK } else { C_LIGHT_MUTED };
+        r.triangle(out_x + 3.0, out_y - 5.5, out_x + 3.0, out_y + 5.5, out_x + 12.0, out_y, out_c);
+
         for row in 0..sz {
             for col in 0..sz {
                 let i = row * sz + col;
