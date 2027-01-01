@@ -1,0 +1,247 @@
+{
+  "names": [
+    {
+      "name": "simple-mixed-case",
+      "hex": "abcd01000001000000000000074368617447505403434f4d0000010001",
+      "offset": 12,
+      "want": "chatgpt.com",
+      "want_end": 25,
+      "want_err": ""
+    },
+    {
+      "name": "compressed-ptr",
+      "hex": "abcd81800001000200000000074368617447505403434f4d0000010001c00c000100010000012c00046812202fc00c000100010000002d0004ac409bd1",
+      "offset": 29,
+      "want": "chatgpt.com",
+      "want_end": 31,
+      "want_err": ""
+    },
+    {
+      "name": "ptr-chain-and-root",
+      "hex": "03616263000178c000",
+      "offset": 5,
+      "want": "x.abc",
+      "want_end": 9,
+      "want_err": ""
+    },
+    {
+      "name": "root-only",
+      "hex": "00",
+      "offset": 0,
+      "want": "",
+      "want_end": 1,
+      "want_err": ""
+    },
+    {
+      "name": "truncated-name",
+      "hex": "03616263",
+      "offset": 0,
+      "want": "",
+      "want_end": 0,
+      "want_err": "truncated DNS name"
+    },
+    {
+      "name": "truncated-label",
+      "hex": "056162",
+      "offset": 0,
+      "want": "",
+      "want_end": 0,
+      "want_err": "truncated DNS label"
+    },
+    {
+      "name": "truncated-ptr",
+      "hex": "c0",
+      "offset": 0,
+      "want": "",
+      "want_end": 0,
+      "want_err": "truncated DNS pointer"
+    },
+    {
+      "name": "ptr-loop-self",
+      "hex": "c000",
+      "offset": 0,
+      "want": "",
+      "want_end": 0,
+      "want_err": "DNS pointer loop"
+    },
+    {
+      "name": "off-past-end",
+      "hex": "00",
+      "offset": 5,
+      "want": "",
+      "want_end": 0,
+      "want_err": "truncated DNS name"
+    }
+  ],
+  "questions": [
+    {
+      "name": "normal-a",
+      "hex": "abcd01000001000000000000074368617447505403434f4d0000010001",
+      "want_name": "chatgpt.com",
+      "want_qtype": 1,
+      "want_qcls": 1,
+      "want_end": 29,
+      "want_err": ""
+    },
+    {
+      "name": "short-header",
+      "hex": "01020304",
+      "want_name": "",
+      "want_qtype": 0,
+      "want_qcls": 0,
+      "want_end": 0,
+      "want_err": "short DNS query"
+    },
+    {
+      "name": "short-question",
+      "hex": "abcd01000001000000000000074368617447505403434f4d000001",
+      "want_name": "",
+      "want_qtype": 0,
+      "want_qcls": 0,
+      "want_end": 0,
+      "want_err": "short DNS question"
+    },
+    {
+      "name": "bad-name",
+      "hex": "0000000000000000000000000561",
+      "want_name": "",
+      "want_qtype": 0,
+      "want_qcls": 0,
+      "want_end": 0,
+      "want_err": "truncated DNS label"
+    }
+  ],
+  "responses": [
+    {
+      "name": "multi-a",
+      "hex": "abcd81800001000200000000074368617447505403434f4d0000010001c00c000100010000012c00046812202fc00c000100010000002d0004ac409bd1",
+      "qtype": 1,
+      "want_rcode": 0,
+      "want_min_ttl": 45,
+      "want_cname_only": false,
+      "want_ipv4_answers": [
+        "104.18.32.47",
+        "172.64.155.209"
+      ],
+      "want_first_ipv4": "104.18.32.47"
+    },
+    {
+      "name": "zero-ttl-then-60",
+      "hex": "abcd81800001000200000000074368617447505403434f4d0000010001c00c0001000100000000000401020304c00c000100010000003c000405060708",
+      "qtype": 1,
+      "want_rcode": 0,
+      "want_min_ttl": 60,
+      "want_cname_only": false,
+      "want_ipv4_answers": [
+        "1.2.3.4",
+        "5.6.7.8"
+      ],
+      "want_first_ipv4": "1.2.3.4"
+    },
+    {
+      "name": "cname-only-a",
+      "hex": "abcd81800001000100000000074368617447505403434f4d0000010001c00c000500010000005a00050363646e00",
+      "qtype": 1,
+      "want_rcode": 0,
+      "want_min_ttl": 90,
+      "want_cname_only": true,
+      "want_ipv4_answers": [],
+      "want_first_ipv4": ""
+    },
+    {
+      "name": "cname-only-aaaa",
+      "hex": "abcd81800001000100000000074368617447505403434f4d0000010001c00c000500010000005a00050363646e00",
+      "qtype": 28,
+      "want_rcode": 0,
+      "want_min_ttl": 90,
+      "want_cname_only": true,
+      "want_ipv4_answers": [],
+      "want_first_ipv4": ""
+    },
+    {
+      "name": "cname-only-txt",
+      "hex": "abcd81800001000100000000074368617447505403434f4d0000010001c00c000500010000005a00050363646e00",
+      "qtype": 16,
+      "want_rcode": 0,
+      "want_min_ttl": 90,
+      "want_cname_only": false,
+      "want_ipv4_answers": [],
+      "want_first_ipv4": ""
+    },
+    {
+      "name": "cname-with-a",
+      "hex": "abcd81800001000200000000074368617447505403434f4d0000010001c00c000500010000005a00050363646e00c00c000100010000001e000409090909",
+      "qtype": 1,
+      "want_rcode": 0,
+      "want_min_ttl": 30,
+      "want_cname_only": false,
+      "want_ipv4_answers": [
+        "9.9.9.9"
+      ],
+      "want_first_ipv4": "9.9.9.9"
+    },
+    {
+      "name": "aaaa-answer",
+      "hex": "010281800001000100000000076578616d706c6503636f6d00001c0001c00c001c000100000078001000000000000000000000000000000000",
+      "qtype": 28,
+      "want_rcode": 0,
+      "want_min_ttl": 120,
+      "want_cname_only": false,
+      "want_ipv4_answers": [],
+      "want_first_ipv4": ""
+    },
+    {
+      "name": "nxdomain",
+      "hex": "abcd81830001000000000000074368617447505403434f4d0000010001",
+      "qtype": 1,
+      "want_rcode": 3,
+      "want_min_ttl": 0,
+      "want_cname_only": false,
+      "want_ipv4_answers": [],
+      "want_first_ipv4": ""
+    },
+    {
+      "name": "truncated-a-len",
+      "hex": "abcd81800001000100000000074368617447505403434f4d0000010001c00c000100010000000a00020102",
+      "qtype": 1,
+      "want_rcode": 0,
+      "want_min_ttl": 10,
+      "want_cname_only": false,
+      "want_ipv4_answers": [],
+      "want_first_ipv4": ""
+    },
+    {
+      "name": "short-resp",
+      "hex": "0102",
+      "qtype": 1,
+      "want_rcode": -1,
+      "want_min_ttl": 0,
+      "want_cname_only": false,
+      "want_ipv4_answers": [],
+      "want_first_ipv4": ""
+    }
+  ],
+  "replies": [
+    {
+      "name": "normal",
+      "query_hex": "abcd01000001000000000000074368617447505403434f4d0000010001",
+      "qend": 29,
+      "want_servfail": "abcd80820001000000000000074368617447505403434f4d0000010001",
+      "want_empty": "abcd80800001000000000000074368617447505403434f4d0000010001"
+    },
+    {
+      "name": "short",
+      "query_hex": "010203",
+      "qend": 3,
+      "want_servfail": "",
+      "want_empty": ""
+    },
+    {
+      "name": "qend-past-len",
+      "query_hex": "abcd01000001000000000000074368617447505403434f4d0000010001",
+      "qend": 34,
+      "want_servfail": "abcd80820001000000000000074368617447505403434f4d0000010001",
+      "want_empty": ""
+    }
+  ]
+}
