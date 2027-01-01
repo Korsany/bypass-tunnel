@@ -1100,20 +1100,15 @@ public class MainActivity extends Activity {
 
         int left = Math.max(0, dp(xDp));
         int width = Math.max(dp(120), Math.min(dp(wDp), maxScreenW - left));
-        int height = multi ? Math.max(dp(88), dp(hDp)) : Math.max(dp(36), dp(hDp));
-        int top = Math.max(dp(8), dp(yDp));
-        // If field sits near the bottom half where the keyboard opens, float it into the upper half.
-        int kbSafeBottom = Math.round(maxScreenH * 0.54f);
-        if (!"__apps_search".equals(key) && top + height > kbSafeBottom) {
-            top = Math.max(dp(48), kbSafeBottom - height - dp(12));
-        }
+        int height = Math.max(dp(34), dp(hDp));
+        int top = Math.max(dp(8), Math.min(dp(yDp), maxScreenH - height - dp(8)));
 
         android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(width, height);
         lp.leftMargin = left;
         lp.topMargin = top;
         inlineEdit.setLayoutParams(lp);
-        inlineEdit.setPadding(dp(12), multi ? dp(10) : dp(6), dp(12), multi ? dp(10) : dp(6));
-        inlineEdit.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, multi ? 13.0f : 13.5f);
+        inlineEdit.setPadding(dp(12), multi ? dp(8) : dp(6), dp(12), multi ? dp(8) : dp(6));
+        inlineEdit.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, multi ? 12.5f : 13.5f);
         inlineEdit.setHint(hint);
 
         if (multi) {

@@ -197,6 +197,7 @@ pub struct UiState {
     max_scroll: f32,
     modal_scroll: f32,
     modal_max_scroll: f32,
+    view_h: f32,
 
     touch_down: Option<(f32, f32, bool)>, // (x, y, in_modal)
     touch_last_y: f32,
@@ -252,6 +253,7 @@ impl UiState {
             max_scroll: 0.0,
             modal_scroll: 0.0,
             modal_max_scroll: 0.0,
+            view_h: 800.0,
             touch_down: None,
             touch_last_y: 0.0,
             dragging: false,
@@ -515,6 +517,14 @@ impl UiState {
             HitAction::EditField { key, title, multiline } => {
                 let val = self.get_field(&key);
                 self.active_inline_key = key.clone();
+                let mut fy = rect[1];
+                let fh = rect[3];
+                let kb_safe_bottom = (self.view_h * 0.50).max(220.0);
+                if fy + fh > kb_safe_bottom {
+                    let shift = fy + fh - kb_safe_bottom + 12.0;
+                    self.scroll += shift;
+                    fy -= shift;
+                }
                 self.emit(json!({
                     "cmd": "inline_edit",
                     "key": key,
@@ -522,9 +532,9 @@ impl UiState {
                     "value": val,
                     "multiline": multiline,
                     "x": rect[0],
-                    "y": rect[1],
+                    "y": fy,
                     "w": rect[2],
-                    "h": rect[3],
+                    "h": fh,
                 }));
             }
             HitAction::OpenApps(target) => {
@@ -820,8 +830,14 @@ impl UiState {
             Page::More => y = self.draw_more(r, pad, cw, y),
         }
         let content_h = (y - start_y) + 20.0;
+        let kb_pad = if !self.active_inline_key.is_empty() && self.active_inline_key != "__apps_search" {
+            (h * 0.50).max(280.0)
+        } else {
+            0.0
+        };
         let view_h = (h - top_h - nav_h).max(1.0);
-        self.max_scroll = (content_h - view_h).max(0.0);
+        self.view_h = h;
+        self.max_scroll = (content_h + kb_pad - view_h).max(0.0);
         if self.scroll > self.max_scroll {
             self.scroll = self.max_scroll;
         }
@@ -1296,7 +1312,7 @@ impl UiState {
             y = self.draw_mono_card(r, x, w, y, "Спидтест", &self.speed_out);
         }
 
-        r.rect(x, y, w, 96.0, 16.0, C_CARD);
+        r.rect(x, y, w, 120.0, 16.0, C_CARD);
         r.text("Внешний SOCKS5", x + 16.0, y + 24.0, 14.0, true, C_TEXT);
         let mut cx = x + 16.0;
         for (id, lbl) in [("off", "Выкл"), ("ai", "Только ИИ"), ("awg", "Вместо AWG")] {
@@ -1304,10 +1320,17 @@ impl UiState {
             self.draw_chip(r, cx, y + 36.0, cw, 28.0, lbl, s.ext_socks_mode == id, HitAction::SetExt(id));
             cx += cw + 6.0;
         }
-        let addr_lbl = if s.ext_socks_addr.is_empty() { "Задать адрес…" } else { &s.ext_socks_addr };
-        r.text_ellip(addr_lbl, x + 16.0, y + 83.0, w - 32.0, 12.0, false, C_TEXT2);
-        self.add_hit(x + 16.0, y + 66.0, w - 32.0, 26.0, false, false, HitAction::EditField { key: "ext_socks_addr".into(), title: "Внешний SOCKS5".into(), multiline: false });
-        y += 106.0;
+        let active_ext = self.active_inline_key == "ext_socks_addr";
+        let bx = x + 12.0;
+        let by = y + 74.0;
+        let bw = w - 24.0;
+        r.rect_bordered(bx, by, bw, 36.0, 11.0, C_ELEV, 1.0, if active_ext { Color::hex(0x5A5A5A) } else { C_DIV });
+        if !active_ext {
+            let addr_lbl = if s.ext_socks_addr.is_empty() { "Задать адрес…" } else { &s.ext_socks_addr };
+            r.text_ellip(addr_lbl, bx + 12.0, by + 22.5, bw - 24.0, 13.0, false, if s.ext_socks_addr.is_empty() { C_MUTED } else { C_TEXT });
+        }
+        self.add_hit(bx, by, bw, 36.0, false, false, HitAction::EditField { key: "ext_socks_addr".into(), title: "Внешний SOCKS5".into(), multiline: false });
+        y += 130.0;
         y
     }
 
@@ -1792,7 +1815,7 @@ impl UiState {
     #[allow(clippy::too_many_arguments)]
     fn draw_field_card(&mut self, r: &mut Renderer, x: f32, w: f32, y: f32, title: &str, val: &str, key: &str, multiline: bool) -> f32 {
         let active = self.active_inline_key == key;
-        let box_h = if multiline { 42.0 } else { 36.0 };
+        let box_h = if multiline { 66.0 } else { 36.0 };
         let card_h = 36.0 + box_h + 10.0;
         r.rect(x, y, w, card_h, 16.0, C_CARD);
         r.text(title, x + 16.0, y + 22.0, 12.0, false, C_TEXT2);
