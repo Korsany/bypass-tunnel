@@ -118,6 +118,7 @@ enum HitAction {
     DpiGenStop,
     DpiGenApplyBest,
     DpiGenSaveBest,
+    DpiToggleGenAdvanced,
     DpiOpenBlock(String),
     DpiNewBlock,
     DpiToggleBlock(String),
@@ -216,6 +217,7 @@ pub struct UiState {
     pub dpi_gen_best_cmd: String,
     pub dpi_gen_best_pct: u64,
     pub dpi_gen_log: String,
+    pub dpi_gen_advanced_open: bool,
 
     pub awg_out: String,
     pub speed_out: String,
@@ -250,7 +252,19 @@ impl UiState {
     pub fn new(store: AppStore, data_dir: &str) -> Self {
         let save = puzzle::load_save();
         let board = Board::load(save.level);
-        Self {
+        #[cfg(feature = "rustcore")]
+        let dpi_presets = bypass_core::dpi::DEFAULT_PRESETS
+            .iter()
+            .map(|p| BuiltinPreset {
+                id: p.id.to_string(),
+                title: p.title.to_string(),
+                description: p.description.to_string(),
+                args: p.args.to_string(),
+            })
+            .collect();
+        #[cfg(not(feature = "rustcore"))]
+        let dpi_presets = Vec::new();
+        let mut s = Self {
             store,
             vpn: VpnInfo::default(),
             page: Page::Home,
@@ -272,7 +286,7 @@ impl UiState {
             warp_msg: String::new(),
             probe_text: String::new(),
             ai_out: String::new(),
-            dpi_presets: Vec::new(),
+            dpi_presets,
             dpi_editing_strategy_id: String::new(),
             dpi_editing_block_id: String::new(),
             dpi_new_domain_input: String::new(),
@@ -285,6 +299,7 @@ impl UiState {
             dpi_gen_best_cmd: String::new(),
             dpi_gen_best_pct: 0,
             dpi_gen_log: String::new(),
+            dpi_gen_advanced_open: false,
             awg_out: String::new(),
             speed_out: String::new(),
             traffic_out: String::new(),
@@ -307,7 +322,9 @@ impl UiState {
             hits: Vec::new(),
             dirty: true,
             actions: VecDeque::new(),
-        }
+        };
+        s.reconcile_dpi_strategy();
+        s
     }
 
     pub fn push_toast(&mut self, msg: impl Into<String>) {
@@ -820,6 +837,10 @@ impl UiState {
                     self.scroll = 0.0;
                     self.push_toast("Сохранено в «Мои стратегии»");
                 }
+            }
+            HitAction::DpiToggleGenAdvanced => {
+                self.close_inline_edit();
+                self.dpi_gen_advanced_open = !self.dpi_gen_advanced_open;
             }
             HitAction::DpiOpenBlock(id) => {
                 self.close_inline_edit();
@@ -1780,7 +1801,7 @@ impl UiState {
         r.rect(x, y, w, 66.0, 16.0, C_CARD);
         r.text_ellip(title, x + 16.0, y + 27.0, w - 56.0, 14.5, true, C_TEXT);
         r.text_ellip(sub, x + 16.0, y + 47.0, w - 56.0, 11.5, false, C_TEXT2);
-        r.text_centered("›", x + w - 24.0, y + 39.0, 20.0, true, C_TEXT2);
+        r.icon_chevron_right(x + w - 24.0, y + 33.0, C_TEXT2);
         self.add_hit(x, y, w, 66.0, false, false, act);
         y + 74.0
     }
@@ -1995,21 +2016,6 @@ impl UiState {
 
         y = self.draw_dpi_target_list(r, x, w, y);
 
-        y = self.draw_field_card(r, x, w, y, "Fake SNI", &g.sni, "dpi_gen_sni", false);
-        y = self.draw_field_card(r, x, w, y, "Таймаут проверки (мс)", &g.timeout_ms.to_string(), "dpi_gen_timeout", false);
-        y = self.draw_field_card(r, x, w, y, "Макс. число проверок", &g.max_checks.to_string(), "dpi_gen_max", false);
-        y = self.draw_switch_card(r, x, w, y, "Стоп при 100%", "Завершить перебор сразу после рабочей стратегии", "dpi_gen_stop_on_100", g.stop_on_100);
-
-        r.rect(x, y, w, 34.0, 12.0, C_SURFACE);
-        r.text("Методы перебора", x + 6.0, y + 22.0, 13.0, true, C_TEXT2);
-        y += 34.0;
-        y = self.draw_switch_card(r, x, w, y, "Fake / TTL", "Фейковые пакеты (-f / -t)", "dpi_gen_use_fake", g.use_fake);
-        y = self.draw_switch_card(r, x, w, y, "Split", "Дробление TCP-потока (-s)", "dpi_gen_use_split", g.use_split);
-        y = self.draw_switch_card(r, x, w, y, "Disorder", "Обратный порядок сегментов (-d / -q)", "dpi_gen_use_disorder", g.use_disorder);
-        y = self.draw_switch_card(r, x, w, y, "OOB", "Out-Of-Band байты (-o / -q)", "dpi_gen_use_oob", g.use_oob);
-        y = self.draw_switch_card(r, x, w, y, "TLSRec", "Разрез TLS record (-r)", "dpi_gen_use_tlsrec", g.use_tlsrec);
-        y = self.draw_switch_card(r, x, w, y, "Цепочки (-A)", "Авто-переключение стратегий при сбое", "dpi_gen_use_chains", g.use_chains);
-
         let has_best = !self.dpi_gen_best_cmd.is_empty();
         let card_h = if has_best { 126.0 } else { 84.0 };
         r.rect(x, y, w, card_h, 16.0, C_CARD);
@@ -2028,6 +2034,40 @@ impl UiState {
 
         if !self.dpi_gen_log.is_empty() {
             y = self.draw_mono_card(r, x, w, y, "Результаты перебора", &self.dpi_gen_log);
+        }
+
+        // Collapsible advanced settings accordion
+        let active_methods = [g.use_fake, g.use_split, g.use_disorder, g.use_oob, g.use_tlsrec, g.use_chains]
+            .iter()
+            .filter(|&&b| b)
+            .count();
+        let adv_sub = format!("SNI: {} · {} мс · методов: {active_methods}/6", g.sni, g.timeout_ms);
+        r.rect(x, y, w, 62.0, 16.0, C_CARD);
+        r.text_ellip("Доп. параметры", x + 16.0, y + 26.0, w - 56.0, 14.5, true, C_TEXT);
+        r.text_ellip(&adv_sub, x + 16.0, y + 45.0, w - 56.0, 11.5, false, C_TEXT2);
+        if self.dpi_gen_advanced_open {
+            r.icon_chevron_up(x + w - 24.0, y + 31.0, C_TEXT2);
+        } else {
+            r.icon_chevron_down(x + w - 24.0, y + 31.0, C_TEXT2);
+        }
+        self.add_hit(x, y, w, 62.0, false, false, HitAction::DpiToggleGenAdvanced);
+        y += 70.0;
+
+        if self.dpi_gen_advanced_open {
+            y = self.draw_field_card(r, x, w, y, "Fake SNI", &g.sni, "dpi_gen_sni", false);
+            y = self.draw_field_card(r, x, w, y, "Таймаут проверки (мс)", &g.timeout_ms.to_string(), "dpi_gen_timeout", false);
+            y = self.draw_field_card(r, x, w, y, "Макс. число проверок", &g.max_checks.to_string(), "dpi_gen_max", false);
+            y = self.draw_switch_card(r, x, w, y, "Стоп при 100%", "Завершить после рабочей стратегии", "dpi_gen_stop_on_100", g.stop_on_100);
+
+            r.rect(x, y, w, 30.0, 10.0, C_SURFACE);
+            r.text("Методы перебора", x + 6.0, y + 20.0, 12.5, true, C_TEXT2);
+            y += 30.0;
+            y = self.draw_switch_card(r, x, w, y, "Fake / TTL", "Фейковые пакеты (-f / -t)", "dpi_gen_use_fake", g.use_fake);
+            y = self.draw_switch_card(r, x, w, y, "Split", "Дробление TCP-потока (-s)", "dpi_gen_use_split", g.use_split);
+            y = self.draw_switch_card(r, x, w, y, "Disorder", "Обратный порядок сегментов (-d / -q)", "dpi_gen_use_disorder", g.use_disorder);
+            y = self.draw_switch_card(r, x, w, y, "OOB", "Out-Of-Band байты (-o / -q)", "dpi_gen_use_oob", g.use_oob);
+            y = self.draw_switch_card(r, x, w, y, "TLSRec", "Разрез TLS record (-r)", "dpi_gen_use_tlsrec", g.use_tlsrec);
+            y = self.draw_switch_card(r, x, w, y, "Цепочки (-A)", "Авто-переключение стратегий при сбое", "dpi_gen_use_chains", g.use_chains);
         }
         y
     }

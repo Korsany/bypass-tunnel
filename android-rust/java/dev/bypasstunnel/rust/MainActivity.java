@@ -135,9 +135,6 @@ public class MainActivity extends Activity {
 
         RustCore.nativeInit(getFilesDir().getAbsolutePath());
         RustVpnService.ensureBaseProfiles(this);
-        bg.execute(() -> {
-            try { pushEvent("dpi_presets", Core.dpiPresetsJSON()); } catch (Throwable ignored) {}
-        });
 
         if (Build.VERSION.SDK_INT >= 33) {
             try {
@@ -234,6 +231,9 @@ public class MainActivity extends Activity {
             android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
 
         setContentView(rootLayout);
+        bg.execute(() -> {
+            try { pushEvent("dpi_presets", Core.dpiPresetsJSON()); } catch (Throwable ignored) {}
+        });
     }
 
     private void drainActions() {

@@ -936,4 +936,14 @@ impl Renderer {
         self.line(cx - 2.5, cy - 5.0, cx + 2.5, cy, 1.8, c);
         self.line(cx + 2.5, cy, cx - 2.5, cy + 5.0, 1.8, c);
     }
+
+    pub fn icon_chevron_down(&self, cx: f32, cy: f32, c: Color) {
+        self.line(cx - 5.0, cy - 2.2, cx, cy + 2.8, 1.8, c);
+        self.line(cx, cy + 2.8, cx + 5.0, cy - 2.2, 1.8, c);
+    }
+
+    pub fn icon_chevron_up(&self, cx: f32, cy: f32, c: Color) {
+        self.line(cx - 5.0, cy + 2.2, cx, cy - 2.8, 1.8, c);
+        self.line(cx, cy - 2.8, cx + 5.0, cy + 2.2, 1.8, c);
+    }
 }
