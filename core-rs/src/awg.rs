@@ -9,7 +9,7 @@ use awgtun::noise::{Tunn, TunnResult};
 use awgtun::x25519::{PublicKey, StaticSecret};
 use base64::Engine;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -75,6 +75,19 @@ pub fn build_amnezia2_config(iface: &Interface) -> Result<Amnezia2Config, String
 
 pub type InboundIpCallback = Arc<dyn Fn(Vec<u8>) + Send + Sync>;
 
+/// Collects queued pre-handshake packets (I1..I5 + junk) BEFORE `primary`, so TSPU sees
+/// the obfuscation prefix first, matching `amneziawg-go`.
+fn drain_pre_then_primary(t: &mut Tunn, out: &mut [u8], primary: Option<Vec<u8>>) -> Vec<Vec<u8>> {
+    let mut pkts = Vec::new();
+    while let TunnResult::WriteToNetwork(d) = t.decapsulate(None, &[], out) {
+        pkts.push(d.to_vec());
+    }
+    if let Some(p) = primary {
+        pkts.push(p);
+    }
+    pkts
+}
+
 pub struct AwgTunnel {
     profile: String,
     mtu: u16,
@@ -83,6 +96,9 @@ pub struct AwgTunnel {
     keepalive_paused: Arc<(Mutex<bool>, Condvar)>,
     tunn: Arc<Mutex<Tunn>>,
     udp: UdpSocket,
+    udp_tx: Arc<AtomicU64>,
+    udp_rx: Arc<AtomicU64>,
+    last_err: Arc<Mutex<String>>,
     threads: Mutex<Vec<JoinHandle<()>>>,
 }
 
@@ -143,38 +159,47 @@ impl AwgTunnel {
         let running = Arc::new(AtomicBool::new(true));
         let keepalive_paused = Arc::new((Mutex::new(false), Condvar::new()));
         let tunn = Arc::new(Mutex::new(tunn));
+        let udp_tx = Arc::new(AtomicU64::new(0));
+        let udp_rx = Arc::new(AtomicU64::new(0));
+        let last_err = Arc::new(Mutex::new(String::new()));
 
         let rx_sock = udp.try_clone().map_err(|e| format!("udp clone: {e}"))?;
         let rx_run = running.clone();
         let rx_tunn = tunn.clone();
+        let rx_cnt = udp_rx.clone();
+        let tx_cnt_rx = udp_tx.clone();
+        let rx_err = last_err.clone();
         let rx_thread = thread::spawn(move || {
             let mut in_buf = vec![0u8; 65535];
             let mut out_buf = vec![0u8; 65535];
             while rx_run.load(Ordering::Acquire) {
                 match rx_sock.recv(&mut in_buf) {
                     Ok(n) if n > 0 => {
+                        rx_cnt.fetch_add(1, Ordering::Relaxed);
                         let mut to_send = Vec::new();
                         let mut inbound_ip = None;
                         {
                             let mut t = rx_tunn.lock().unwrap_or_else(|e| e.into_inner());
                             match t.decapsulate(None, &in_buf[..n], &mut out_buf) {
                                 TunnResult::WriteToNetwork(d) => {
-                                    to_send.push(d.to_vec());
-                                    while let TunnResult::WriteToNetwork(d2) =
-                                        t.decapsulate(None, &[], &mut out_buf)
-                                    {
-                                        to_send.push(d2.to_vec());
-                                    }
+                                    let p = d.to_vec();
+                                    to_send = drain_pre_then_primary(&mut t, &mut out_buf, Some(p));
                                 }
                                 TunnResult::WriteToTunnelV4(d, _)
                                 | TunnResult::WriteToTunnelV6(d, _) => {
                                     inbound_ip = Some(d.to_vec());
                                 }
+                                TunnResult::Err(e) => {
+                                    *rx_err.lock().unwrap_or_else(|e| e.into_inner()) = format!("decap:{e:?}");
+                                }
                                 _ => {}
                             }
                         }
                         for pkt in to_send {
-                            let _ = rx_sock.send(&pkt);
+                            match rx_sock.send(&pkt) {
+                                Ok(_) => { tx_cnt_rx.fetch_add(1, Ordering::Relaxed); }
+                                Err(e) => { *rx_err.lock().unwrap_or_else(|e| e.into_inner()) = format!("rtx:{e}"); }
+                            }
                         }
                         if let Some(ip_pkt) = inbound_ip {
                             on_inbound(ip_pkt);
@@ -183,11 +208,15 @@ impl AwgTunnel {
                     Ok(_) => {}
                     Err(e)
                         if e.kind() == std::io::ErrorKind::WouldBlock
-                            || e.kind() == std::io::ErrorKind::TimedOut =>
+                            || e.kind() == std::io::ErrorKind::TimedOut
+                            || e.kind() == std::io::ErrorKind::Interrupted =>
                     {
                         continue;
                     }
-                    Err(_) => break,
+                    Err(e) => {
+                        *rx_err.lock().unwrap_or_else(|e| e.into_inner()) = format!("recv:{e}");
+                        break;
+                    }
                 }
             }
         });
@@ -196,8 +225,10 @@ impl AwgTunnel {
         let tm_run = running.clone();
         let tm_paused = keepalive_paused.clone();
         let tm_tunn = tunn.clone();
+        let tm_tx = udp_tx.clone();
+        let tm_err = last_err.clone();
         let timer_thread = thread::spawn(move || {
-            let mut out_buf = vec![0u8; 2048];
+            let mut out_buf = vec![0u8; 4096];
             let (lock, cv) = &*tm_paused;
             while tm_run.load(Ordering::Acquire) {
                 let mut paused = lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -213,19 +244,19 @@ impl AwgTunnel {
                 if !tm_run.load(Ordering::Acquire) {
                     break;
                 }
-                let mut to_send = Vec::new();
-                {
+                let to_send = {
                     let mut t = tm_tunn.lock().unwrap_or_else(|e| e.into_inner());
-                    if let TunnResult::WriteToNetwork(d) = t.update_timers(&mut out_buf) {
-                        to_send.push(d.to_vec());
-                    }
-                    while let TunnResult::WriteToNetwork(d) = t.decapsulate(None, &[], &mut out_buf)
-                    {
-                        to_send.push(d.to_vec());
-                    }
-                }
+                    let primary = match t.update_timers(&mut out_buf) {
+                        TunnResult::WriteToNetwork(d) => Some(d.to_vec()),
+                        _ => None,
+                    };
+                    drain_pre_then_primary(&mut t, &mut out_buf, primary)
+                };
                 for pkt in to_send {
-                    let _ = tm_sock.send(&pkt);
+                    match tm_sock.send(&pkt) {
+                        Ok(_) => { tm_tx.fetch_add(1, Ordering::Relaxed); }
+                        Err(e) => { *tm_err.lock().unwrap_or_else(|e| e.into_inner()) = format!("ttx:{e}"); }
+                    }
                 }
             }
         });
@@ -238,6 +269,9 @@ impl AwgTunnel {
             keepalive_paused,
             tunn,
             udp,
+            udp_tx,
+            udp_rx,
+            last_err,
             threads: Mutex::new(vec![rx_thread, timer_thread]),
         }))
     }
@@ -272,20 +306,34 @@ impl AwgTunnel {
         self.running.load(Ordering::Acquire)
     }
 
-    pub fn initiate_handshake(&self) -> Result<(), String> {
-        let mut out = vec![0u8; 2048];
-        let mut pkts = Vec::new();
-        {
-            let mut t = self.tunn.lock().unwrap_or_else(|e| e.into_inner());
-            if let TunnResult::WriteToNetwork(d) = t.format_handshake_initiation(&mut out, true) {
-                pkts.push(d.to_vec());
-            }
-            while let TunnResult::WriteToNetwork(d) = t.decapsulate(None, &[], &mut out) {
-                pkts.push(d.to_vec());
-            }
+    pub fn diag(&self) -> String {
+        let tx = self.udp_tx.load(Ordering::Relaxed);
+        let rx = self.udp_rx.load(Ordering::Relaxed);
+        let err = self.last_err.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if err.is_empty() {
+            format!("tx={tx} rx={rx}")
+        } else {
+            format!("tx={tx} rx={rx} {err}")
         }
+    }
+
+    pub fn initiate_handshake(&self, force: bool) -> Result<(), String> {
+        let mut out = vec![0u8; 4096];
+        let pkts = {
+            let mut t = self.tunn.lock().unwrap_or_else(|e| e.into_inner());
+            let primary = match t.format_handshake_initiation(&mut out, force) {
+                TunnResult::WriteToNetwork(d) => Some(d.to_vec()),
+                TunnResult::Err(e) => return Err(format!("awg hs init: {e:?}")),
+                _ => None,
+            };
+            drain_pre_then_primary(&mut t, &mut out, primary)
+        };
         for p in pkts {
-            self.udp.send(&p).map_err(|e| format!("awg hs send: {e}"))?;
+            self.udp.send(&p).map_err(|e| {
+                *self.last_err.lock().unwrap_or_else(|e| e.into_inner()) = format!("hssend:{e}");
+                format!("awg hs send: {e}")
+            })?;
+            self.udp_tx.fetch_add(1, Ordering::Relaxed);
         }
         Ok(())
     }
@@ -294,21 +342,19 @@ impl AwgTunnel {
         if !self.is_running() {
             return Err("AWG tunnel is stopped".into());
         }
-        let mut out = vec![0u8; ip_packet.len() + 512];
-        let mut pkts = Vec::new();
-        {
+        let mut out = vec![0u8; (ip_packet.len() + 1024).max(4096)];
+        let pkts = {
             let mut t = self.tunn.lock().unwrap_or_else(|e| e.into_inner());
-            match t.encapsulate(ip_packet, &mut out) {
-                TunnResult::WriteToNetwork(d) => pkts.push(d.to_vec()),
+            let primary = match t.encapsulate(ip_packet, &mut out) {
+                TunnResult::WriteToNetwork(d) => Some(d.to_vec()),
                 TunnResult::Err(e) => return Err(format!("awg encapsulate: {e:?}")),
-                _ => {}
-            }
-            while let TunnResult::WriteToNetwork(d) = t.decapsulate(None, &[], &mut out) {
-                pkts.push(d.to_vec());
-            }
-        }
+                _ => None,
+            };
+            drain_pre_then_primary(&mut t, &mut out, primary)
+        };
         for p in pkts {
             self.udp.send(&p).map_err(|e| format!("awg send: {e}"))?;
+            self.udp_tx.fetch_add(1, Ordering::Relaxed);
         }
         Ok(())
     }

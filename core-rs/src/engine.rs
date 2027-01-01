@@ -297,7 +297,7 @@ pub fn start_awg_netstack(name: &str, config_text: &str, resolved_endpoint: &str
         }
     });
     let tunnel = AwgTunnel::start(&cfg, endpoint, protect, on_inbound)?;
-    let _ = tunnel.initiate_handshake();
+    tunnel.initiate_handshake(false)?;
 
     let old = {
         let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
@@ -493,7 +493,7 @@ pub fn check_awg_health(timeout_ms: i64) -> Result<(), String> {
         .ok_or("AWG tunnel not running")?;
     let timeout = Duration::from_millis(timeout_ms.max(1000) as u64);
     if awg.last_handshake_age_sec() < 0 {
-        let _ = awg.initiate_handshake();
+        let _ = awg.initiate_handshake(false);
     }
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
@@ -505,21 +505,22 @@ pub fn check_awg_health(timeout_ms: i64) -> Result<(), String> {
                 awg.profile(),
                 "",
                 "awg",
-                &format!("handshake-ok age={age}s"),
+                &format!("handshake-ok age={age}s {}", awg.diag()),
             );
             return Ok(());
         }
         thread::sleep(Duration::from_millis(120));
     }
+    let diag = awg.diag();
     state().lock().unwrap_or_else(|e| e.into_inner()).logger.add(
         "sys",
         "core",
         awg.profile(),
         "",
         "err",
-        "handshake-timeout",
+        &format!("handshake-timeout {diag}"),
     );
-    Err("no AWG handshake".into())
+    Err(format!("no AWG handshake ({diag})"))
 }
 
 pub fn set_ai_config(plain_first: bool, preferred_provider_id: &str) {
