@@ -459,11 +459,8 @@ public class RustVpnService extends VpnService {
 
     private void setStage(int myGen, String msg) {
         android.util.Log.i("BypassRust", msg);
-        synchronized (sStateLock) {
-            if (myGen != sGen.get()) return;
-            sError = msg;
-        }
-        notifyState();
+        if (myGen != sGen.get() || !sDesiredOn) return;
+        updateNotif(msg);
     }
 
     private void runConnect(int myGen, int attempt) {
