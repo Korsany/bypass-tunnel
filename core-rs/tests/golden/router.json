@@ -1,0 +1,4954 @@
+{
+  "default_smart": {
+    "mode": "smart",
+    "default_action": "awg",
+    "filter_mode": "blacklist",
+    "ai": {
+      "apps": [
+        "com.openai.chatgpt",
+        "com.anthropic.claude",
+        "com.google.android.apps.bard",
+        "ai.perplexity.app.android",
+        "ai.x.grok"
+      ],
+      "domains": [
+        "openai.com",
+        "chatgpt.com",
+        "oaistatic.com",
+        "oaiusercontent.com",
+        "oaistatsig.com",
+        "chatgpt.livekit.cloud",
+        "cdn.openaimerge.com",
+        "claude.ai",
+        "anthropic.com",
+        "claudeusercontent.com",
+        "claude.site",
+        "platform.claude.com",
+        "gemini.google.com",
+        "bard.google.com",
+        "gemini.google",
+        "gemini.gstatic.com",
+        "geminiweb-pa.clients6.google.com",
+        "aistudio.google.com",
+        "ai.studio",
+        "generativelanguage.googleapis.com",
+        "ai.google.dev",
+        "makersuite.google.com",
+        "alkalimakersuite-pa.clients6.google.com",
+        "aisandbox-pa.googleapis.com",
+        "aisandbox-pa-webchannel.clients6.google.com",
+        "waa-pa.clients6.google.com",
+        "notebook.google.com",
+        "notebook.google",
+        "notebooklm.google.com",
+        "notebooklm.google",
+        "notebooklm-pa.googleapis.com",
+        "flow.google.com",
+        "jules.google.com",
+        "labs.google",
+        "flowmusic.app",
+        "flowmusic.google",
+        "producer.ai",
+        "robinfrontend-pa.googleapis.com",
+        "proactivebackend-pa.googleapis.com",
+        "geller-pa.googleapis.com",
+        "perplexity.ai",
+        "x.ai",
+        "grok.com",
+        "z.ai",
+        "kimi.com",
+        "copilot.microsoft.com",
+        "openrouter.ai",
+        "huggingface.co",
+        "hf.co",
+        "antigravity.google",
+        "antigravity-unleash.goog",
+        "cloudcode-pa.googleapis.com",
+        "daily-cloudcode-pa.googleapis.com",
+        "aicode.googleapis.com",
+        "businessaicode.googleapis.com",
+        "feedback-pa.googleapis.com",
+        "firebaselogging-pa.googleapis.com",
+        "githubcopilot.com",
+        "cursor.com",
+        "cursor.sh",
+        "cursorapi.com",
+        "opencode.ai",
+        "windsurf.com",
+        "codeium.com",
+        "v0.dev"
+      ]
+    },
+    "blacklist": {
+      "apps": null,
+      "domains": [
+        "*.ru",
+        "*.su",
+        "*.рф",
+        "donationalerts.com"
+      ]
+    },
+    "whitelist": {
+      "apps": null,
+      "domains": null
+    },
+    "services": [
+      {
+        "id": "youtube",
+        "title": "YouTube",
+        "enabled": true,
+        "action": "awg",
+        "domains": [
+          "youtube.com",
+          "youtu.be",
+          "ytimg.com",
+          "googlevideo.com",
+          "youtubei.googleapis.com",
+          "youtube.googleapis.com",
+          "youtube-nocookie.com",
+          "ggpht.com"
+        ],
+        "cidrs": null,
+        "apps": [
+          "com.google.android.youtube",
+          "app.revanced.android.youtube"
+        ]
+      },
+      {
+        "id": "discord",
+        "title": "Discord",
+        "enabled": true,
+        "action": "awg",
+        "domains": [
+          "discord.com",
+          "discordapp.com",
+          "discordapp.net",
+          "discord.gg",
+          "discord.media",
+          "discordcdn.com",
+          "discord.co",
+          "discordstatus.com",
+          "dis.gd"
+        ],
+        "cidrs": null,
+        "apps": [
+          "com.discord"
+        ]
+      }
+    ],
+    "custom": null
+  },
+  "default_awg_all": {
+    "mode": "awg_all",
+    "default_action": "awg",
+    "filter_mode": "blacklist",
+    "ai": {
+      "apps": [
+        "com.openai.chatgpt",
+        "com.anthropic.claude",
+        "com.google.android.apps.bard",
+        "ai.perplexity.app.android",
+        "ai.x.grok"
+      ],
+      "domains": [
+        "openai.com",
+        "chatgpt.com",
+        "oaistatic.com",
+        "oaiusercontent.com",
+        "oaistatsig.com",
+        "chatgpt.livekit.cloud",
+        "cdn.openaimerge.com",
+        "claude.ai",
+        "anthropic.com",
+        "claudeusercontent.com",
+        "claude.site",
+        "platform.claude.com",
+        "gemini.google.com",
+        "bard.google.com",
+        "gemini.google",
+        "gemini.gstatic.com",
+        "geminiweb-pa.clients6.google.com",
+        "aistudio.google.com",
+        "ai.studio",
+        "generativelanguage.googleapis.com",
+        "ai.google.dev",
+        "makersuite.google.com",
+        "alkalimakersuite-pa.clients6.google.com",
+        "aisandbox-pa.googleapis.com",
+        "aisandbox-pa-webchannel.clients6.google.com",
+        "waa-pa.clients6.google.com",
+        "notebook.google.com",
+        "notebook.google",
+        "notebooklm.google.com",
+        "notebooklm.google",
+        "notebooklm-pa.googleapis.com",
+        "flow.google.com",
+        "jules.google.com",
+        "labs.google",
+        "flowmusic.app",
+        "flowmusic.google",
+        "producer.ai",
+        "robinfrontend-pa.googleapis.com",
+        "proactivebackend-pa.googleapis.com",
+        "geller-pa.googleapis.com",
+        "perplexity.ai",
+        "x.ai",
+        "grok.com",
+        "z.ai",
+        "kimi.com",
+        "copilot.microsoft.com",
+        "openrouter.ai",
+        "huggingface.co",
+        "hf.co",
+        "antigravity.google",
+        "antigravity-unleash.goog",
+        "cloudcode-pa.googleapis.com",
+        "daily-cloudcode-pa.googleapis.com",
+        "aicode.googleapis.com",
+        "businessaicode.googleapis.com",
+        "feedback-pa.googleapis.com",
+        "firebaselogging-pa.googleapis.com",
+        "githubcopilot.com",
+        "cursor.com",
+        "cursor.sh",
+        "cursorapi.com",
+        "opencode.ai",
+        "windsurf.com",
+        "codeium.com",
+        "v0.dev"
+      ]
+    },
+    "blacklist": {
+      "apps": null,
+      "domains": [
+        "*.ru",
+        "*.su",
+        "*.рф",
+        "donationalerts.com"
+      ]
+    },
+    "whitelist": {
+      "apps": null,
+      "domains": null
+    },
+    "services": [
+      {
+        "id": "youtube",
+        "title": "YouTube",
+        "enabled": true,
+        "action": "awg",
+        "domains": [
+          "youtube.com",
+          "youtu.be",
+          "ytimg.com",
+          "googlevideo.com",
+          "youtubei.googleapis.com",
+          "youtube.googleapis.com",
+          "youtube-nocookie.com",
+          "ggpht.com"
+        ],
+        "cidrs": null,
+        "apps": [
+          "com.google.android.youtube",
+          "app.revanced.android.youtube"
+        ]
+      },
+      {
+        "id": "discord",
+        "title": "Discord",
+        "enabled": true,
+        "action": "awg",
+        "domains": [
+          "discord.com",
+          "discordapp.com",
+          "discordapp.net",
+          "discord.gg",
+          "discord.media",
+          "discordcdn.com",
+          "discord.co",
+          "discordstatus.com",
+          "dis.gd"
+        ],
+        "cidrs": null,
+        "apps": [
+          "com.discord"
+        ]
+      }
+    ],
+    "custom": null
+  },
+  "default_dpi_only": {
+    "mode": "dpi_only",
+    "default_action": "dpi",
+    "filter_mode": "blacklist",
+    "ai": {
+      "apps": [
+        "com.openai.chatgpt",
+        "com.anthropic.claude",
+        "com.google.android.apps.bard",
+        "ai.perplexity.app.android",
+        "ai.x.grok"
+      ],
+      "domains": [
+        "openai.com",
+        "chatgpt.com",
+        "oaistatic.com",
+        "oaiusercontent.com",
+        "oaistatsig.com",
+        "chatgpt.livekit.cloud",
+        "cdn.openaimerge.com",
+        "claude.ai",
+        "anthropic.com",
+        "claudeusercontent.com",
+        "claude.site",
+        "platform.claude.com",
+        "gemini.google.com",
+        "bard.google.com",
+        "gemini.google",
+        "gemini.gstatic.com",
+        "geminiweb-pa.clients6.google.com",
+        "aistudio.google.com",
+        "ai.studio",
+        "generativelanguage.googleapis.com",
+        "ai.google.dev",
+        "makersuite.google.com",
+        "alkalimakersuite-pa.clients6.google.com",
+        "aisandbox-pa.googleapis.com",
+        "aisandbox-pa-webchannel.clients6.google.com",
+        "waa-pa.clients6.google.com",
+        "notebook.google.com",
+        "notebook.google",
+        "notebooklm.google.com",
+        "notebooklm.google",
+        "notebooklm-pa.googleapis.com",
+        "flow.google.com",
+        "jules.google.com",
+        "labs.google",
+        "flowmusic.app",
+        "flowmusic.google",
+        "producer.ai",
+        "robinfrontend-pa.googleapis.com",
+        "proactivebackend-pa.googleapis.com",
+        "geller-pa.googleapis.com",
+        "perplexity.ai",
+        "x.ai",
+        "grok.com",
+        "z.ai",
+        "kimi.com",
+        "copilot.microsoft.com",
+        "openrouter.ai",
+        "huggingface.co",
+        "hf.co",
+        "antigravity.google",
+        "antigravity-unleash.goog",
+        "cloudcode-pa.googleapis.com",
+        "daily-cloudcode-pa.googleapis.com",
+        "aicode.googleapis.com",
+        "businessaicode.googleapis.com",
+        "feedback-pa.googleapis.com",
+        "firebaselogging-pa.googleapis.com",
+        "githubcopilot.com",
+        "cursor.com",
+        "cursor.sh",
+        "cursorapi.com",
+        "opencode.ai",
+        "windsurf.com",
+        "codeium.com",
+        "v0.dev"
+      ]
+    },
+    "blacklist": {
+      "apps": null,
+      "domains": [
+        "*.ru",
+        "*.su",
+        "*.рф",
+        "donationalerts.com"
+      ]
+    },
+    "whitelist": {
+      "apps": null,
+      "domains": null
+    },
+    "services": [
+      {
+        "id": "youtube",
+        "title": "YouTube",
+        "enabled": true,
+        "action": "dpi",
+        "domains": [
+          "youtube.com",
+          "youtu.be",
+          "ytimg.com",
+          "googlevideo.com",
+          "youtubei.googleapis.com",
+          "youtube.googleapis.com",
+          "youtube-nocookie.com",
+          "ggpht.com"
+        ],
+        "cidrs": null,
+        "apps": [
+          "com.google.android.youtube",
+          "app.revanced.android.youtube"
+        ]
+      },
+      {
+        "id": "discord",
+        "title": "Discord",
+        "enabled": true,
+        "action": "dpi",
+        "domains": [
+          "discord.com",
+          "discordapp.com",
+          "discordapp.net",
+          "discord.gg",
+          "discord.media",
+          "discordcdn.com",
+          "discord.co",
+          "discordstatus.com",
+          "dis.gd"
+        ],
+        "cidrs": null,
+        "apps": [
+          "com.discord"
+        ]
+      }
+    ],
+    "custom": null
+  },
+  "cases": [
+    {
+      "name": "ai-quic-drop",
+      "policy": {
+        "mode": "smart",
+        "default_action": "awg",
+        "filter_mode": "blacklist",
+        "ai": {
+          "apps": [
+            "com.openai.chatgpt",
+            "com.anthropic.claude",
+            "com.google.android.apps.bard",
+            "ai.perplexity.app.android",
+            "ai.x.grok"
+          ],
+          "domains": [
+            "openai.com",
+            "chatgpt.com",
+            "oaistatic.com",
+            "oaiusercontent.com",
+            "oaistatsig.com",
+            "chatgpt.livekit.cloud",
+            "cdn.openaimerge.com",
+            "claude.ai",
+            "anthropic.com",
+            "claudeusercontent.com",
+            "claude.site",
+            "platform.claude.com",
+            "gemini.google.com",
+            "bard.google.com",
+            "gemini.google",
+            "gemini.gstatic.com",
+            "geminiweb-pa.clients6.google.com",
+            "aistudio.google.com",
+            "ai.studio",
+            "generativelanguage.googleapis.com",
+            "ai.google.dev",
+            "makersuite.google.com",
+            "alkalimakersuite-pa.clients6.google.com",
+            "aisandbox-pa.googleapis.com",
+            "aisandbox-pa-webchannel.clients6.google.com",
+            "waa-pa.clients6.google.com",
+            "notebook.google.com",
+            "notebook.google",
+            "notebooklm.google.com",
+            "notebooklm.google",
+            "notebooklm-pa.googleapis.com",
+            "flow.google.com",
+            "jules.google.com",
+            "labs.google",
+            "flowmusic.app",
+            "flowmusic.google",
+            "producer.ai",
+            "robinfrontend-pa.googleapis.com",
+            "proactivebackend-pa.googleapis.com",
+            "geller-pa.googleapis.com",
+            "perplexity.ai",
+            "x.ai",
+            "grok.com",
+            "z.ai",
+            "kimi.com",
+            "copilot.microsoft.com",
+            "openrouter.ai",
+            "huggingface.co",
+            "hf.co",
+            "antigravity.google",
+            "antigravity-unleash.goog",
+            "cloudcode-pa.googleapis.com",
+            "daily-cloudcode-pa.googleapis.com",
+            "aicode.googleapis.com",
+            "businessaicode.googleapis.com",
+            "feedback-pa.googleapis.com",
+            "firebaselogging-pa.googleapis.com",
+            "githubcopilot.com",
+            "cursor.com",
+            "cursor.sh",
+            "cursorapi.com",
+            "opencode.ai",
+            "windsurf.com",
+            "codeium.com",
+            "v0.dev"
+          ]
+        },
+        "blacklist": {
+          "apps": null,
+          "domains": [
+            "*.ru",
+            "*.su",
+            "*.рф",
+            "donationalerts.com"
+          ]
+        },
+        "whitelist": {
+          "apps": null,
+          "domains": null
+        },
+        "services": [
+          {
+            "id": "youtube",
+            "title": "YouTube",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "youtube.com",
+              "youtu.be",
+              "ytimg.com",
+              "googlevideo.com",
+              "youtubei.googleapis.com",
+              "youtube.googleapis.com",
+              "youtube-nocookie.com",
+              "ggpht.com"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.google.android.youtube",
+              "app.revanced.android.youtube"
+            ]
+          },
+          {
+            "id": "discord",
+            "title": "Discord",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "discord.com",
+              "discordapp.com",
+              "discordapp.net",
+              "discord.gg",
+              "discord.media",
+              "discordcdn.com",
+              "discord.co",
+              "discordstatus.com",
+              "dis.gd"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.discord"
+            ]
+          }
+        ],
+        "custom": null
+      },
+      "domain": "api.chatgpt.com.",
+      "ip": "",
+      "port": 443,
+      "proto": "UDP",
+      "pkg": "",
+      "caps": {
+        "awg_enabled": true,
+        "dpi_enabled": true,
+        "doh_enabled": true,
+        "ai_dns_failed": false,
+        "supercell_dns_failed": false,
+        "github_route": ""
+      },
+      "want": {
+        "action": "block",
+        "reason": "ai-quic-drop",
+        "use_ai_dns": true
+      }
+    },
+    {
+      "name": "ai-no-quic-drop-awg",
+      "policy": {
+        "mode": "smart",
+        "default_action": "awg",
+        "filter_mode": "blacklist",
+        "ai": {
+          "apps": [
+            "com.openai.chatgpt",
+            "com.anthropic.claude",
+            "com.google.android.apps.bard",
+            "ai.perplexity.app.android",
+            "ai.x.grok"
+          ],
+          "domains": [
+            "openai.com",
+            "chatgpt.com",
+            "oaistatic.com",
+            "oaiusercontent.com",
+            "oaistatsig.com",
+            "chatgpt.livekit.cloud",
+            "cdn.openaimerge.com",
+            "claude.ai",
+            "anthropic.com",
+            "claudeusercontent.com",
+            "claude.site",
+            "platform.claude.com",
+            "gemini.google.com",
+            "bard.google.com",
+            "gemini.google",
+            "gemini.gstatic.com",
+            "geminiweb-pa.clients6.google.com",
+            "aistudio.google.com",
+            "ai.studio",
+            "generativelanguage.googleapis.com",
+            "ai.google.dev",
+            "makersuite.google.com",
+            "alkalimakersuite-pa.clients6.google.com",
+            "aisandbox-pa.googleapis.com",
+            "aisandbox-pa-webchannel.clients6.google.com",
+            "waa-pa.clients6.google.com",
+            "notebook.google.com",
+            "notebook.google",
+            "notebooklm.google.com",
+            "notebooklm.google",
+            "notebooklm-pa.googleapis.com",
+            "flow.google.com",
+            "jules.google.com",
+            "labs.google",
+            "flowmusic.app",
+            "flowmusic.google",
+            "producer.ai",
+            "robinfrontend-pa.googleapis.com",
+            "proactivebackend-pa.googleapis.com",
+            "geller-pa.googleapis.com",
+            "perplexity.ai",
+            "x.ai",
+            "grok.com",
+            "z.ai",
+            "kimi.com",
+            "copilot.microsoft.com",
+            "openrouter.ai",
+            "huggingface.co",
+            "hf.co",
+            "antigravity.google",
+            "antigravity-unleash.goog",
+            "cloudcode-pa.googleapis.com",
+            "daily-cloudcode-pa.googleapis.com",
+            "aicode.googleapis.com",
+            "businessaicode.googleapis.com",
+            "feedback-pa.googleapis.com",
+            "firebaselogging-pa.googleapis.com",
+            "githubcopilot.com",
+            "cursor.com",
+            "cursor.sh",
+            "cursorapi.com",
+            "opencode.ai",
+            "windsurf.com",
+            "codeium.com",
+            "v0.dev"
+          ]
+        },
+        "ai_quic_drop": false,
+        "blacklist": {
+          "apps": null,
+          "domains": [
+            "*.ru",
+            "*.su",
+            "*.рф",
+            "donationalerts.com"
+          ]
+        },
+        "whitelist": {
+          "apps": null,
+          "domains": null
+        },
+        "services": [
+          {
+            "id": "youtube",
+            "title": "YouTube",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "youtube.com",
+              "youtu.be",
+              "ytimg.com",
+              "googlevideo.com",
+              "youtubei.googleapis.com",
+              "youtube.googleapis.com",
+              "youtube-nocookie.com",
+              "ggpht.com"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.google.android.youtube",
+              "app.revanced.android.youtube"
+            ]
+          },
+          {
+            "id": "discord",
+            "title": "Discord",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "discord.com",
+              "discordapp.com",
+              "discordapp.net",
+              "discord.gg",
+              "discord.media",
+              "discordcdn.com",
+              "discord.co",
+              "discordstatus.com",
+              "dis.gd"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.discord"
+            ]
+          }
+        ],
+        "custom": null
+      },
+      "domain": "chatgpt.com",
+      "ip": "",
+      "port": 443,
+      "proto": "udp",
+      "pkg": "",
+      "caps": {
+        "awg_enabled": true,
+        "dpi_enabled": true,
+        "doh_enabled": true,
+        "ai_dns_failed": false,
+        "supercell_dns_failed": false,
+        "github_route": ""
+      },
+      "want": {
+        "action": "awg",
+        "reason": "ai-\u003eawg",
+        "use_ai_dns": true
+      }
+    },
+    {
+      "name": "ai-dns-fail-awg",
+      "policy": {
+        "mode": "smart",
+        "default_action": "awg",
+        "filter_mode": "blacklist",
+        "ai": {
+          "apps": [
+            "com.openai.chatgpt",
+            "com.anthropic.claude",
+            "com.google.android.apps.bard",
+            "ai.perplexity.app.android",
+            "ai.x.grok"
+          ],
+          "domains": [
+            "openai.com",
+            "chatgpt.com",
+            "oaistatic.com",
+            "oaiusercontent.com",
+            "oaistatsig.com",
+            "chatgpt.livekit.cloud",
+            "cdn.openaimerge.com",
+            "claude.ai",
+            "anthropic.com",
+            "claudeusercontent.com",
+            "claude.site",
+            "platform.claude.com",
+            "gemini.google.com",
+            "bard.google.com",
+            "gemini.google",
+            "gemini.gstatic.com",
+            "geminiweb-pa.clients6.google.com",
+            "aistudio.google.com",
+            "ai.studio",
+            "generativelanguage.googleapis.com",
+            "ai.google.dev",
+            "makersuite.google.com",
+            "alkalimakersuite-pa.clients6.google.com",
+            "aisandbox-pa.googleapis.com",
+            "aisandbox-pa-webchannel.clients6.google.com",
+            "waa-pa.clients6.google.com",
+            "notebook.google.com",
+            "notebook.google",
+            "notebooklm.google.com",
+            "notebooklm.google",
+            "notebooklm-pa.googleapis.com",
+            "flow.google.com",
+            "jules.google.com",
+            "labs.google",
+            "flowmusic.app",
+            "flowmusic.google",
+            "producer.ai",
+            "robinfrontend-pa.googleapis.com",
+            "proactivebackend-pa.googleapis.com",
+            "geller-pa.googleapis.com",
+            "perplexity.ai",
+            "x.ai",
+            "grok.com",
+            "z.ai",
+            "kimi.com",
+            "copilot.microsoft.com",
+            "openrouter.ai",
+            "huggingface.co",
+            "hf.co",
+            "antigravity.google",
+            "antigravity-unleash.goog",
+            "cloudcode-pa.googleapis.com",
+            "daily-cloudcode-pa.googleapis.com",
+            "aicode.googleapis.com",
+            "businessaicode.googleapis.com",
+            "feedback-pa.googleapis.com",
+            "firebaselogging-pa.googleapis.com",
+            "githubcopilot.com",
+            "cursor.com",
+            "cursor.sh",
+            "cursorapi.com",
+            "opencode.ai",
+            "windsurf.com",
+            "codeium.com",
+            "v0.dev"
+          ]
+        },
+        "blacklist": {
+          "apps": null,
+          "domains": [
+            "*.ru",
+            "*.su",
+            "*.рф",
+            "donationalerts.com"
+          ]
+        },
+        "whitelist": {
+          "apps": null,
+          "domains": null
+        },
+        "services": [
+          {
+            "id": "youtube",
+            "title": "YouTube",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "youtube.com",
+              "youtu.be",
+              "ytimg.com",
+              "googlevideo.com",
+              "youtubei.googleapis.com",
+              "youtube.googleapis.com",
+              "youtube-nocookie.com",
+              "ggpht.com"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.google.android.youtube",
+              "app.revanced.android.youtube"
+            ]
+          },
+          {
+            "id": "discord",
+            "title": "Discord",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "discord.com",
+              "discordapp.com",
+              "discordapp.net",
+              "discord.gg",
+              "discord.media",
+              "discordcdn.com",
+              "discord.co",
+              "discordstatus.com",
+              "dis.gd"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.discord"
+            ]
+          }
+        ],
+        "custom": null
+      },
+      "domain": "claude.ai",
+      "ip": "",
+      "port": 443,
+      "proto": "tcp",
+      "pkg": "",
+      "caps": {
+        "awg_enabled": true,
+        "dpi_enabled": true,
+        "doh_enabled": false,
+        "ai_dns_failed": true,
+        "supercell_dns_failed": false,
+        "github_route": ""
+      },
+      "want": {
+        "action": "awg",
+        "reason": "ai-dns-fail-\u003eawg"
+      }
+    },
+    {
+      "name": "ai-dns-fail-blacklisted",
+      "policy": {
+        "mode": "smart",
+        "default_action": "awg",
+        "filter_mode": "blacklist",
+        "ai": {
+          "apps": [
+            "com.openai.chatgpt",
+            "com.anthropic.claude",
+            "com.google.android.apps.bard",
+            "ai.perplexity.app.android",
+            "ai.x.grok"
+          ],
+          "domains": [
+            "openai.com",
+            "chatgpt.com",
+            "oaistatic.com",
+            "oaiusercontent.com",
+            "oaistatsig.com",
+            "chatgpt.livekit.cloud",
+            "cdn.openaimerge.com",
+            "claude.ai",
+            "anthropic.com",
+            "claudeusercontent.com",
+            "claude.site",
+            "platform.claude.com",
+            "gemini.google.com",
+            "bard.google.com",
+            "gemini.google",
+            "gemini.gstatic.com",
+            "geminiweb-pa.clients6.google.com",
+            "aistudio.google.com",
+            "ai.studio",
+            "generativelanguage.googleapis.com",
+            "ai.google.dev",
+            "makersuite.google.com",
+            "alkalimakersuite-pa.clients6.google.com",
+            "aisandbox-pa.googleapis.com",
+            "aisandbox-pa-webchannel.clients6.google.com",
+            "waa-pa.clients6.google.com",
+            "notebook.google.com",
+            "notebook.google",
+            "notebooklm.google.com",
+            "notebooklm.google",
+            "notebooklm-pa.googleapis.com",
+            "flow.google.com",
+            "jules.google.com",
+            "labs.google",
+            "flowmusic.app",
+            "flowmusic.google",
+            "producer.ai",
+            "robinfrontend-pa.googleapis.com",
+            "proactivebackend-pa.googleapis.com",
+            "geller-pa.googleapis.com",
+            "perplexity.ai",
+            "x.ai",
+            "grok.com",
+            "z.ai",
+            "kimi.com",
+            "copilot.microsoft.com",
+            "openrouter.ai",
+            "huggingface.co",
+            "hf.co",
+            "antigravity.google",
+            "antigravity-unleash.goog",
+            "cloudcode-pa.googleapis.com",
+            "daily-cloudcode-pa.googleapis.com",
+            "aicode.googleapis.com",
+            "businessaicode.googleapis.com",
+            "feedback-pa.googleapis.com",
+            "firebaselogging-pa.googleapis.com",
+            "githubcopilot.com",
+            "cursor.com",
+            "cursor.sh",
+            "cursorapi.com",
+            "opencode.ai",
+            "windsurf.com",
+            "codeium.com",
+            "v0.dev"
+          ]
+        },
+        "blacklist": {
+          "apps": null,
+          "domains": [
+            "*.ru",
+            "*.su",
+            "*.рф",
+            "donationalerts.com",
+            "chatgpt.com"
+          ]
+        },
+        "whitelist": {
+          "apps": null,
+          "domains": null
+        },
+        "services": [
+          {
+            "id": "youtube",
+            "title": "YouTube",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "youtube.com",
+              "youtu.be",
+              "ytimg.com",
+              "googlevideo.com",
+              "youtubei.googleapis.com",
+              "youtube.googleapis.com",
+              "youtube-nocookie.com",
+              "ggpht.com"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.google.android.youtube",
+              "app.revanced.android.youtube"
+            ]
+          },
+          {
+            "id": "discord",
+            "title": "Discord",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "discord.com",
+              "discordapp.com",
+              "discordapp.net",
+              "discord.gg",
+              "discord.media",
+              "discordcdn.com",
+              "discord.co",
+              "discordstatus.com",
+              "dis.gd"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.discord"
+            ]
+          }
+        ],
+        "custom": null
+      },
+      "domain": "chatgpt.com",
+      "ip": "",
+      "port": 443,
+      "proto": "tcp",
+      "pkg": "",
+      "caps": {
+        "awg_enabled": true,
+        "dpi_enabled": true,
+        "doh_enabled": false,
+        "ai_dns_failed": true,
+        "supercell_dns_failed": false,
+        "github_route": ""
+      },
+      "want": {
+        "action": "direct",
+        "reason": "ai-dns-fail-direct",
+        "use_ai_dns": true
+      }
+    },
+    {
+      "name": "ai-plus-blacklist",
+      "policy": {
+        "mode": "smart",
+        "default_action": "awg",
+        "filter_mode": "blacklist",
+        "ai": {
+          "apps": [
+            "com.openai.chatgpt",
+            "com.anthropic.claude",
+            "com.google.android.apps.bard",
+            "ai.perplexity.app.android",
+            "ai.x.grok"
+          ],
+          "domains": [
+            "openai.com",
+            "chatgpt.com",
+            "oaistatic.com",
+            "oaiusercontent.com",
+            "oaistatsig.com",
+            "chatgpt.livekit.cloud",
+            "cdn.openaimerge.com",
+            "claude.ai",
+            "anthropic.com",
+            "claudeusercontent.com",
+            "claude.site",
+            "platform.claude.com",
+            "gemini.google.com",
+            "bard.google.com",
+            "gemini.google",
+            "gemini.gstatic.com",
+            "geminiweb-pa.clients6.google.com",
+            "aistudio.google.com",
+            "ai.studio",
+            "generativelanguage.googleapis.com",
+            "ai.google.dev",
+            "makersuite.google.com",
+            "alkalimakersuite-pa.clients6.google.com",
+            "aisandbox-pa.googleapis.com",
+            "aisandbox-pa-webchannel.clients6.google.com",
+            "waa-pa.clients6.google.com",
+            "notebook.google.com",
+            "notebook.google",
+            "notebooklm.google.com",
+            "notebooklm.google",
+            "notebooklm-pa.googleapis.com",
+            "flow.google.com",
+            "jules.google.com",
+            "labs.google",
+            "flowmusic.app",
+            "flowmusic.google",
+            "producer.ai",
+            "robinfrontend-pa.googleapis.com",
+            "proactivebackend-pa.googleapis.com",
+            "geller-pa.googleapis.com",
+            "perplexity.ai",
+            "x.ai",
+            "grok.com",
+            "z.ai",
+            "kimi.com",
+            "copilot.microsoft.com",
+            "openrouter.ai",
+            "huggingface.co",
+            "hf.co",
+            "antigravity.google",
+            "antigravity-unleash.goog",
+            "cloudcode-pa.googleapis.com",
+            "daily-cloudcode-pa.googleapis.com",
+            "aicode.googleapis.com",
+            "businessaicode.googleapis.com",
+            "feedback-pa.googleapis.com",
+            "firebaselogging-pa.googleapis.com",
+            "githubcopilot.com",
+            "cursor.com",
+            "cursor.sh",
+            "cursorapi.com",
+            "opencode.ai",
+            "windsurf.com",
+            "codeium.com",
+            "v0.dev"
+          ]
+        },
+        "blacklist": {
+          "apps": null,
+          "domains": [
+            "*.ru",
+            "*.su",
+            "*.рф",
+            "donationalerts.com",
+            "chatgpt.com"
+          ]
+        },
+        "whitelist": {
+          "apps": null,
+          "domains": null
+        },
+        "services": [
+          {
+            "id": "youtube",
+            "title": "YouTube",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "youtube.com",
+              "youtu.be",
+              "ytimg.com",
+              "googlevideo.com",
+              "youtubei.googleapis.com",
+              "youtube.googleapis.com",
+              "youtube-nocookie.com",
+              "ggpht.com"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.google.android.youtube",
+              "app.revanced.android.youtube"
+            ]
+          },
+          {
+            "id": "discord",
+            "title": "Discord",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "discord.com",
+              "discordapp.com",
+              "discordapp.net",
+              "discord.gg",
+              "discord.media",
+              "discordcdn.com",
+              "discord.co",
+              "discordstatus.com",
+              "dis.gd"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.discord"
+            ]
+          }
+        ],
+        "custom": null
+      },
+      "domain": "chatgpt.com",
+      "ip": "",
+      "port": 443,
+      "proto": "tcp",
+      "pkg": "",
+      "caps": {
+        "awg_enabled": true,
+        "dpi_enabled": true,
+        "doh_enabled": true,
+        "ai_dns_failed": false,
+        "supercell_dns_failed": false,
+        "github_route": ""
+      },
+      "want": {
+        "action": "direct",
+        "reason": "ai+blacklist",
+        "use_ai_dns": true
+      }
+    },
+    {
+      "name": "ai-route-awg",
+      "policy": {
+        "mode": "smart",
+        "default_action": "awg",
+        "filter_mode": "blacklist",
+        "ai": {
+          "apps": [
+            "com.openai.chatgpt",
+            "com.anthropic.claude",
+            "com.google.android.apps.bard",
+            "ai.perplexity.app.android",
+            "ai.x.grok"
+          ],
+          "domains": [
+            "openai.com",
+            "chatgpt.com",
+            "oaistatic.com",
+            "oaiusercontent.com",
+            "oaistatsig.com",
+            "chatgpt.livekit.cloud",
+            "cdn.openaimerge.com",
+            "claude.ai",
+            "anthropic.com",
+            "claudeusercontent.com",
+            "claude.site",
+            "platform.claude.com",
+            "gemini.google.com",
+            "bard.google.com",
+            "gemini.google",
+            "gemini.gstatic.com",
+            "geminiweb-pa.clients6.google.com",
+            "aistudio.google.com",
+            "ai.studio",
+            "generativelanguage.googleapis.com",
+            "ai.google.dev",
+            "makersuite.google.com",
+            "alkalimakersuite-pa.clients6.google.com",
+            "aisandbox-pa.googleapis.com",
+            "aisandbox-pa-webchannel.clients6.google.com",
+            "waa-pa.clients6.google.com",
+            "notebook.google.com",
+            "notebook.google",
+            "notebooklm.google.com",
+            "notebooklm.google",
+            "notebooklm-pa.googleapis.com",
+            "flow.google.com",
+            "jules.google.com",
+            "labs.google",
+            "flowmusic.app",
+            "flowmusic.google",
+            "producer.ai",
+            "robinfrontend-pa.googleapis.com",
+            "proactivebackend-pa.googleapis.com",
+            "geller-pa.googleapis.com",
+            "perplexity.ai",
+            "x.ai",
+            "grok.com",
+            "z.ai",
+            "kimi.com",
+            "copilot.microsoft.com",
+            "openrouter.ai",
+            "huggingface.co",
+            "hf.co",
+            "antigravity.google",
+            "antigravity-unleash.goog",
+            "cloudcode-pa.googleapis.com",
+            "daily-cloudcode-pa.googleapis.com",
+            "aicode.googleapis.com",
+            "businessaicode.googleapis.com",
+            "feedback-pa.googleapis.com",
+            "firebaselogging-pa.googleapis.com",
+            "githubcopilot.com",
+            "cursor.com",
+            "cursor.sh",
+            "cursorapi.com",
+            "opencode.ai",
+            "windsurf.com",
+            "codeium.com",
+            "v0.dev"
+          ]
+        },
+        "blacklist": {
+          "apps": null,
+          "domains": [
+            "*.ru",
+            "*.su",
+            "*.рф",
+            "donationalerts.com"
+          ]
+        },
+        "whitelist": {
+          "apps": null,
+          "domains": null
+        },
+        "services": [
+          {
+            "id": "youtube",
+            "title": "YouTube",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "youtube.com",
+              "youtu.be",
+              "ytimg.com",
+              "googlevideo.com",
+              "youtubei.googleapis.com",
+              "youtube.googleapis.com",
+              "youtube-nocookie.com",
+              "ggpht.com"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.google.android.youtube",
+              "app.revanced.android.youtube"
+            ]
+          },
+          {
+            "id": "discord",
+            "title": "Discord",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "discord.com",
+              "discordapp.com",
+              "discordapp.net",
+              "discord.gg",
+              "discord.media",
+              "discordcdn.com",
+              "discord.co",
+              "discordstatus.com",
+              "dis.gd"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.discord"
+            ]
+          }
+        ],
+        "custom": null
+      },
+      "domain": "gemini.google.com",
+      "ip": "",
+      "port": 443,
+      "proto": "tcp",
+      "pkg": "",
+      "caps": {
+        "awg_enabled": true,
+        "dpi_enabled": true,
+        "doh_enabled": true,
+        "ai_dns_failed": false,
+        "supercell_dns_failed": false,
+        "github_route": ""
+      },
+      "want": {
+        "action": "awg",
+        "reason": "ai-\u003eawg",
+        "use_ai_dns": true
+      }
+    },
+    {
+      "name": "ai-route-direct",
+      "policy": {
+        "mode": "smart",
+        "default_action": "awg",
+        "filter_mode": "blacklist",
+        "ai": {
+          "apps": [
+            "com.openai.chatgpt",
+            "com.anthropic.claude",
+            "com.google.android.apps.bard",
+            "ai.perplexity.app.android",
+            "ai.x.grok"
+          ],
+          "domains": [
+            "openai.com",
+            "chatgpt.com",
+            "oaistatic.com",
+            "oaiusercontent.com",
+            "oaistatsig.com",
+            "chatgpt.livekit.cloud",
+            "cdn.openaimerge.com",
+            "claude.ai",
+            "anthropic.com",
+            "claudeusercontent.com",
+            "claude.site",
+            "platform.claude.com",
+            "gemini.google.com",
+            "bard.google.com",
+            "gemini.google",
+            "gemini.gstatic.com",
+            "geminiweb-pa.clients6.google.com",
+            "aistudio.google.com",
+            "ai.studio",
+            "generativelanguage.googleapis.com",
+            "ai.google.dev",
+            "makersuite.google.com",
+            "alkalimakersuite-pa.clients6.google.com",
+            "aisandbox-pa.googleapis.com",
+            "aisandbox-pa-webchannel.clients6.google.com",
+            "waa-pa.clients6.google.com",
+            "notebook.google.com",
+            "notebook.google",
+            "notebooklm.google.com",
+            "notebooklm.google",
+            "notebooklm-pa.googleapis.com",
+            "flow.google.com",
+            "jules.google.com",
+            "labs.google",
+            "flowmusic.app",
+            "flowmusic.google",
+            "producer.ai",
+            "robinfrontend-pa.googleapis.com",
+            "proactivebackend-pa.googleapis.com",
+            "geller-pa.googleapis.com",
+            "perplexity.ai",
+            "x.ai",
+            "grok.com",
+            "z.ai",
+            "kimi.com",
+            "copilot.microsoft.com",
+            "openrouter.ai",
+            "huggingface.co",
+            "hf.co",
+            "antigravity.google",
+            "antigravity-unleash.goog",
+            "cloudcode-pa.googleapis.com",
+            "daily-cloudcode-pa.googleapis.com",
+            "aicode.googleapis.com",
+            "businessaicode.googleapis.com",
+            "feedback-pa.googleapis.com",
+            "firebaselogging-pa.googleapis.com",
+            "githubcopilot.com",
+            "cursor.com",
+            "cursor.sh",
+            "cursorapi.com",
+            "opencode.ai",
+            "windsurf.com",
+            "codeium.com",
+            "v0.dev"
+          ]
+        },
+        "ai_route_awg": false,
+        "blacklist": {
+          "apps": null,
+          "domains": [
+            "*.ru",
+            "*.su",
+            "*.рф",
+            "donationalerts.com"
+          ]
+        },
+        "whitelist": {
+          "apps": null,
+          "domains": null
+        },
+        "services": [
+          {
+            "id": "youtube",
+            "title": "YouTube",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "youtube.com",
+              "youtu.be",
+              "ytimg.com",
+              "googlevideo.com",
+              "youtubei.googleapis.com",
+              "youtube.googleapis.com",
+              "youtube-nocookie.com",
+              "ggpht.com"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.google.android.youtube",
+              "app.revanced.android.youtube"
+            ]
+          },
+          {
+            "id": "discord",
+            "title": "Discord",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "discord.com",
+              "discordapp.com",
+              "discordapp.net",
+              "discord.gg",
+              "discord.media",
+              "discordcdn.com",
+              "discord.co",
+              "discordstatus.com",
+              "dis.gd"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.discord"
+            ]
+          }
+        ],
+        "custom": null
+      },
+      "domain": "gemini.google.com",
+      "ip": "",
+      "port": 443,
+      "proto": "tcp",
+      "pkg": "",
+      "caps": {
+        "awg_enabled": true,
+        "dpi_enabled": true,
+        "doh_enabled": true,
+        "ai_dns_failed": false,
+        "supercell_dns_failed": false,
+        "github_route": ""
+      },
+      "want": {
+        "action": "direct",
+        "reason": "ai",
+        "use_ai_dns": true
+      }
+    },
+    {
+      "name": "ai-app-non-ai-domain-awg",
+      "policy": {
+        "mode": "smart",
+        "default_action": "awg",
+        "filter_mode": "blacklist",
+        "ai": {
+          "apps": [
+            "com.openai.chatgpt",
+            "com.anthropic.claude",
+            "com.google.android.apps.bard",
+            "ai.perplexity.app.android",
+            "ai.x.grok"
+          ],
+          "domains": [
+            "openai.com",
+            "chatgpt.com",
+            "oaistatic.com",
+            "oaiusercontent.com",
+            "oaistatsig.com",
+            "chatgpt.livekit.cloud",
+            "cdn.openaimerge.com",
+            "claude.ai",
+            "anthropic.com",
+            "claudeusercontent.com",
+            "claude.site",
+            "platform.claude.com",
+            "gemini.google.com",
+            "bard.google.com",
+            "gemini.google",
+            "gemini.gstatic.com",
+            "geminiweb-pa.clients6.google.com",
+            "aistudio.google.com",
+            "ai.studio",
+            "generativelanguage.googleapis.com",
+            "ai.google.dev",
+            "makersuite.google.com",
+            "alkalimakersuite-pa.clients6.google.com",
+            "aisandbox-pa.googleapis.com",
+            "aisandbox-pa-webchannel.clients6.google.com",
+            "waa-pa.clients6.google.com",
+            "notebook.google.com",
+            "notebook.google",
+            "notebooklm.google.com",
+            "notebooklm.google",
+            "notebooklm-pa.googleapis.com",
+            "flow.google.com",
+            "jules.google.com",
+            "labs.google",
+            "flowmusic.app",
+            "flowmusic.google",
+            "producer.ai",
+            "robinfrontend-pa.googleapis.com",
+            "proactivebackend-pa.googleapis.com",
+            "geller-pa.googleapis.com",
+            "perplexity.ai",
+            "x.ai",
+            "grok.com",
+            "z.ai",
+            "kimi.com",
+            "copilot.microsoft.com",
+            "openrouter.ai",
+            "huggingface.co",
+            "hf.co",
+            "antigravity.google",
+            "antigravity-unleash.goog",
+            "cloudcode-pa.googleapis.com",
+            "daily-cloudcode-pa.googleapis.com",
+            "aicode.googleapis.com",
+            "businessaicode.googleapis.com",
+            "feedback-pa.googleapis.com",
+            "firebaselogging-pa.googleapis.com",
+            "githubcopilot.com",
+            "cursor.com",
+            "cursor.sh",
+            "cursorapi.com",
+            "opencode.ai",
+            "windsurf.com",
+            "codeium.com",
+            "v0.dev"
+          ]
+        },
+        "blacklist": {
+          "apps": null,
+          "domains": [
+            "*.ru",
+            "*.su",
+            "*.рф",
+            "donationalerts.com"
+          ]
+        },
+        "whitelist": {
+          "apps": null,
+          "domains": null
+        },
+        "services": [
+          {
+            "id": "youtube",
+            "title": "YouTube",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "youtube.com",
+              "youtu.be",
+              "ytimg.com",
+              "googlevideo.com",
+              "youtubei.googleapis.com",
+              "youtube.googleapis.com",
+              "youtube-nocookie.com",
+              "ggpht.com"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.google.android.youtube",
+              "app.revanced.android.youtube"
+            ]
+          },
+          {
+            "id": "discord",
+            "title": "Discord",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "discord.com",
+              "discordapp.com",
+              "discordapp.net",
+              "discord.gg",
+              "discord.media",
+              "discordcdn.com",
+              "discord.co",
+              "discordstatus.com",
+              "dis.gd"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.discord"
+            ]
+          }
+        ],
+        "custom": null
+      },
+      "domain": "telemetry.example",
+      "ip": "",
+      "port": 443,
+      "proto": "tcp",
+      "pkg": "com.openai.chatgpt",
+      "caps": {
+        "awg_enabled": true,
+        "dpi_enabled": true,
+        "doh_enabled": true,
+        "ai_dns_failed": false,
+        "supercell_dns_failed": false,
+        "github_route": ""
+      },
+      "want": {
+        "action": "awg",
+        "reason": "ai-app-\u003eawg"
+      }
+    },
+    {
+      "name": "ai-app-awg-off",
+      "policy": {
+        "mode": "smart",
+        "default_action": "awg",
+        "filter_mode": "blacklist",
+        "ai": {
+          "apps": [
+            "com.openai.chatgpt",
+            "com.anthropic.claude",
+            "com.google.android.apps.bard",
+            "ai.perplexity.app.android",
+            "ai.x.grok"
+          ],
+          "domains": [
+            "openai.com",
+            "chatgpt.com",
+            "oaistatic.com",
+            "oaiusercontent.com",
+            "oaistatsig.com",
+            "chatgpt.livekit.cloud",
+            "cdn.openaimerge.com",
+            "claude.ai",
+            "anthropic.com",
+            "claudeusercontent.com",
+            "claude.site",
+            "platform.claude.com",
+            "gemini.google.com",
+            "bard.google.com",
+            "gemini.google",
+            "gemini.gstatic.com",
+            "geminiweb-pa.clients6.google.com",
+            "aistudio.google.com",
+            "ai.studio",
+            "generativelanguage.googleapis.com",
+            "ai.google.dev",
+            "makersuite.google.com",
+            "alkalimakersuite-pa.clients6.google.com",
+            "aisandbox-pa.googleapis.com",
+            "aisandbox-pa-webchannel.clients6.google.com",
+            "waa-pa.clients6.google.com",
+            "notebook.google.com",
+            "notebook.google",
+            "notebooklm.google.com",
+            "notebooklm.google",
+            "notebooklm-pa.googleapis.com",
+            "flow.google.com",
+            "jules.google.com",
+            "labs.google",
+            "flowmusic.app",
+            "flowmusic.google",
+            "producer.ai",
+            "robinfrontend-pa.googleapis.com",
+            "proactivebackend-pa.googleapis.com",
+            "geller-pa.googleapis.com",
+            "perplexity.ai",
+            "x.ai",
+            "grok.com",
+            "z.ai",
+            "kimi.com",
+            "copilot.microsoft.com",
+            "openrouter.ai",
+            "huggingface.co",
+            "hf.co",
+            "antigravity.google",
+            "antigravity-unleash.goog",
+            "cloudcode-pa.googleapis.com",
+            "daily-cloudcode-pa.googleapis.com",
+            "aicode.googleapis.com",
+            "businessaicode.googleapis.com",
+            "feedback-pa.googleapis.com",
+            "firebaselogging-pa.googleapis.com",
+            "githubcopilot.com",
+            "cursor.com",
+            "cursor.sh",
+            "cursorapi.com",
+            "opencode.ai",
+            "windsurf.com",
+            "codeium.com",
+            "v0.dev"
+          ]
+        },
+        "blacklist": {
+          "apps": null,
+          "domains": [
+            "*.ru",
+            "*.su",
+            "*.рф",
+            "donationalerts.com"
+          ]
+        },
+        "whitelist": {
+          "apps": null,
+          "domains": null
+        },
+        "services": [
+          {
+            "id": "youtube",
+            "title": "YouTube",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "youtube.com",
+              "youtu.be",
+              "ytimg.com",
+              "googlevideo.com",
+              "youtubei.googleapis.com",
+              "youtube.googleapis.com",
+              "youtube-nocookie.com",
+              "ggpht.com"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.google.android.youtube",
+              "app.revanced.android.youtube"
+            ]
+          },
+          {
+            "id": "discord",
+            "title": "Discord",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "discord.com",
+              "discordapp.com",
+              "discordapp.net",
+              "discord.gg",
+              "discord.media",
+              "discordcdn.com",
+              "discord.co",
+              "discordstatus.com",
+              "dis.gd"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.discord"
+            ]
+          }
+        ],
+        "custom": null
+      },
+      "domain": "telemetry.example",
+      "ip": "",
+      "port": 443,
+      "proto": "tcp",
+      "pkg": "com.openai.chatgpt",
+      "caps": {
+        "awg_enabled": false,
+        "dpi_enabled": true,
+        "doh_enabled": true,
+        "ai_dns_failed": false,
+        "supercell_dns_failed": false,
+        "github_route": ""
+      },
+      "want": {
+        "action": "direct",
+        "reason": "ai-app-awg-off-\u003edirect"
+      }
+    },
+    {
+      "name": "supercell-direct",
+      "policy": {
+        "mode": "smart",
+        "default_action": "awg",
+        "filter_mode": "blacklist",
+        "ai": {
+          "apps": [
+            "com.openai.chatgpt",
+            "com.anthropic.claude",
+            "com.google.android.apps.bard",
+            "ai.perplexity.app.android",
+            "ai.x.grok"
+          ],
+          "domains": [
+            "openai.com",
+            "chatgpt.com",
+            "oaistatic.com",
+            "oaiusercontent.com",
+            "oaistatsig.com",
+            "chatgpt.livekit.cloud",
+            "cdn.openaimerge.com",
+            "claude.ai",
+            "anthropic.com",
+            "claudeusercontent.com",
+            "claude.site",
+            "platform.claude.com",
+            "gemini.google.com",
+            "bard.google.com",
+            "gemini.google",
+            "gemini.gstatic.com",
+            "geminiweb-pa.clients6.google.com",
+            "aistudio.google.com",
+            "ai.studio",
+            "generativelanguage.googleapis.com",
+            "ai.google.dev",
+            "makersuite.google.com",
+            "alkalimakersuite-pa.clients6.google.com",
+            "aisandbox-pa.googleapis.com",
+            "aisandbox-pa-webchannel.clients6.google.com",
+            "waa-pa.clients6.google.com",
+            "notebook.google.com",
+            "notebook.google",
+            "notebooklm.google.com",
+            "notebooklm.google",
+            "notebooklm-pa.googleapis.com",
+            "flow.google.com",
+            "jules.google.com",
+            "labs.google",
+            "flowmusic.app",
+            "flowmusic.google",
+            "producer.ai",
+            "robinfrontend-pa.googleapis.com",
+            "proactivebackend-pa.googleapis.com",
+            "geller-pa.googleapis.com",
+            "perplexity.ai",
+            "x.ai",
+            "grok.com",
+            "z.ai",
+            "kimi.com",
+            "copilot.microsoft.com",
+            "openrouter.ai",
+            "huggingface.co",
+            "hf.co",
+            "antigravity.google",
+            "antigravity-unleash.goog",
+            "cloudcode-pa.googleapis.com",
+            "daily-cloudcode-pa.googleapis.com",
+            "aicode.googleapis.com",
+            "businessaicode.googleapis.com",
+            "feedback-pa.googleapis.com",
+            "firebaselogging-pa.googleapis.com",
+            "githubcopilot.com",
+            "cursor.com",
+            "cursor.sh",
+            "cursorapi.com",
+            "opencode.ai",
+            "windsurf.com",
+            "codeium.com",
+            "v0.dev"
+          ]
+        },
+        "supercell_enabled": true,
+        "blacklist": {
+          "apps": null,
+          "domains": [
+            "*.ru",
+            "*.su",
+            "*.рф",
+            "donationalerts.com"
+          ]
+        },
+        "whitelist": {
+          "apps": null,
+          "domains": null
+        },
+        "services": [
+          {
+            "id": "youtube",
+            "title": "YouTube",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "youtube.com",
+              "youtu.be",
+              "ytimg.com",
+              "googlevideo.com",
+              "youtubei.googleapis.com",
+              "youtube.googleapis.com",
+              "youtube-nocookie.com",
+              "ggpht.com"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.google.android.youtube",
+              "app.revanced.android.youtube"
+            ]
+          },
+          {
+            "id": "discord",
+            "title": "Discord",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "discord.com",
+              "discordapp.com",
+              "discordapp.net",
+              "discord.gg",
+              "discord.media",
+              "discordcdn.com",
+              "discord.co",
+              "discordstatus.com",
+              "dis.gd"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.discord"
+            ]
+          }
+        ],
+        "custom": null
+      },
+      "domain": "game.brawlstars.com",
+      "ip": "",
+      "port": 9339,
+      "proto": "tcp",
+      "pkg": "",
+      "caps": {
+        "awg_enabled": true,
+        "dpi_enabled": true,
+        "doh_enabled": true,
+        "ai_dns_failed": false,
+        "supercell_dns_failed": false,
+        "github_route": ""
+      },
+      "want": {
+        "action": "direct",
+        "reason": "supercell"
+      }
+    },
+    {
+      "name": "supercell-dns-fail-awg",
+      "policy": {
+        "mode": "smart",
+        "default_action": "awg",
+        "filter_mode": "blacklist",
+        "ai": {
+          "apps": [
+            "com.openai.chatgpt",
+            "com.anthropic.claude",
+            "com.google.android.apps.bard",
+            "ai.perplexity.app.android",
+            "ai.x.grok"
+          ],
+          "domains": [
+            "openai.com",
+            "chatgpt.com",
+            "oaistatic.com",
+            "oaiusercontent.com",
+            "oaistatsig.com",
+            "chatgpt.livekit.cloud",
+            "cdn.openaimerge.com",
+            "claude.ai",
+            "anthropic.com",
+            "claudeusercontent.com",
+            "claude.site",
+            "platform.claude.com",
+            "gemini.google.com",
+            "bard.google.com",
+            "gemini.google",
+            "gemini.gstatic.com",
+            "geminiweb-pa.clients6.google.com",
+            "aistudio.google.com",
+            "ai.studio",
+            "generativelanguage.googleapis.com",
+            "ai.google.dev",
+            "makersuite.google.com",
+            "alkalimakersuite-pa.clients6.google.com",
+            "aisandbox-pa.googleapis.com",
+            "aisandbox-pa-webchannel.clients6.google.com",
+            "waa-pa.clients6.google.com",
+            "notebook.google.com",
+            "notebook.google",
+            "notebooklm.google.com",
+            "notebooklm.google",
+            "notebooklm-pa.googleapis.com",
+            "flow.google.com",
+            "jules.google.com",
+            "labs.google",
+            "flowmusic.app",
+            "flowmusic.google",
+            "producer.ai",
+            "robinfrontend-pa.googleapis.com",
+            "proactivebackend-pa.googleapis.com",
+            "geller-pa.googleapis.com",
+            "perplexity.ai",
+            "x.ai",
+            "grok.com",
+            "z.ai",
+            "kimi.com",
+            "copilot.microsoft.com",
+            "openrouter.ai",
+            "huggingface.co",
+            "hf.co",
+            "antigravity.google",
+            "antigravity-unleash.goog",
+            "cloudcode-pa.googleapis.com",
+            "daily-cloudcode-pa.googleapis.com",
+            "aicode.googleapis.com",
+            "businessaicode.googleapis.com",
+            "feedback-pa.googleapis.com",
+            "firebaselogging-pa.googleapis.com",
+            "githubcopilot.com",
+            "cursor.com",
+            "cursor.sh",
+            "cursorapi.com",
+            "opencode.ai",
+            "windsurf.com",
+            "codeium.com",
+            "v0.dev"
+          ]
+        },
+        "supercell_enabled": true,
+        "blacklist": {
+          "apps": null,
+          "domains": [
+            "*.ru",
+            "*.su",
+            "*.рф",
+            "donationalerts.com"
+          ]
+        },
+        "whitelist": {
+          "apps": null,
+          "domains": null
+        },
+        "services": [
+          {
+            "id": "youtube",
+            "title": "YouTube",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "youtube.com",
+              "youtu.be",
+              "ytimg.com",
+              "googlevideo.com",
+              "youtubei.googleapis.com",
+              "youtube.googleapis.com",
+              "youtube-nocookie.com",
+              "ggpht.com"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.google.android.youtube",
+              "app.revanced.android.youtube"
+            ]
+          },
+          {
+            "id": "discord",
+            "title": "Discord",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "discord.com",
+              "discordapp.com",
+              "discordapp.net",
+              "discord.gg",
+              "discord.media",
+              "discordcdn.com",
+              "discord.co",
+              "discordstatus.com",
+              "dis.gd"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.discord"
+            ]
+          }
+        ],
+        "custom": null
+      },
+      "domain": "brawlstars.com",
+      "ip": "",
+      "port": 9339,
+      "proto": "tcp",
+      "pkg": "",
+      "caps": {
+        "awg_enabled": true,
+        "dpi_enabled": true,
+        "doh_enabled": false,
+        "ai_dns_failed": false,
+        "supercell_dns_failed": true,
+        "github_route": ""
+      },
+      "want": {
+        "action": "awg",
+        "reason": "supercell-dns-fail-\u003eawg"
+      }
+    },
+    {
+      "name": "blacklist-ru-wildcard",
+      "policy": {
+        "mode": "smart",
+        "default_action": "awg",
+        "filter_mode": "blacklist",
+        "ai": {
+          "apps": [
+            "com.openai.chatgpt",
+            "com.anthropic.claude",
+            "com.google.android.apps.bard",
+            "ai.perplexity.app.android",
+            "ai.x.grok"
+          ],
+          "domains": [
+            "openai.com",
+            "chatgpt.com",
+            "oaistatic.com",
+            "oaiusercontent.com",
+            "oaistatsig.com",
+            "chatgpt.livekit.cloud",
+            "cdn.openaimerge.com",
+            "claude.ai",
+            "anthropic.com",
+            "claudeusercontent.com",
+            "claude.site",
+            "platform.claude.com",
+            "gemini.google.com",
+            "bard.google.com",
+            "gemini.google",
+            "gemini.gstatic.com",
+            "geminiweb-pa.clients6.google.com",
+            "aistudio.google.com",
+            "ai.studio",
+            "generativelanguage.googleapis.com",
+            "ai.google.dev",
+            "makersuite.google.com",
+            "alkalimakersuite-pa.clients6.google.com",
+            "aisandbox-pa.googleapis.com",
+            "aisandbox-pa-webchannel.clients6.google.com",
+            "waa-pa.clients6.google.com",
+            "notebook.google.com",
+            "notebook.google",
+            "notebooklm.google.com",
+            "notebooklm.google",
+            "notebooklm-pa.googleapis.com",
+            "flow.google.com",
+            "jules.google.com",
+            "labs.google",
+            "flowmusic.app",
+            "flowmusic.google",
+            "producer.ai",
+            "robinfrontend-pa.googleapis.com",
+            "proactivebackend-pa.googleapis.com",
+            "geller-pa.googleapis.com",
+            "perplexity.ai",
+            "x.ai",
+            "grok.com",
+            "z.ai",
+            "kimi.com",
+            "copilot.microsoft.com",
+            "openrouter.ai",
+            "huggingface.co",
+            "hf.co",
+            "antigravity.google",
+            "antigravity-unleash.goog",
+            "cloudcode-pa.googleapis.com",
+            "daily-cloudcode-pa.googleapis.com",
+            "aicode.googleapis.com",
+            "businessaicode.googleapis.com",
+            "feedback-pa.googleapis.com",
+            "firebaselogging-pa.googleapis.com",
+            "githubcopilot.com",
+            "cursor.com",
+            "cursor.sh",
+            "cursorapi.com",
+            "opencode.ai",
+            "windsurf.com",
+            "codeium.com",
+            "v0.dev"
+          ]
+        },
+        "blacklist": {
+          "apps": null,
+          "domains": [
+            "*.ru",
+            "*.su",
+            "*.рф",
+            "donationalerts.com"
+          ]
+        },
+        "whitelist": {
+          "apps": null,
+          "domains": null
+        },
+        "services": [
+          {
+            "id": "youtube",
+            "title": "YouTube",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "youtube.com",
+              "youtu.be",
+              "ytimg.com",
+              "googlevideo.com",
+              "youtubei.googleapis.com",
+              "youtube.googleapis.com",
+              "youtube-nocookie.com",
+              "ggpht.com"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.google.android.youtube",
+              "app.revanced.android.youtube"
+            ]
+          },
+          {
+            "id": "discord",
+            "title": "Discord",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "discord.com",
+              "discordapp.com",
+              "discordapp.net",
+              "discord.gg",
+              "discord.media",
+              "discordcdn.com",
+              "discord.co",
+              "discordstatus.com",
+              "dis.gd"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.discord"
+            ]
+          }
+        ],
+        "custom": null
+      },
+      "domain": "sub.yandex.ru",
+      "ip": "",
+      "port": 443,
+      "proto": "tcp",
+      "pkg": "",
+      "caps": {
+        "awg_enabled": true,
+        "dpi_enabled": true,
+        "doh_enabled": true,
+        "ai_dns_failed": false,
+        "supercell_dns_failed": false,
+        "github_route": ""
+      },
+      "want": {
+        "action": "direct",
+        "reason": "blacklist"
+      }
+    },
+    {
+      "name": "blacklist-donationalerts",
+      "policy": {
+        "mode": "smart",
+        "default_action": "awg",
+        "filter_mode": "blacklist",
+        "ai": {
+          "apps": [
+            "com.openai.chatgpt",
+            "com.anthropic.claude",
+            "com.google.android.apps.bard",
+            "ai.perplexity.app.android",
+            "ai.x.grok"
+          ],
+          "domains": [
+            "openai.com",
+            "chatgpt.com",
+            "oaistatic.com",
+            "oaiusercontent.com",
+            "oaistatsig.com",
+            "chatgpt.livekit.cloud",
+            "cdn.openaimerge.com",
+            "claude.ai",
+            "anthropic.com",
+            "claudeusercontent.com",
+            "claude.site",
+            "platform.claude.com",
+            "gemini.google.com",
+            "bard.google.com",
+            "gemini.google",
+            "gemini.gstatic.com",
+            "geminiweb-pa.clients6.google.com",
+            "aistudio.google.com",
+            "ai.studio",
+            "generativelanguage.googleapis.com",
+            "ai.google.dev",
+            "makersuite.google.com",
+            "alkalimakersuite-pa.clients6.google.com",
+            "aisandbox-pa.googleapis.com",
+            "aisandbox-pa-webchannel.clients6.google.com",
+            "waa-pa.clients6.google.com",
+            "notebook.google.com",
+            "notebook.google",
+            "notebooklm.google.com",
+            "notebooklm.google",
+            "notebooklm-pa.googleapis.com",
+            "flow.google.com",
+            "jules.google.com",
+            "labs.google",
+            "flowmusic.app",
+            "flowmusic.google",
+            "producer.ai",
+            "robinfrontend-pa.googleapis.com",
+            "proactivebackend-pa.googleapis.com",
+            "geller-pa.googleapis.com",
+            "perplexity.ai",
+            "x.ai",
+            "grok.com",
+            "z.ai",
+            "kimi.com",
+            "copilot.microsoft.com",
+            "openrouter.ai",
+            "huggingface.co",
+            "hf.co",
+            "antigravity.google",
+            "antigravity-unleash.goog",
+            "cloudcode-pa.googleapis.com",
+            "daily-cloudcode-pa.googleapis.com",
+            "aicode.googleapis.com",
+            "businessaicode.googleapis.com",
+            "feedback-pa.googleapis.com",
+            "firebaselogging-pa.googleapis.com",
+            "githubcopilot.com",
+            "cursor.com",
+            "cursor.sh",
+            "cursorapi.com",
+            "opencode.ai",
+            "windsurf.com",
+            "codeium.com",
+            "v0.dev"
+          ]
+        },
+        "blacklist": {
+          "apps": null,
+          "domains": [
+            "*.ru",
+            "*.su",
+            "*.рф",
+            "donationalerts.com"
+          ]
+        },
+        "whitelist": {
+          "apps": null,
+          "domains": null
+        },
+        "services": [
+          {
+            "id": "youtube",
+            "title": "YouTube",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "youtube.com",
+              "youtu.be",
+              "ytimg.com",
+              "googlevideo.com",
+              "youtubei.googleapis.com",
+              "youtube.googleapis.com",
+              "youtube-nocookie.com",
+              "ggpht.com"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.google.android.youtube",
+              "app.revanced.android.youtube"
+            ]
+          },
+          {
+            "id": "discord",
+            "title": "Discord",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "discord.com",
+              "discordapp.com",
+              "discordapp.net",
+              "discord.gg",
+              "discord.media",
+              "discordcdn.com",
+              "discord.co",
+              "discordstatus.com",
+              "dis.gd"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.discord"
+            ]
+          }
+        ],
+        "custom": null
+      },
+      "domain": "www.donationalerts.com",
+      "ip": "",
+      "port": 443,
+      "proto": "tcp",
+      "pkg": "",
+      "caps": {
+        "awg_enabled": true,
+        "dpi_enabled": true,
+        "doh_enabled": true,
+        "ai_dns_failed": false,
+        "supercell_dns_failed": false,
+        "github_route": ""
+      },
+      "want": {
+        "action": "direct",
+        "reason": "blacklist"
+      }
+    },
+    {
+      "name": "whitelist-miss",
+      "policy": {
+        "mode": "smart",
+        "default_action": "awg",
+        "filter_mode": "whitelist",
+        "ai": {
+          "apps": [
+            "com.openai.chatgpt",
+            "com.anthropic.claude",
+            "com.google.android.apps.bard",
+            "ai.perplexity.app.android",
+            "ai.x.grok"
+          ],
+          "domains": [
+            "openai.com",
+            "chatgpt.com",
+            "oaistatic.com",
+            "oaiusercontent.com",
+            "oaistatsig.com",
+            "chatgpt.livekit.cloud",
+            "cdn.openaimerge.com",
+            "claude.ai",
+            "anthropic.com",
+            "claudeusercontent.com",
+            "claude.site",
+            "platform.claude.com",
+            "gemini.google.com",
+            "bard.google.com",
+            "gemini.google",
+            "gemini.gstatic.com",
+            "geminiweb-pa.clients6.google.com",
+            "aistudio.google.com",
+            "ai.studio",
+            "generativelanguage.googleapis.com",
+            "ai.google.dev",
+            "makersuite.google.com",
+            "alkalimakersuite-pa.clients6.google.com",
+            "aisandbox-pa.googleapis.com",
+            "aisandbox-pa-webchannel.clients6.google.com",
+            "waa-pa.clients6.google.com",
+            "notebook.google.com",
+            "notebook.google",
+            "notebooklm.google.com",
+            "notebooklm.google",
+            "notebooklm-pa.googleapis.com",
+            "flow.google.com",
+            "jules.google.com",
+            "labs.google",
+            "flowmusic.app",
+            "flowmusic.google",
+            "producer.ai",
+            "robinfrontend-pa.googleapis.com",
+            "proactivebackend-pa.googleapis.com",
+            "geller-pa.googleapis.com",
+            "perplexity.ai",
+            "x.ai",
+            "grok.com",
+            "z.ai",
+            "kimi.com",
+            "copilot.microsoft.com",
+            "openrouter.ai",
+            "huggingface.co",
+            "hf.co",
+            "antigravity.google",
+            "antigravity-unleash.goog",
+            "cloudcode-pa.googleapis.com",
+            "daily-cloudcode-pa.googleapis.com",
+            "aicode.googleapis.com",
+            "businessaicode.googleapis.com",
+            "feedback-pa.googleapis.com",
+            "firebaselogging-pa.googleapis.com",
+            "githubcopilot.com",
+            "cursor.com",
+            "cursor.sh",
+            "cursorapi.com",
+            "opencode.ai",
+            "windsurf.com",
+            "codeium.com",
+            "v0.dev"
+          ]
+        },
+        "blacklist": {
+          "apps": null,
+          "domains": [
+            "*.ru",
+            "*.su",
+            "*.рф",
+            "donationalerts.com"
+          ]
+        },
+        "whitelist": {
+          "apps": [
+            "com.example.allowed"
+          ],
+          "domains": [
+            "allowed.example"
+          ],
+          "cidrs": [
+            "203.0.113.0/24"
+          ]
+        },
+        "services": [
+          {
+            "id": "youtube",
+            "title": "YouTube",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "youtube.com",
+              "youtu.be",
+              "ytimg.com",
+              "googlevideo.com",
+              "youtubei.googleapis.com",
+              "youtube.googleapis.com",
+              "youtube-nocookie.com",
+              "ggpht.com"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.google.android.youtube",
+              "app.revanced.android.youtube"
+            ]
+          },
+          {
+            "id": "discord",
+            "title": "Discord",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "discord.com",
+              "discordapp.com",
+              "discordapp.net",
+              "discord.gg",
+              "discord.media",
+              "discordcdn.com",
+              "discord.co",
+              "discordstatus.com",
+              "dis.gd"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.discord"
+            ]
+          }
+        ],
+        "custom": null
+      },
+      "domain": "other.example",
+      "ip": "",
+      "port": 443,
+      "proto": "tcp",
+      "pkg": "",
+      "caps": {
+        "awg_enabled": true,
+        "dpi_enabled": true,
+        "doh_enabled": true,
+        "ai_dns_failed": false,
+        "supercell_dns_failed": false,
+        "github_route": ""
+      },
+      "want": {
+        "action": "direct",
+        "reason": "whitelist-miss"
+      }
+    },
+    {
+      "name": "whitelist-hit-domain",
+      "policy": {
+        "mode": "smart",
+        "default_action": "awg",
+        "filter_mode": "whitelist",
+        "ai": {
+          "apps": [
+            "com.openai.chatgpt",
+            "com.anthropic.claude",
+            "com.google.android.apps.bard",
+            "ai.perplexity.app.android",
+            "ai.x.grok"
+          ],
+          "domains": [
+            "openai.com",
+            "chatgpt.com",
+            "oaistatic.com",
+            "oaiusercontent.com",
+            "oaistatsig.com",
+            "chatgpt.livekit.cloud",
+            "cdn.openaimerge.com",
+            "claude.ai",
+            "anthropic.com",
+            "claudeusercontent.com",
+            "claude.site",
+            "platform.claude.com",
+            "gemini.google.com",
+            "bard.google.com",
+            "gemini.google",
+            "gemini.gstatic.com",
+            "geminiweb-pa.clients6.google.com",
+            "aistudio.google.com",
+            "ai.studio",
+            "generativelanguage.googleapis.com",
+            "ai.google.dev",
+            "makersuite.google.com",
+            "alkalimakersuite-pa.clients6.google.com",
+            "aisandbox-pa.googleapis.com",
+            "aisandbox-pa-webchannel.clients6.google.com",
+            "waa-pa.clients6.google.com",
+            "notebook.google.com",
+            "notebook.google",
+            "notebooklm.google.com",
+            "notebooklm.google",
+            "notebooklm-pa.googleapis.com",
+            "flow.google.com",
+            "jules.google.com",
+            "labs.google",
+            "flowmusic.app",
+            "flowmusic.google",
+            "producer.ai",
+            "robinfrontend-pa.googleapis.com",
+            "proactivebackend-pa.googleapis.com",
+            "geller-pa.googleapis.com",
+            "perplexity.ai",
+            "x.ai",
+            "grok.com",
+            "z.ai",
+            "kimi.com",
+            "copilot.microsoft.com",
+            "openrouter.ai",
+            "huggingface.co",
+            "hf.co",
+            "antigravity.google",
+            "antigravity-unleash.goog",
+            "cloudcode-pa.googleapis.com",
+            "daily-cloudcode-pa.googleapis.com",
+            "aicode.googleapis.com",
+            "businessaicode.googleapis.com",
+            "feedback-pa.googleapis.com",
+            "firebaselogging-pa.googleapis.com",
+            "githubcopilot.com",
+            "cursor.com",
+            "cursor.sh",
+            "cursorapi.com",
+            "opencode.ai",
+            "windsurf.com",
+            "codeium.com",
+            "v0.dev"
+          ]
+        },
+        "blacklist": {
+          "apps": null,
+          "domains": [
+            "*.ru",
+            "*.su",
+            "*.рф",
+            "donationalerts.com"
+          ]
+        },
+        "whitelist": {
+          "apps": [
+            "com.example.allowed"
+          ],
+          "domains": [
+            "allowed.example"
+          ],
+          "cidrs": [
+            "203.0.113.0/24"
+          ]
+        },
+        "services": [
+          {
+            "id": "youtube",
+            "title": "YouTube",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "youtube.com",
+              "youtu.be",
+              "ytimg.com",
+              "googlevideo.com",
+              "youtubei.googleapis.com",
+              "youtube.googleapis.com",
+              "youtube-nocookie.com",
+              "ggpht.com"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.google.android.youtube",
+              "app.revanced.android.youtube"
+            ]
+          },
+          {
+            "id": "discord",
+            "title": "Discord",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "discord.com",
+              "discordapp.com",
+              "discordapp.net",
+              "discord.gg",
+              "discord.media",
+              "discordcdn.com",
+              "discord.co",
+              "discordstatus.com",
+              "dis.gd"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.discord"
+            ]
+          }
+        ],
+        "custom": null
+      },
+      "domain": "a.allowed.example",
+      "ip": "",
+      "port": 443,
+      "proto": "tcp",
+      "pkg": "",
+      "caps": {
+        "awg_enabled": true,
+        "dpi_enabled": true,
+        "doh_enabled": true,
+        "ai_dns_failed": false,
+        "supercell_dns_failed": false,
+        "github_route": ""
+      },
+      "want": {
+        "action": "awg",
+        "reason": "default"
+      }
+    },
+    {
+      "name": "whitelist-hit-v4-mapped-v6",
+      "policy": {
+        "mode": "smart",
+        "default_action": "awg",
+        "filter_mode": "whitelist",
+        "ai": {
+          "apps": [
+            "com.openai.chatgpt",
+            "com.anthropic.claude",
+            "com.google.android.apps.bard",
+            "ai.perplexity.app.android",
+            "ai.x.grok"
+          ],
+          "domains": [
+            "openai.com",
+            "chatgpt.com",
+            "oaistatic.com",
+            "oaiusercontent.com",
+            "oaistatsig.com",
+            "chatgpt.livekit.cloud",
+            "cdn.openaimerge.com",
+            "claude.ai",
+            "anthropic.com",
+            "claudeusercontent.com",
+            "claude.site",
+            "platform.claude.com",
+            "gemini.google.com",
+            "bard.google.com",
+            "gemini.google",
+            "gemini.gstatic.com",
+            "geminiweb-pa.clients6.google.com",
+            "aistudio.google.com",
+            "ai.studio",
+            "generativelanguage.googleapis.com",
+            "ai.google.dev",
+            "makersuite.google.com",
+            "alkalimakersuite-pa.clients6.google.com",
+            "aisandbox-pa.googleapis.com",
+            "aisandbox-pa-webchannel.clients6.google.com",
+            "waa-pa.clients6.google.com",
+            "notebook.google.com",
+            "notebook.google",
+            "notebooklm.google.com",
+            "notebooklm.google",
+            "notebooklm-pa.googleapis.com",
+            "flow.google.com",
+            "jules.google.com",
+            "labs.google",
+            "flowmusic.app",
+            "flowmusic.google",
+            "producer.ai",
+            "robinfrontend-pa.googleapis.com",
+            "proactivebackend-pa.googleapis.com",
+            "geller-pa.googleapis.com",
+            "perplexity.ai",
+            "x.ai",
+            "grok.com",
+            "z.ai",
+            "kimi.com",
+            "copilot.microsoft.com",
+            "openrouter.ai",
+            "huggingface.co",
+            "hf.co",
+            "antigravity.google",
+            "antigravity-unleash.goog",
+            "cloudcode-pa.googleapis.com",
+            "daily-cloudcode-pa.googleapis.com",
+            "aicode.googleapis.com",
+            "businessaicode.googleapis.com",
+            "feedback-pa.googleapis.com",
+            "firebaselogging-pa.googleapis.com",
+            "githubcopilot.com",
+            "cursor.com",
+            "cursor.sh",
+            "cursorapi.com",
+            "opencode.ai",
+            "windsurf.com",
+            "codeium.com",
+            "v0.dev"
+          ]
+        },
+        "blacklist": {
+          "apps": null,
+          "domains": [
+            "*.ru",
+            "*.su",
+            "*.рф",
+            "donationalerts.com"
+          ]
+        },
+        "whitelist": {
+          "apps": [
+            "com.example.allowed"
+          ],
+          "domains": [
+            "allowed.example"
+          ],
+          "cidrs": [
+            "203.0.113.0/24"
+          ]
+        },
+        "services": [
+          {
+            "id": "youtube",
+            "title": "YouTube",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "youtube.com",
+              "youtu.be",
+              "ytimg.com",
+              "googlevideo.com",
+              "youtubei.googleapis.com",
+              "youtube.googleapis.com",
+              "youtube-nocookie.com",
+              "ggpht.com"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.google.android.youtube",
+              "app.revanced.android.youtube"
+            ]
+          },
+          {
+            "id": "discord",
+            "title": "Discord",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "discord.com",
+              "discordapp.com",
+              "discordapp.net",
+              "discord.gg",
+              "discord.media",
+              "discordcdn.com",
+              "discord.co",
+              "discordstatus.com",
+              "dis.gd"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.discord"
+            ]
+          }
+        ],
+        "custom": null
+      },
+      "domain": "",
+      "ip": "::ffff:203.0.113.5",
+      "port": 443,
+      "proto": "tcp",
+      "pkg": "",
+      "caps": {
+        "awg_enabled": true,
+        "dpi_enabled": true,
+        "doh_enabled": true,
+        "ai_dns_failed": false,
+        "supercell_dns_failed": false,
+        "github_route": ""
+      },
+      "want": {
+        "action": "awg",
+        "reason": "default"
+      }
+    },
+    {
+      "name": "custom-domain-block",
+      "policy": {
+        "mode": "smart",
+        "default_action": "awg",
+        "filter_mode": "blacklist",
+        "ai": {
+          "apps": [
+            "com.openai.chatgpt",
+            "com.anthropic.claude",
+            "com.google.android.apps.bard",
+            "ai.perplexity.app.android",
+            "ai.x.grok"
+          ],
+          "domains": [
+            "openai.com",
+            "chatgpt.com",
+            "oaistatic.com",
+            "oaiusercontent.com",
+            "oaistatsig.com",
+            "chatgpt.livekit.cloud",
+            "cdn.openaimerge.com",
+            "claude.ai",
+            "anthropic.com",
+            "claudeusercontent.com",
+            "claude.site",
+            "platform.claude.com",
+            "gemini.google.com",
+            "bard.google.com",
+            "gemini.google",
+            "gemini.gstatic.com",
+            "geminiweb-pa.clients6.google.com",
+            "aistudio.google.com",
+            "ai.studio",
+            "generativelanguage.googleapis.com",
+            "ai.google.dev",
+            "makersuite.google.com",
+            "alkalimakersuite-pa.clients6.google.com",
+            "aisandbox-pa.googleapis.com",
+            "aisandbox-pa-webchannel.clients6.google.com",
+            "waa-pa.clients6.google.com",
+            "notebook.google.com",
+            "notebook.google",
+            "notebooklm.google.com",
+            "notebooklm.google",
+            "notebooklm-pa.googleapis.com",
+            "flow.google.com",
+            "jules.google.com",
+            "labs.google",
+            "flowmusic.app",
+            "flowmusic.google",
+            "producer.ai",
+            "robinfrontend-pa.googleapis.com",
+            "proactivebackend-pa.googleapis.com",
+            "geller-pa.googleapis.com",
+            "perplexity.ai",
+            "x.ai",
+            "grok.com",
+            "z.ai",
+            "kimi.com",
+            "copilot.microsoft.com",
+            "openrouter.ai",
+            "huggingface.co",
+            "hf.co",
+            "antigravity.google",
+            "antigravity-unleash.goog",
+            "cloudcode-pa.googleapis.com",
+            "daily-cloudcode-pa.googleapis.com",
+            "aicode.googleapis.com",
+            "businessaicode.googleapis.com",
+            "feedback-pa.googleapis.com",
+            "firebaselogging-pa.googleapis.com",
+            "githubcopilot.com",
+            "cursor.com",
+            "cursor.sh",
+            "cursorapi.com",
+            "opencode.ai",
+            "windsurf.com",
+            "codeium.com",
+            "v0.dev"
+          ]
+        },
+        "blacklist": {
+          "apps": null,
+          "domains": [
+            "*.ru",
+            "*.su",
+            "*.рф",
+            "donationalerts.com"
+          ]
+        },
+        "whitelist": {
+          "apps": null,
+          "domains": null
+        },
+        "services": [
+          {
+            "id": "youtube",
+            "title": "YouTube",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "youtube.com",
+              "youtu.be",
+              "ytimg.com",
+              "googlevideo.com",
+              "youtubei.googleapis.com",
+              "youtube.googleapis.com",
+              "youtube-nocookie.com",
+              "ggpht.com"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.google.android.youtube",
+              "app.revanced.android.youtube"
+            ]
+          },
+          {
+            "id": "discord",
+            "title": "Discord",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "discord.com",
+              "discordapp.com",
+              "discordapp.net",
+              "discord.gg",
+              "discord.media",
+              "discordcdn.com",
+              "discord.co",
+              "discordstatus.com",
+              "dis.gd"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.discord"
+            ]
+          }
+        ],
+        "custom": [
+          {
+            "pattern": "foo.bar",
+            "kind": "domain",
+            "action": "block"
+          },
+          {
+            "pattern": "198.51.100.0/24",
+            "kind": "cidr",
+            "action": "direct"
+          },
+          {
+            "pattern": "com.custom.app",
+            "kind": "app",
+            "action": "tgws"
+          }
+        ]
+      },
+      "domain": "x.foo.bar",
+      "ip": "",
+      "port": 443,
+      "proto": "tcp",
+      "pkg": "",
+      "caps": {
+        "awg_enabled": true,
+        "dpi_enabled": true,
+        "doh_enabled": true,
+        "ai_dns_failed": false,
+        "supercell_dns_failed": false,
+        "github_route": ""
+      },
+      "want": {
+        "action": "block",
+        "reason": "custom"
+      }
+    },
+    {
+      "name": "custom-cidr-direct",
+      "policy": {
+        "mode": "smart",
+        "default_action": "awg",
+        "filter_mode": "blacklist",
+        "ai": {
+          "apps": [
+            "com.openai.chatgpt",
+            "com.anthropic.claude",
+            "com.google.android.apps.bard",
+            "ai.perplexity.app.android",
+            "ai.x.grok"
+          ],
+          "domains": [
+            "openai.com",
+            "chatgpt.com",
+            "oaistatic.com",
+            "oaiusercontent.com",
+            "oaistatsig.com",
+            "chatgpt.livekit.cloud",
+            "cdn.openaimerge.com",
+            "claude.ai",
+            "anthropic.com",
+            "claudeusercontent.com",
+            "claude.site",
+            "platform.claude.com",
+            "gemini.google.com",
+            "bard.google.com",
+            "gemini.google",
+            "gemini.gstatic.com",
+            "geminiweb-pa.clients6.google.com",
+            "aistudio.google.com",
+            "ai.studio",
+            "generativelanguage.googleapis.com",
+            "ai.google.dev",
+            "makersuite.google.com",
+            "alkalimakersuite-pa.clients6.google.com",
+            "aisandbox-pa.googleapis.com",
+            "aisandbox-pa-webchannel.clients6.google.com",
+            "waa-pa.clients6.google.com",
+            "notebook.google.com",
+            "notebook.google",
+            "notebooklm.google.com",
+            "notebooklm.google",
+            "notebooklm-pa.googleapis.com",
+            "flow.google.com",
+            "jules.google.com",
+            "labs.google",
+            "flowmusic.app",
+            "flowmusic.google",
+            "producer.ai",
+            "robinfrontend-pa.googleapis.com",
+            "proactivebackend-pa.googleapis.com",
+            "geller-pa.googleapis.com",
+            "perplexity.ai",
+            "x.ai",
+            "grok.com",
+            "z.ai",
+            "kimi.com",
+            "copilot.microsoft.com",
+            "openrouter.ai",
+            "huggingface.co",
+            "hf.co",
+            "antigravity.google",
+            "antigravity-unleash.goog",
+            "cloudcode-pa.googleapis.com",
+            "daily-cloudcode-pa.googleapis.com",
+            "aicode.googleapis.com",
+            "businessaicode.googleapis.com",
+            "feedback-pa.googleapis.com",
+            "firebaselogging-pa.googleapis.com",
+            "githubcopilot.com",
+            "cursor.com",
+            "cursor.sh",
+            "cursorapi.com",
+            "opencode.ai",
+            "windsurf.com",
+            "codeium.com",
+            "v0.dev"
+          ]
+        },
+        "blacklist": {
+          "apps": null,
+          "domains": [
+            "*.ru",
+            "*.su",
+            "*.рф",
+            "donationalerts.com"
+          ]
+        },
+        "whitelist": {
+          "apps": null,
+          "domains": null
+        },
+        "services": [
+          {
+            "id": "youtube",
+            "title": "YouTube",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "youtube.com",
+              "youtu.be",
+              "ytimg.com",
+              "googlevideo.com",
+              "youtubei.googleapis.com",
+              "youtube.googleapis.com",
+              "youtube-nocookie.com",
+              "ggpht.com"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.google.android.youtube",
+              "app.revanced.android.youtube"
+            ]
+          },
+          {
+            "id": "discord",
+            "title": "Discord",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "discord.com",
+              "discordapp.com",
+              "discordapp.net",
+              "discord.gg",
+              "discord.media",
+              "discordcdn.com",
+              "discord.co",
+              "discordstatus.com",
+              "dis.gd"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.discord"
+            ]
+          }
+        ],
+        "custom": [
+          {
+            "pattern": "foo.bar",
+            "kind": "domain",
+            "action": "block"
+          },
+          {
+            "pattern": "198.51.100.0/24",
+            "kind": "cidr",
+            "action": "direct"
+          },
+          {
+            "pattern": "com.custom.app",
+            "kind": "app",
+            "action": "tgws"
+          }
+        ]
+      },
+      "domain": "",
+      "ip": "198.51.100.42",
+      "port": 443,
+      "proto": "tcp",
+      "pkg": "",
+      "caps": {
+        "awg_enabled": true,
+        "dpi_enabled": true,
+        "doh_enabled": true,
+        "ai_dns_failed": false,
+        "supercell_dns_failed": false,
+        "github_route": ""
+      },
+      "want": {
+        "action": "direct",
+        "reason": "custom"
+      }
+    },
+    {
+      "name": "custom-app-tgws",
+      "policy": {
+        "mode": "smart",
+        "default_action": "awg",
+        "filter_mode": "blacklist",
+        "ai": {
+          "apps": [
+            "com.openai.chatgpt",
+            "com.anthropic.claude",
+            "com.google.android.apps.bard",
+            "ai.perplexity.app.android",
+            "ai.x.grok"
+          ],
+          "domains": [
+            "openai.com",
+            "chatgpt.com",
+            "oaistatic.com",
+            "oaiusercontent.com",
+            "oaistatsig.com",
+            "chatgpt.livekit.cloud",
+            "cdn.openaimerge.com",
+            "claude.ai",
+            "anthropic.com",
+            "claudeusercontent.com",
+            "claude.site",
+            "platform.claude.com",
+            "gemini.google.com",
+            "bard.google.com",
+            "gemini.google",
+            "gemini.gstatic.com",
+            "geminiweb-pa.clients6.google.com",
+            "aistudio.google.com",
+            "ai.studio",
+            "generativelanguage.googleapis.com",
+            "ai.google.dev",
+            "makersuite.google.com",
+            "alkalimakersuite-pa.clients6.google.com",
+            "aisandbox-pa.googleapis.com",
+            "aisandbox-pa-webchannel.clients6.google.com",
+            "waa-pa.clients6.google.com",
+            "notebook.google.com",
+            "notebook.google",
+            "notebooklm.google.com",
+            "notebooklm.google",
+            "notebooklm-pa.googleapis.com",
+            "flow.google.com",
+            "jules.google.com",
+            "labs.google",
+            "flowmusic.app",
+            "flowmusic.google",
+            "producer.ai",
+            "robinfrontend-pa.googleapis.com",
+            "proactivebackend-pa.googleapis.com",
+            "geller-pa.googleapis.com",
+            "perplexity.ai",
+            "x.ai",
+            "grok.com",
+            "z.ai",
+            "kimi.com",
+            "copilot.microsoft.com",
+            "openrouter.ai",
+            "huggingface.co",
+            "hf.co",
+            "antigravity.google",
+            "antigravity-unleash.goog",
+            "cloudcode-pa.googleapis.com",
+            "daily-cloudcode-pa.googleapis.com",
+            "aicode.googleapis.com",
+            "businessaicode.googleapis.com",
+            "feedback-pa.googleapis.com",
+            "firebaselogging-pa.googleapis.com",
+            "githubcopilot.com",
+            "cursor.com",
+            "cursor.sh",
+            "cursorapi.com",
+            "opencode.ai",
+            "windsurf.com",
+            "codeium.com",
+            "v0.dev"
+          ]
+        },
+        "blacklist": {
+          "apps": null,
+          "domains": [
+            "*.ru",
+            "*.su",
+            "*.рф",
+            "donationalerts.com"
+          ]
+        },
+        "whitelist": {
+          "apps": null,
+          "domains": null
+        },
+        "services": [
+          {
+            "id": "youtube",
+            "title": "YouTube",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "youtube.com",
+              "youtu.be",
+              "ytimg.com",
+              "googlevideo.com",
+              "youtubei.googleapis.com",
+              "youtube.googleapis.com",
+              "youtube-nocookie.com",
+              "ggpht.com"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.google.android.youtube",
+              "app.revanced.android.youtube"
+            ]
+          },
+          {
+            "id": "discord",
+            "title": "Discord",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "discord.com",
+              "discordapp.com",
+              "discordapp.net",
+              "discord.gg",
+              "discord.media",
+              "discordcdn.com",
+              "discord.co",
+              "discordstatus.com",
+              "dis.gd"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.discord"
+            ]
+          }
+        ],
+        "custom": [
+          {
+            "pattern": "foo.bar",
+            "kind": "domain",
+            "action": "block"
+          },
+          {
+            "pattern": "198.51.100.0/24",
+            "kind": "cidr",
+            "action": "direct"
+          },
+          {
+            "pattern": "com.custom.app",
+            "kind": "app",
+            "action": "tgws"
+          }
+        ]
+      },
+      "domain": "",
+      "ip": "",
+      "port": 443,
+      "proto": "tcp",
+      "pkg": "com.custom.app",
+      "caps": {
+        "awg_enabled": true,
+        "dpi_enabled": true,
+        "doh_enabled": true,
+        "ai_dns_failed": false,
+        "supercell_dns_failed": false,
+        "github_route": ""
+      },
+      "want": {
+        "action": "tgws",
+        "reason": "custom"
+      }
+    },
+    {
+      "name": "dpi-only-yt-tcp",
+      "policy": {
+        "mode": "dpi_only",
+        "default_action": "dpi",
+        "filter_mode": "blacklist",
+        "ai": {
+          "apps": [
+            "com.openai.chatgpt",
+            "com.anthropic.claude",
+            "com.google.android.apps.bard",
+            "ai.perplexity.app.android",
+            "ai.x.grok"
+          ],
+          "domains": [
+            "openai.com",
+            "chatgpt.com",
+            "oaistatic.com",
+            "oaiusercontent.com",
+            "oaistatsig.com",
+            "chatgpt.livekit.cloud",
+            "cdn.openaimerge.com",
+            "claude.ai",
+            "anthropic.com",
+            "claudeusercontent.com",
+            "claude.site",
+            "platform.claude.com",
+            "gemini.google.com",
+            "bard.google.com",
+            "gemini.google",
+            "gemini.gstatic.com",
+            "geminiweb-pa.clients6.google.com",
+            "aistudio.google.com",
+            "ai.studio",
+            "generativelanguage.googleapis.com",
+            "ai.google.dev",
+            "makersuite.google.com",
+            "alkalimakersuite-pa.clients6.google.com",
+            "aisandbox-pa.googleapis.com",
+            "aisandbox-pa-webchannel.clients6.google.com",
+            "waa-pa.clients6.google.com",
+            "notebook.google.com",
+            "notebook.google",
+            "notebooklm.google.com",
+            "notebooklm.google",
+            "notebooklm-pa.googleapis.com",
+            "flow.google.com",
+            "jules.google.com",
+            "labs.google",
+            "flowmusic.app",
+            "flowmusic.google",
+            "producer.ai",
+            "robinfrontend-pa.googleapis.com",
+            "proactivebackend-pa.googleapis.com",
+            "geller-pa.googleapis.com",
+            "perplexity.ai",
+            "x.ai",
+            "grok.com",
+            "z.ai",
+            "kimi.com",
+            "copilot.microsoft.com",
+            "openrouter.ai",
+            "huggingface.co",
+            "hf.co",
+            "antigravity.google",
+            "antigravity-unleash.goog",
+            "cloudcode-pa.googleapis.com",
+            "daily-cloudcode-pa.googleapis.com",
+            "aicode.googleapis.com",
+            "businessaicode.googleapis.com",
+            "feedback-pa.googleapis.com",
+            "firebaselogging-pa.googleapis.com",
+            "githubcopilot.com",
+            "cursor.com",
+            "cursor.sh",
+            "cursorapi.com",
+            "opencode.ai",
+            "windsurf.com",
+            "codeium.com",
+            "v0.dev"
+          ]
+        },
+        "blacklist": {
+          "apps": null,
+          "domains": [
+            "*.ru",
+            "*.su",
+            "*.рф",
+            "donationalerts.com"
+          ]
+        },
+        "whitelist": {
+          "apps": null,
+          "domains": null
+        },
+        "services": [
+          {
+            "id": "youtube",
+            "title": "YouTube",
+            "enabled": true,
+            "action": "dpi",
+            "domains": [
+              "youtube.com",
+              "youtu.be",
+              "ytimg.com",
+              "googlevideo.com",
+              "youtubei.googleapis.com",
+              "youtube.googleapis.com",
+              "youtube-nocookie.com",
+              "ggpht.com"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.google.android.youtube",
+              "app.revanced.android.youtube"
+            ]
+          },
+          {
+            "id": "discord",
+            "title": "Discord",
+            "enabled": true,
+            "action": "dpi",
+            "domains": [
+              "discord.com",
+              "discordapp.com",
+              "discordapp.net",
+              "discord.gg",
+              "discord.media",
+              "discordcdn.com",
+              "discord.co",
+              "discordstatus.com",
+              "dis.gd"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.discord"
+            ]
+          }
+        ],
+        "custom": null
+      },
+      "domain": "www.youtube.com",
+      "ip": "",
+      "port": 443,
+      "proto": "tcp",
+      "pkg": "",
+      "caps": {
+        "awg_enabled": true,
+        "dpi_enabled": true,
+        "doh_enabled": true,
+        "ai_dns_failed": false,
+        "supercell_dns_failed": false,
+        "github_route": ""
+      },
+      "want": {
+        "action": "dpi",
+        "reason": "youtube"
+      }
+    },
+    {
+      "name": "dpi-only-yt-quic-drop",
+      "policy": {
+        "mode": "dpi_only",
+        "default_action": "dpi",
+        "filter_mode": "blacklist",
+        "ai": {
+          "apps": [
+            "com.openai.chatgpt",
+            "com.anthropic.claude",
+            "com.google.android.apps.bard",
+            "ai.perplexity.app.android",
+            "ai.x.grok"
+          ],
+          "domains": [
+            "openai.com",
+            "chatgpt.com",
+            "oaistatic.com",
+            "oaiusercontent.com",
+            "oaistatsig.com",
+            "chatgpt.livekit.cloud",
+            "cdn.openaimerge.com",
+            "claude.ai",
+            "anthropic.com",
+            "claudeusercontent.com",
+            "claude.site",
+            "platform.claude.com",
+            "gemini.google.com",
+            "bard.google.com",
+            "gemini.google",
+            "gemini.gstatic.com",
+            "geminiweb-pa.clients6.google.com",
+            "aistudio.google.com",
+            "ai.studio",
+            "generativelanguage.googleapis.com",
+            "ai.google.dev",
+            "makersuite.google.com",
+            "alkalimakersuite-pa.clients6.google.com",
+            "aisandbox-pa.googleapis.com",
+            "aisandbox-pa-webchannel.clients6.google.com",
+            "waa-pa.clients6.google.com",
+            "notebook.google.com",
+            "notebook.google",
+            "notebooklm.google.com",
+            "notebooklm.google",
+            "notebooklm-pa.googleapis.com",
+            "flow.google.com",
+            "jules.google.com",
+            "labs.google",
+            "flowmusic.app",
+            "flowmusic.google",
+            "producer.ai",
+            "robinfrontend-pa.googleapis.com",
+            "proactivebackend-pa.googleapis.com",
+            "geller-pa.googleapis.com",
+            "perplexity.ai",
+            "x.ai",
+            "grok.com",
+            "z.ai",
+            "kimi.com",
+            "copilot.microsoft.com",
+            "openrouter.ai",
+            "huggingface.co",
+            "hf.co",
+            "antigravity.google",
+            "antigravity-unleash.goog",
+            "cloudcode-pa.googleapis.com",
+            "daily-cloudcode-pa.googleapis.com",
+            "aicode.googleapis.com",
+            "businessaicode.googleapis.com",
+            "feedback-pa.googleapis.com",
+            "firebaselogging-pa.googleapis.com",
+            "githubcopilot.com",
+            "cursor.com",
+            "cursor.sh",
+            "cursorapi.com",
+            "opencode.ai",
+            "windsurf.com",
+            "codeium.com",
+            "v0.dev"
+          ]
+        },
+        "blacklist": {
+          "apps": null,
+          "domains": [
+            "*.ru",
+            "*.su",
+            "*.рф",
+            "donationalerts.com"
+          ]
+        },
+        "whitelist": {
+          "apps": null,
+          "domains": null
+        },
+        "services": [
+          {
+            "id": "youtube",
+            "title": "YouTube",
+            "enabled": true,
+            "action": "dpi",
+            "domains": [
+              "youtube.com",
+              "youtu.be",
+              "ytimg.com",
+              "googlevideo.com",
+              "youtubei.googleapis.com",
+              "youtube.googleapis.com",
+              "youtube-nocookie.com",
+              "ggpht.com"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.google.android.youtube",
+              "app.revanced.android.youtube"
+            ]
+          },
+          {
+            "id": "discord",
+            "title": "Discord",
+            "enabled": true,
+            "action": "dpi",
+            "domains": [
+              "discord.com",
+              "discordapp.com",
+              "discordapp.net",
+              "discord.gg",
+              "discord.media",
+              "discordcdn.com",
+              "discord.co",
+              "discordstatus.com",
+              "dis.gd"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.discord"
+            ]
+          }
+        ],
+        "custom": null
+      },
+      "domain": "i.ytimg.com",
+      "ip": "",
+      "port": 443,
+      "proto": "udp",
+      "pkg": "",
+      "caps": {
+        "awg_enabled": true,
+        "dpi_enabled": true,
+        "doh_enabled": true,
+        "ai_dns_failed": false,
+        "supercell_dns_failed": false,
+        "github_route": ""
+      },
+      "want": {
+        "action": "block",
+        "reason": "youtube-quic-drop"
+      }
+    },
+    {
+      "name": "dpi-only-dc-voice-awg",
+      "policy": {
+        "mode": "dpi_only",
+        "default_action": "dpi",
+        "filter_mode": "blacklist",
+        "ai": {
+          "apps": [
+            "com.openai.chatgpt",
+            "com.anthropic.claude",
+            "com.google.android.apps.bard",
+            "ai.perplexity.app.android",
+            "ai.x.grok"
+          ],
+          "domains": [
+            "openai.com",
+            "chatgpt.com",
+            "oaistatic.com",
+            "oaiusercontent.com",
+            "oaistatsig.com",
+            "chatgpt.livekit.cloud",
+            "cdn.openaimerge.com",
+            "claude.ai",
+            "anthropic.com",
+            "claudeusercontent.com",
+            "claude.site",
+            "platform.claude.com",
+            "gemini.google.com",
+            "bard.google.com",
+            "gemini.google",
+            "gemini.gstatic.com",
+            "geminiweb-pa.clients6.google.com",
+            "aistudio.google.com",
+            "ai.studio",
+            "generativelanguage.googleapis.com",
+            "ai.google.dev",
+            "makersuite.google.com",
+            "alkalimakersuite-pa.clients6.google.com",
+            "aisandbox-pa.googleapis.com",
+            "aisandbox-pa-webchannel.clients6.google.com",
+            "waa-pa.clients6.google.com",
+            "notebook.google.com",
+            "notebook.google",
+            "notebooklm.google.com",
+            "notebooklm.google",
+            "notebooklm-pa.googleapis.com",
+            "flow.google.com",
+            "jules.google.com",
+            "labs.google",
+            "flowmusic.app",
+            "flowmusic.google",
+            "producer.ai",
+            "robinfrontend-pa.googleapis.com",
+            "proactivebackend-pa.googleapis.com",
+            "geller-pa.googleapis.com",
+            "perplexity.ai",
+            "x.ai",
+            "grok.com",
+            "z.ai",
+            "kimi.com",
+            "copilot.microsoft.com",
+            "openrouter.ai",
+            "huggingface.co",
+            "hf.co",
+            "antigravity.google",
+            "antigravity-unleash.goog",
+            "cloudcode-pa.googleapis.com",
+            "daily-cloudcode-pa.googleapis.com",
+            "aicode.googleapis.com",
+            "businessaicode.googleapis.com",
+            "feedback-pa.googleapis.com",
+            "firebaselogging-pa.googleapis.com",
+            "githubcopilot.com",
+            "cursor.com",
+            "cursor.sh",
+            "cursorapi.com",
+            "opencode.ai",
+            "windsurf.com",
+            "codeium.com",
+            "v0.dev"
+          ]
+        },
+        "blacklist": {
+          "apps": null,
+          "domains": [
+            "*.ru",
+            "*.su",
+            "*.рф",
+            "donationalerts.com"
+          ]
+        },
+        "whitelist": {
+          "apps": null,
+          "domains": null
+        },
+        "services": [
+          {
+            "id": "youtube",
+            "title": "YouTube",
+            "enabled": true,
+            "action": "dpi",
+            "domains": [
+              "youtube.com",
+              "youtu.be",
+              "ytimg.com",
+              "googlevideo.com",
+              "youtubei.googleapis.com",
+              "youtube.googleapis.com",
+              "youtube-nocookie.com",
+              "ggpht.com"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.google.android.youtube",
+              "app.revanced.android.youtube"
+            ]
+          },
+          {
+            "id": "discord",
+            "title": "Discord",
+            "enabled": true,
+            "action": "dpi",
+            "domains": [
+              "discord.com",
+              "discordapp.com",
+              "discordapp.net",
+              "discord.gg",
+              "discord.media",
+              "discordcdn.com",
+              "discord.co",
+              "discordstatus.com",
+              "dis.gd"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.discord"
+            ]
+          }
+        ],
+        "custom": null
+      },
+      "domain": "discord.media",
+      "ip": "",
+      "port": 50000,
+      "proto": "udp",
+      "pkg": "",
+      "caps": {
+        "awg_enabled": true,
+        "dpi_enabled": true,
+        "doh_enabled": true,
+        "ai_dns_failed": false,
+        "supercell_dns_failed": false,
+        "github_route": ""
+      },
+      "want": {
+        "action": "awg",
+        "reason": "discord-udp-\u003eawg"
+      }
+    },
+    {
+      "name": "dpi-only-dpi-off-awg",
+      "policy": {
+        "mode": "dpi_only",
+        "default_action": "dpi",
+        "filter_mode": "blacklist",
+        "ai": {
+          "apps": [
+            "com.openai.chatgpt",
+            "com.anthropic.claude",
+            "com.google.android.apps.bard",
+            "ai.perplexity.app.android",
+            "ai.x.grok"
+          ],
+          "domains": [
+            "openai.com",
+            "chatgpt.com",
+            "oaistatic.com",
+            "oaiusercontent.com",
+            "oaistatsig.com",
+            "chatgpt.livekit.cloud",
+            "cdn.openaimerge.com",
+            "claude.ai",
+            "anthropic.com",
+            "claudeusercontent.com",
+            "claude.site",
+            "platform.claude.com",
+            "gemini.google.com",
+            "bard.google.com",
+            "gemini.google",
+            "gemini.gstatic.com",
+            "geminiweb-pa.clients6.google.com",
+            "aistudio.google.com",
+            "ai.studio",
+            "generativelanguage.googleapis.com",
+            "ai.google.dev",
+            "makersuite.google.com",
+            "alkalimakersuite-pa.clients6.google.com",
+            "aisandbox-pa.googleapis.com",
+            "aisandbox-pa-webchannel.clients6.google.com",
+            "waa-pa.clients6.google.com",
+            "notebook.google.com",
+            "notebook.google",
+            "notebooklm.google.com",
+            "notebooklm.google",
+            "notebooklm-pa.googleapis.com",
+            "flow.google.com",
+            "jules.google.com",
+            "labs.google",
+            "flowmusic.app",
+            "flowmusic.google",
+            "producer.ai",
+            "robinfrontend-pa.googleapis.com",
+            "proactivebackend-pa.googleapis.com",
+            "geller-pa.googleapis.com",
+            "perplexity.ai",
+            "x.ai",
+            "grok.com",
+            "z.ai",
+            "kimi.com",
+            "copilot.microsoft.com",
+            "openrouter.ai",
+            "huggingface.co",
+            "hf.co",
+            "antigravity.google",
+            "antigravity-unleash.goog",
+            "cloudcode-pa.googleapis.com",
+            "daily-cloudcode-pa.googleapis.com",
+            "aicode.googleapis.com",
+            "businessaicode.googleapis.com",
+            "feedback-pa.googleapis.com",
+            "firebaselogging-pa.googleapis.com",
+            "githubcopilot.com",
+            "cursor.com",
+            "cursor.sh",
+            "cursorapi.com",
+            "opencode.ai",
+            "windsurf.com",
+            "codeium.com",
+            "v0.dev"
+          ]
+        },
+        "blacklist": {
+          "apps": null,
+          "domains": [
+            "*.ru",
+            "*.su",
+            "*.рф",
+            "donationalerts.com"
+          ]
+        },
+        "whitelist": {
+          "apps": null,
+          "domains": null
+        },
+        "services": [
+          {
+            "id": "youtube",
+            "title": "YouTube",
+            "enabled": true,
+            "action": "dpi",
+            "domains": [
+              "youtube.com",
+              "youtu.be",
+              "ytimg.com",
+              "googlevideo.com",
+              "youtubei.googleapis.com",
+              "youtube.googleapis.com",
+              "youtube-nocookie.com",
+              "ggpht.com"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.google.android.youtube",
+              "app.revanced.android.youtube"
+            ]
+          },
+          {
+            "id": "discord",
+            "title": "Discord",
+            "enabled": true,
+            "action": "dpi",
+            "domains": [
+              "discord.com",
+              "discordapp.com",
+              "discordapp.net",
+              "discord.gg",
+              "discord.media",
+              "discordcdn.com",
+              "discord.co",
+              "discordstatus.com",
+              "dis.gd"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.discord"
+            ]
+          }
+        ],
+        "custom": null
+      },
+      "domain": "www.youtube.com",
+      "ip": "",
+      "port": 443,
+      "proto": "tcp",
+      "pkg": "",
+      "caps": {
+        "awg_enabled": true,
+        "dpi_enabled": false,
+        "doh_enabled": true,
+        "ai_dns_failed": false,
+        "supercell_dns_failed": false,
+        "github_route": ""
+      },
+      "want": {
+        "action": "awg",
+        "reason": "youtube-dpi-off-\u003eawg"
+      }
+    },
+    {
+      "name": "dpi-only-all-off",
+      "policy": {
+        "mode": "dpi_only",
+        "default_action": "dpi",
+        "filter_mode": "blacklist",
+        "ai": {
+          "apps": [
+            "com.openai.chatgpt",
+            "com.anthropic.claude",
+            "com.google.android.apps.bard",
+            "ai.perplexity.app.android",
+            "ai.x.grok"
+          ],
+          "domains": [
+            "openai.com",
+            "chatgpt.com",
+            "oaistatic.com",
+            "oaiusercontent.com",
+            "oaistatsig.com",
+            "chatgpt.livekit.cloud",
+            "cdn.openaimerge.com",
+            "claude.ai",
+            "anthropic.com",
+            "claudeusercontent.com",
+            "claude.site",
+            "platform.claude.com",
+            "gemini.google.com",
+            "bard.google.com",
+            "gemini.google",
+            "gemini.gstatic.com",
+            "geminiweb-pa.clients6.google.com",
+            "aistudio.google.com",
+            "ai.studio",
+            "generativelanguage.googleapis.com",
+            "ai.google.dev",
+            "makersuite.google.com",
+            "alkalimakersuite-pa.clients6.google.com",
+            "aisandbox-pa.googleapis.com",
+            "aisandbox-pa-webchannel.clients6.google.com",
+            "waa-pa.clients6.google.com",
+            "notebook.google.com",
+            "notebook.google",
+            "notebooklm.google.com",
+            "notebooklm.google",
+            "notebooklm-pa.googleapis.com",
+            "flow.google.com",
+            "jules.google.com",
+            "labs.google",
+            "flowmusic.app",
+            "flowmusic.google",
+            "producer.ai",
+            "robinfrontend-pa.googleapis.com",
+            "proactivebackend-pa.googleapis.com",
+            "geller-pa.googleapis.com",
+            "perplexity.ai",
+            "x.ai",
+            "grok.com",
+            "z.ai",
+            "kimi.com",
+            "copilot.microsoft.com",
+            "openrouter.ai",
+            "huggingface.co",
+            "hf.co",
+            "antigravity.google",
+            "antigravity-unleash.goog",
+            "cloudcode-pa.googleapis.com",
+            "daily-cloudcode-pa.googleapis.com",
+            "aicode.googleapis.com",
+            "businessaicode.googleapis.com",
+            "feedback-pa.googleapis.com",
+            "firebaselogging-pa.googleapis.com",
+            "githubcopilot.com",
+            "cursor.com",
+            "cursor.sh",
+            "cursorapi.com",
+            "opencode.ai",
+            "windsurf.com",
+            "codeium.com",
+            "v0.dev"
+          ]
+        },
+        "blacklist": {
+          "apps": null,
+          "domains": [
+            "*.ru",
+            "*.su",
+            "*.рф",
+            "donationalerts.com"
+          ]
+        },
+        "whitelist": {
+          "apps": null,
+          "domains": null
+        },
+        "services": [
+          {
+            "id": "youtube",
+            "title": "YouTube",
+            "enabled": true,
+            "action": "dpi",
+            "domains": [
+              "youtube.com",
+              "youtu.be",
+              "ytimg.com",
+              "googlevideo.com",
+              "youtubei.googleapis.com",
+              "youtube.googleapis.com",
+              "youtube-nocookie.com",
+              "ggpht.com"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.google.android.youtube",
+              "app.revanced.android.youtube"
+            ]
+          },
+          {
+            "id": "discord",
+            "title": "Discord",
+            "enabled": true,
+            "action": "dpi",
+            "domains": [
+              "discord.com",
+              "discordapp.com",
+              "discordapp.net",
+              "discord.gg",
+              "discord.media",
+              "discordcdn.com",
+              "discord.co",
+              "discordstatus.com",
+              "dis.gd"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.discord"
+            ]
+          }
+        ],
+        "custom": null
+      },
+      "domain": "www.youtube.com",
+      "ip": "",
+      "port": 443,
+      "proto": "tcp",
+      "pkg": "",
+      "caps": {
+        "awg_enabled": false,
+        "dpi_enabled": false,
+        "doh_enabled": false,
+        "ai_dns_failed": false,
+        "supercell_dns_failed": false,
+        "github_route": ""
+      },
+      "want": {
+        "action": "direct",
+        "reason": "youtube-dpi-off-\u003edirect"
+      }
+    },
+    {
+      "name": "github-auto-direct",
+      "policy": {
+        "mode": "smart",
+        "default_action": "awg",
+        "filter_mode": "blacklist",
+        "ai": {
+          "apps": [
+            "com.openai.chatgpt",
+            "com.anthropic.claude",
+            "com.google.android.apps.bard",
+            "ai.perplexity.app.android",
+            "ai.x.grok"
+          ],
+          "domains": [
+            "openai.com",
+            "chatgpt.com",
+            "oaistatic.com",
+            "oaiusercontent.com",
+            "oaistatsig.com",
+            "chatgpt.livekit.cloud",
+            "cdn.openaimerge.com",
+            "claude.ai",
+            "anthropic.com",
+            "claudeusercontent.com",
+            "claude.site",
+            "platform.claude.com",
+            "gemini.google.com",
+            "bard.google.com",
+            "gemini.google",
+            "gemini.gstatic.com",
+            "geminiweb-pa.clients6.google.com",
+            "aistudio.google.com",
+            "ai.studio",
+            "generativelanguage.googleapis.com",
+            "ai.google.dev",
+            "makersuite.google.com",
+            "alkalimakersuite-pa.clients6.google.com",
+            "aisandbox-pa.googleapis.com",
+            "aisandbox-pa-webchannel.clients6.google.com",
+            "waa-pa.clients6.google.com",
+            "notebook.google.com",
+            "notebook.google",
+            "notebooklm.google.com",
+            "notebooklm.google",
+            "notebooklm-pa.googleapis.com",
+            "flow.google.com",
+            "jules.google.com",
+            "labs.google",
+            "flowmusic.app",
+            "flowmusic.google",
+            "producer.ai",
+            "robinfrontend-pa.googleapis.com",
+            "proactivebackend-pa.googleapis.com",
+            "geller-pa.googleapis.com",
+            "perplexity.ai",
+            "x.ai",
+            "grok.com",
+            "z.ai",
+            "kimi.com",
+            "copilot.microsoft.com",
+            "openrouter.ai",
+            "huggingface.co",
+            "hf.co",
+            "antigravity.google",
+            "antigravity-unleash.goog",
+            "cloudcode-pa.googleapis.com",
+            "daily-cloudcode-pa.googleapis.com",
+            "aicode.googleapis.com",
+            "businessaicode.googleapis.com",
+            "feedback-pa.googleapis.com",
+            "firebaselogging-pa.googleapis.com",
+            "githubcopilot.com",
+            "cursor.com",
+            "cursor.sh",
+            "cursorapi.com",
+            "opencode.ai",
+            "windsurf.com",
+            "codeium.com",
+            "v0.dev"
+          ]
+        },
+        "blacklist": {
+          "apps": null,
+          "domains": [
+            "*.ru",
+            "*.su",
+            "*.рф",
+            "donationalerts.com"
+          ]
+        },
+        "whitelist": {
+          "apps": null,
+          "domains": null
+        },
+        "services": [
+          {
+            "id": "youtube",
+            "title": "YouTube",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "youtube.com",
+              "youtu.be",
+              "ytimg.com",
+              "googlevideo.com",
+              "youtubei.googleapis.com",
+              "youtube.googleapis.com",
+              "youtube-nocookie.com",
+              "ggpht.com"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.google.android.youtube",
+              "app.revanced.android.youtube"
+            ]
+          },
+          {
+            "id": "discord",
+            "title": "Discord",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "discord.com",
+              "discordapp.com",
+              "discordapp.net",
+              "discord.gg",
+              "discord.media",
+              "discordcdn.com",
+              "discord.co",
+              "discordstatus.com",
+              "dis.gd"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.discord"
+            ]
+          }
+        ],
+        "custom": null
+      },
+      "domain": "api.github.com",
+      "ip": "",
+      "port": 443,
+      "proto": "tcp",
+      "pkg": "",
+      "caps": {
+        "awg_enabled": true,
+        "dpi_enabled": true,
+        "doh_enabled": false,
+        "ai_dns_failed": false,
+        "supercell_dns_failed": false,
+        "github_route": "direct"
+      },
+      "want": {
+        "action": "direct",
+        "reason": "github-auto-\u003edirect"
+      }
+    },
+    {
+      "name": "github-auto-awg",
+      "policy": {
+        "mode": "smart",
+        "default_action": "awg",
+        "filter_mode": "blacklist",
+        "ai": {
+          "apps": [
+            "com.openai.chatgpt",
+            "com.anthropic.claude",
+            "com.google.android.apps.bard",
+            "ai.perplexity.app.android",
+            "ai.x.grok"
+          ],
+          "domains": [
+            "openai.com",
+            "chatgpt.com",
+            "oaistatic.com",
+            "oaiusercontent.com",
+            "oaistatsig.com",
+            "chatgpt.livekit.cloud",
+            "cdn.openaimerge.com",
+            "claude.ai",
+            "anthropic.com",
+            "claudeusercontent.com",
+            "claude.site",
+            "platform.claude.com",
+            "gemini.google.com",
+            "bard.google.com",
+            "gemini.google",
+            "gemini.gstatic.com",
+            "geminiweb-pa.clients6.google.com",
+            "aistudio.google.com",
+            "ai.studio",
+            "generativelanguage.googleapis.com",
+            "ai.google.dev",
+            "makersuite.google.com",
+            "alkalimakersuite-pa.clients6.google.com",
+            "aisandbox-pa.googleapis.com",
+            "aisandbox-pa-webchannel.clients6.google.com",
+            "waa-pa.clients6.google.com",
+            "notebook.google.com",
+            "notebook.google",
+            "notebooklm.google.com",
+            "notebooklm.google",
+            "notebooklm-pa.googleapis.com",
+            "flow.google.com",
+            "jules.google.com",
+            "labs.google",
+            "flowmusic.app",
+            "flowmusic.google",
+            "producer.ai",
+            "robinfrontend-pa.googleapis.com",
+            "proactivebackend-pa.googleapis.com",
+            "geller-pa.googleapis.com",
+            "perplexity.ai",
+            "x.ai",
+            "grok.com",
+            "z.ai",
+            "kimi.com",
+            "copilot.microsoft.com",
+            "openrouter.ai",
+            "huggingface.co",
+            "hf.co",
+            "antigravity.google",
+            "antigravity-unleash.goog",
+            "cloudcode-pa.googleapis.com",
+            "daily-cloudcode-pa.googleapis.com",
+            "aicode.googleapis.com",
+            "businessaicode.googleapis.com",
+            "feedback-pa.googleapis.com",
+            "firebaselogging-pa.googleapis.com",
+            "githubcopilot.com",
+            "cursor.com",
+            "cursor.sh",
+            "cursorapi.com",
+            "opencode.ai",
+            "windsurf.com",
+            "codeium.com",
+            "v0.dev"
+          ]
+        },
+        "blacklist": {
+          "apps": null,
+          "domains": [
+            "*.ru",
+            "*.su",
+            "*.рф",
+            "donationalerts.com"
+          ]
+        },
+        "whitelist": {
+          "apps": null,
+          "domains": null
+        },
+        "services": [
+          {
+            "id": "youtube",
+            "title": "YouTube",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "youtube.com",
+              "youtu.be",
+              "ytimg.com",
+              "googlevideo.com",
+              "youtubei.googleapis.com",
+              "youtube.googleapis.com",
+              "youtube-nocookie.com",
+              "ggpht.com"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.google.android.youtube",
+              "app.revanced.android.youtube"
+            ]
+          },
+          {
+            "id": "discord",
+            "title": "Discord",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "discord.com",
+              "discordapp.com",
+              "discordapp.net",
+              "discord.gg",
+              "discord.media",
+              "discordcdn.com",
+              "discord.co",
+              "discordstatus.com",
+              "dis.gd"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.discord"
+            ]
+          }
+        ],
+        "custom": null
+      },
+      "domain": "raw.githubusercontent.com",
+      "ip": "",
+      "port": 443,
+      "proto": "tcp",
+      "pkg": "",
+      "caps": {
+        "awg_enabled": true,
+        "dpi_enabled": true,
+        "doh_enabled": false,
+        "ai_dns_failed": false,
+        "supercell_dns_failed": false,
+        "github_route": "awg"
+      },
+      "want": {
+        "action": "awg",
+        "reason": "github-auto-\u003eawg"
+      }
+    },
+    {
+      "name": "awg-all-default",
+      "policy": {
+        "mode": "awg_all",
+        "default_action": "awg",
+        "filter_mode": "blacklist",
+        "ai": {
+          "apps": [
+            "com.openai.chatgpt",
+            "com.anthropic.claude",
+            "com.google.android.apps.bard",
+            "ai.perplexity.app.android",
+            "ai.x.grok"
+          ],
+          "domains": [
+            "openai.com",
+            "chatgpt.com",
+            "oaistatic.com",
+            "oaiusercontent.com",
+            "oaistatsig.com",
+            "chatgpt.livekit.cloud",
+            "cdn.openaimerge.com",
+            "claude.ai",
+            "anthropic.com",
+            "claudeusercontent.com",
+            "claude.site",
+            "platform.claude.com",
+            "gemini.google.com",
+            "bard.google.com",
+            "gemini.google",
+            "gemini.gstatic.com",
+            "geminiweb-pa.clients6.google.com",
+            "aistudio.google.com",
+            "ai.studio",
+            "generativelanguage.googleapis.com",
+            "ai.google.dev",
+            "makersuite.google.com",
+            "alkalimakersuite-pa.clients6.google.com",
+            "aisandbox-pa.googleapis.com",
+            "aisandbox-pa-webchannel.clients6.google.com",
+            "waa-pa.clients6.google.com",
+            "notebook.google.com",
+            "notebook.google",
+            "notebooklm.google.com",
+            "notebooklm.google",
+            "notebooklm-pa.googleapis.com",
+            "flow.google.com",
+            "jules.google.com",
+            "labs.google",
+            "flowmusic.app",
+            "flowmusic.google",
+            "producer.ai",
+            "robinfrontend-pa.googleapis.com",
+            "proactivebackend-pa.googleapis.com",
+            "geller-pa.googleapis.com",
+            "perplexity.ai",
+            "x.ai",
+            "grok.com",
+            "z.ai",
+            "kimi.com",
+            "copilot.microsoft.com",
+            "openrouter.ai",
+            "huggingface.co",
+            "hf.co",
+            "antigravity.google",
+            "antigravity-unleash.goog",
+            "cloudcode-pa.googleapis.com",
+            "daily-cloudcode-pa.googleapis.com",
+            "aicode.googleapis.com",
+            "businessaicode.googleapis.com",
+            "feedback-pa.googleapis.com",
+            "firebaselogging-pa.googleapis.com",
+            "githubcopilot.com",
+            "cursor.com",
+            "cursor.sh",
+            "cursorapi.com",
+            "opencode.ai",
+            "windsurf.com",
+            "codeium.com",
+            "v0.dev"
+          ]
+        },
+        "blacklist": {
+          "apps": null,
+          "domains": [
+            "*.ru",
+            "*.su",
+            "*.рф",
+            "donationalerts.com"
+          ]
+        },
+        "whitelist": {
+          "apps": null,
+          "domains": null
+        },
+        "services": [
+          {
+            "id": "youtube",
+            "title": "YouTube",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "youtube.com",
+              "youtu.be",
+              "ytimg.com",
+              "googlevideo.com",
+              "youtubei.googleapis.com",
+              "youtube.googleapis.com",
+              "youtube-nocookie.com",
+              "ggpht.com"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.google.android.youtube",
+              "app.revanced.android.youtube"
+            ]
+          },
+          {
+            "id": "discord",
+            "title": "Discord",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "discord.com",
+              "discordapp.com",
+              "discordapp.net",
+              "discord.gg",
+              "discord.media",
+              "discordcdn.com",
+              "discord.co",
+              "discordstatus.com",
+              "dis.gd"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.discord"
+            ]
+          }
+        ],
+        "custom": null
+      },
+      "domain": "example.com",
+      "ip": "",
+      "port": 443,
+      "proto": "tcp",
+      "pkg": "",
+      "caps": {
+        "awg_enabled": true,
+        "dpi_enabled": true,
+        "doh_enabled": true,
+        "ai_dns_failed": false,
+        "supercell_dns_failed": false,
+        "github_route": ""
+      },
+      "want": {
+        "action": "awg",
+        "reason": "default"
+      }
+    },
+    {
+      "name": "awg-all-off-direct",
+      "policy": {
+        "mode": "awg_all",
+        "default_action": "awg",
+        "filter_mode": "blacklist",
+        "ai": {
+          "apps": [
+            "com.openai.chatgpt",
+            "com.anthropic.claude",
+            "com.google.android.apps.bard",
+            "ai.perplexity.app.android",
+            "ai.x.grok"
+          ],
+          "domains": [
+            "openai.com",
+            "chatgpt.com",
+            "oaistatic.com",
+            "oaiusercontent.com",
+            "oaistatsig.com",
+            "chatgpt.livekit.cloud",
+            "cdn.openaimerge.com",
+            "claude.ai",
+            "anthropic.com",
+            "claudeusercontent.com",
+            "claude.site",
+            "platform.claude.com",
+            "gemini.google.com",
+            "bard.google.com",
+            "gemini.google",
+            "gemini.gstatic.com",
+            "geminiweb-pa.clients6.google.com",
+            "aistudio.google.com",
+            "ai.studio",
+            "generativelanguage.googleapis.com",
+            "ai.google.dev",
+            "makersuite.google.com",
+            "alkalimakersuite-pa.clients6.google.com",
+            "aisandbox-pa.googleapis.com",
+            "aisandbox-pa-webchannel.clients6.google.com",
+            "waa-pa.clients6.google.com",
+            "notebook.google.com",
+            "notebook.google",
+            "notebooklm.google.com",
+            "notebooklm.google",
+            "notebooklm-pa.googleapis.com",
+            "flow.google.com",
+            "jules.google.com",
+            "labs.google",
+            "flowmusic.app",
+            "flowmusic.google",
+            "producer.ai",
+            "robinfrontend-pa.googleapis.com",
+            "proactivebackend-pa.googleapis.com",
+            "geller-pa.googleapis.com",
+            "perplexity.ai",
+            "x.ai",
+            "grok.com",
+            "z.ai",
+            "kimi.com",
+            "copilot.microsoft.com",
+            "openrouter.ai",
+            "huggingface.co",
+            "hf.co",
+            "antigravity.google",
+            "antigravity-unleash.goog",
+            "cloudcode-pa.googleapis.com",
+            "daily-cloudcode-pa.googleapis.com",
+            "aicode.googleapis.com",
+            "businessaicode.googleapis.com",
+            "feedback-pa.googleapis.com",
+            "firebaselogging-pa.googleapis.com",
+            "githubcopilot.com",
+            "cursor.com",
+            "cursor.sh",
+            "cursorapi.com",
+            "opencode.ai",
+            "windsurf.com",
+            "codeium.com",
+            "v0.dev"
+          ]
+        },
+        "blacklist": {
+          "apps": null,
+          "domains": [
+            "*.ru",
+            "*.su",
+            "*.рф",
+            "donationalerts.com"
+          ]
+        },
+        "whitelist": {
+          "apps": null,
+          "domains": null
+        },
+        "services": [
+          {
+            "id": "youtube",
+            "title": "YouTube",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "youtube.com",
+              "youtu.be",
+              "ytimg.com",
+              "googlevideo.com",
+              "youtubei.googleapis.com",
+              "youtube.googleapis.com",
+              "youtube-nocookie.com",
+              "ggpht.com"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.google.android.youtube",
+              "app.revanced.android.youtube"
+            ]
+          },
+          {
+            "id": "discord",
+            "title": "Discord",
+            "enabled": true,
+            "action": "awg",
+            "domains": [
+              "discord.com",
+              "discordapp.com",
+              "discordapp.net",
+              "discord.gg",
+              "discord.media",
+              "discordcdn.com",
+              "discord.co",
+              "discordstatus.com",
+              "dis.gd"
+            ],
+            "cidrs": null,
+            "apps": [
+              "com.discord"
+            ]
+          }
+        ],
+        "custom": null
+      },
+      "domain": "example.com",
+      "ip": "",
+      "port": 443,
+      "proto": "tcp",
+      "pkg": "",
+      "caps": {
+        "awg_enabled": false,
+        "dpi_enabled": true,
+        "doh_enabled": true,
+        "ai_dns_failed": false,
+        "supercell_dns_failed": false,
+        "github_route": ""
+      },
+      "want": {
+        "action": "direct",
+        "reason": "default-awg-off-\u003edirect"
+      }
+    }
+  ]
+}

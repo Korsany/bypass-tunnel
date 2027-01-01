@@ -9,6 +9,9 @@ exclude = ["interop", "smoltcp-proto"]
 [dependencies]
 # .conf keys
 base64 = "0.22"
+# JSON parity with Go core
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 # profile archives; deflate only
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
