@@ -69,6 +69,8 @@ public class MainActivity extends Activity {
     private final ExecutorService bg = Executors.newCachedThreadPool();
     private volatile String pendingLogText = "";
     private volatile String pendingBackupText = "";
+    private final java.util.concurrent.atomic.AtomicInteger dpiAutoGen = new java.util.concurrent.atomic.AtomicInteger(0);
+    private final java.util.concurrent.atomic.AtomicInteger dpiGenGen = new java.util.concurrent.atomic.AtomicInteger(0);
     private long lastFrameNs = 0L;
 
     private final Runnable ticker = new Runnable() {
@@ -484,22 +486,111 @@ public class MainActivity extends Activity {
             case "ai_clear_cache":
                 bg.execute(() -> { Core.clearAIDNSCache(); toast("Кэш очищен"); });
                 break;
-            case "dpi_autoselect":
-                bg.execute(() -> {
-                    try {
-                        JSONObject s = new JSONObject(RustCore.nativeGetSettingsJson());
-                        pushEvent("dpi_auto", Core.autoSelectDPIJSON(s.optString("dpi_yt_domains", ""), s.optString("dpi_dc_domains", ""), 45000, null));
-                    } catch (Throwable e) { toast(String.valueOf(e.getMessage())); }
-                });
+            case "dpi_auto_stop":
+                dpiAutoGen.incrementAndGet();
                 break;
-            case "dpi_auto_service": {
-                final String svc = a.optString("service", "youtube");
+            case "dpi_auto_run": {
+                final int myGen = dpiAutoGen.incrementAndGet();
+                dpiGenGen.incrementAndGet(); // cancel any running generator
+                final JSONArray cands = a.optJSONArray("candidates");
+                final JSONArray targets = a.optJSONArray("targets");
+                final long timeoutMs = Math.max(1500L, Math.min(15000L, a.optLong("timeout_ms", 5000L)));
+                if (cands == null || cands.length() == 0 || targets == null || targets.length() == 0) {
+                    toast("Нет стратегий или доменов для проверки");
+                    break;
+                }
+                if (Core.isRunning()) {
+                    toast("Выключи VPN перед подбором стратегий");
+                    try {
+                        pushEvent("dpi_auto", new JSONObject()
+                            .put("running", false)
+                            .put("done", 0)
+                            .put("total", 0)
+                            .put("log", "Сначала выключи VPN, чтобы трафик проверки шёл напрямую.")
+                            .toString());
+                    } catch (Throwable ignored) {}
+                    break;
+                }
                 bg.execute(() -> {
                     try {
                         JSONObject s = new JSONObject(RustCore.nativeGetSettingsJson());
-                        String doms = "discord".equals(svc) ? s.optString("dpi_dc_domains", "") : s.optString("dpi_yt_domains", "");
-                        pushEvent("dpi_auto", Core.autoSelectDPIForServiceJSON(svc, doms, getCacheDir().getAbsolutePath(), null));
-                    } catch (Throwable e) { toast(String.valueOf(e.getMessage())); }
+                        String listenAddr = s.optString("dpi_addr", "127.0.0.1:1080");
+                        if (listenAddr.trim().isEmpty()) listenAddr = "127.0.0.1:1080";
+                        String targetsJson = targets.toString();
+                        String cacheDir = getCacheDir().getAbsolutePath();
+                        int total = cands.length();
+                        String bestId = "";
+                        String bestName = "";
+                        int bestPct = -1;
+                        long bestMs = Long.MAX_VALUE;
+                        StringBuilder log = new StringBuilder();
+                        boolean cancelled = false;
+                        for (int i = 0; i < total; i++) {
+                            if (dpiAutoGen.get() != myGen) { cancelled = true; break; }
+                            JSONObject c = cands.getJSONObject(i);
+                            String cid = c.optString("id", "");
+                            String cname = c.optString("name", cid);
+                            String arg = c.optString("preset_or_args", cid);
+                            String rawRes = Core.verifyDPITargetsJSON(arg, targetsJson, listenAddr, cacheDir, timeoutMs, null);
+                            if (dpiAutoGen.get() != myGen) { cancelled = true; break; }
+                            JSONObject res = new JSONObject(rawRes);
+                            int passed = res.optInt("passed", 0);
+                            int tot = Math.max(1, res.optInt("total", 1));
+                            int pct = (passed * 100) / tot;
+                            long lat = res.optLong("latency_ms", 0L);
+                            if (pct > bestPct || (pct == bestPct && pct > 0 && lat < bestMs)) {
+                                bestPct = pct;
+                                bestMs = lat;
+                                bestId = cid;
+                                bestName = cname;
+                            }
+                            log.append(pct).append("%  ").append(cname).append(" (").append(passed).append('/').append(tot).append(")\n");
+                            pushEvent("dpi_auto", new JSONObject()
+                                .put("running", true)
+                                .put("done", i + 1)
+                                .put("total", total)
+                                .put("best_id", bestPct > 0 ? bestId : "")
+                                .put("best_name", bestPct > 0 ? bestName : "")
+                                .put("best_pct", Math.max(0, bestPct))
+                                .put("log", log.toString())
+                                .toString());
+                            if (pct == 100) {
+                                pushEvent("dpi_auto", new JSONObject()
+                                    .put("running", false)
+                                    .put("done", i + 1)
+                                    .put("total", total)
+                                    .put("best_id", bestId)
+                                    .put("best_name", bestName)
+                                    .put("best_pct", 100)
+                                    .put("log", log.toString())
+                                    .toString());
+                                if (!Core.isRunning() && !Core.isDoHRunning()) Core.stop();
+                                return;
+                            }
+                        }
+                        if (!cancelled) {
+                            pushEvent("dpi_auto", new JSONObject()
+                                .put("running", false)
+                                .put("done", total)
+                                .put("total", total)
+                                .put("best_id", bestPct > 0 ? bestId : "")
+                                .put("best_name", bestPct > 0 ? bestName : "")
+                                .put("best_pct", Math.max(0, bestPct))
+                                .put("log", log.toString())
+                                .toString());
+                        }
+                        if (!Core.isRunning() && !Core.isDoHRunning()) Core.stop();
+                    } catch (Throwable e) {
+                        toast("Автоподбор: " + e.getMessage());
+                        try {
+                            pushEvent("dpi_auto", new JSONObject()
+                                .put("running", false)
+                                .put("done", 0)
+                                .put("total", 0)
+                                .put("log", "Ошибка: " + e.getMessage())
+                                .toString());
+                        } catch (Throwable ignored) {}
+                    }
                 });
                 break;
             }
@@ -708,55 +799,120 @@ public class MainActivity extends Activity {
                     toast("Код Cloudflare Worker скопирован");
                 });
                 break;
-            case "dpi_tester": {
-                final String svc = a.optString("service", "youtube");
+            case "dpi_gen_stop":
+                dpiGenGen.incrementAndGet();
+                break;
+            case "dpi_gen_run": {
+                final int myGen = dpiGenGen.incrementAndGet();
+                dpiAutoGen.incrementAndGet(); // cancel any running autoselect
+                final JSONObject opts = a.optJSONObject("opts");
+                final JSONArray targets = a.optJSONArray("targets");
+                if (opts == null || targets == null || targets.length() == 0) {
+                    toast("Нет настроек или доменов для генератора");
+                    break;
+                }
+                if (Core.isRunning()) {
+                    toast("Выключи VPN перед запуском генератора");
+                    try {
+                        pushEvent("dpi_gen", new JSONObject()
+                            .put("running", false)
+                            .put("done", 0)
+                            .put("total", 0)
+                            .put("log", "Сначала выключи VPN, чтобы трафик проверки шёл напрямую.")
+                            .toString());
+                    } catch (Throwable ignored) {}
+                    break;
+                }
+                final long timeoutMs = Math.max(1500L, Math.min(15000L, opts.optLong("timeout_ms", 5000L)));
+                final boolean stopOn100 = opts.optBoolean("stop_on_100", true);
                 bg.execute(() -> {
                     try {
                         JSONObject s = new JSONObject(RustCore.nativeGetSettingsJson());
                         String listenAddr = s.optString("dpi_addr", "127.0.0.1:1080");
                         if (listenAddr.trim().isEmpty()) listenAddr = "127.0.0.1:1080";
-                        String sni = "www.gosuslugi.ru";
-                        String rawCands = Core.dpiCandidateStrategiesJSON(sni);
+                        String targetsJson = targets.toString();
+                        String cacheDir = getCacheDir().getAbsolutePath();
+                        String rawCands = Core.dpiGenerateStrategiesJSON(opts.toString());
                         JSONArray arr = new JSONArray(rawCands);
                         int total = arr.length();
+                        if (total == 0) {
+                            pushEvent("dpi_gen", new JSONObject()
+                                .put("running", false)
+                                .put("done", 0)
+                                .put("total", 0)
+                                .put("log", "По выбранным методам не нашлось шаблонов. Включи больше тумблеров.")
+                                .toString());
+                            return;
+                        }
                         String bestCmd = "";
                         int bestPct = -1;
+                        long bestMs = Long.MAX_VALUE;
                         StringBuilder log = new StringBuilder();
+                        boolean cancelled = false;
                         for (int i = 0; i < total; i++) {
-                            Object item = arr.get(i);
-                            String strat = item instanceof JSONObject
-                                ? ((JSONObject) item).optString("args", ((JSONObject) item).optString("strategy", item.toString()))
-                                : String.valueOf(item);
-                            String resRaw = Core.verifyDPIStrategyJSON(strat, svc, listenAddr, getCacheDir().getAbsolutePath(), null);
+                            if (dpiGenGen.get() != myGen) { cancelled = true; break; }
+                            String strat = String.valueOf(arr.get(i));
+                            String resRaw = Core.verifyDPITargetsJSON(strat, targetsJson, listenAddr, cacheDir, timeoutMs, null);
+                            if (dpiGenGen.get() != myGen) { cancelled = true; break; }
                             JSONObject res = new JSONObject(resRaw);
-                            int ok = res.optInt("passed", res.optBoolean("ok", false) ? 1 : 0);
+                            int ok = res.optInt("passed", 0);
                             int tot = Math.max(1, res.optInt("total", 1));
                             int pct = (ok * 100) / tot;
-                            if (pct > bestPct || (pct == bestPct && bestCmd.isEmpty() && pct > 0)) {
+                            long lat = res.optLong("latency_ms", 0L);
+                            if (pct > bestPct || (pct == bestPct && pct > 0 && lat < bestMs)) {
                                 bestPct = pct;
+                                bestMs = lat;
                                 bestCmd = strat;
                             }
                             log.append(pct).append("%  ").append(strat).append('\n');
-                            pushEvent("dpi_tester", new JSONObject()
+                            pushEvent("dpi_gen", new JSONObject()
+                                .put("running", true)
                                 .put("done", i + 1)
                                 .put("total", total)
                                 .put("best_cmd", bestPct > 0 ? bestCmd : "")
                                 .put("best_pct", Math.max(0, bestPct))
                                 .put("log", log.toString())
                                 .toString());
-                            if (pct == 100) break;
+                            if (stopOn100 && pct == 100) {
+                                pushEvent("dpi_gen", new JSONObject()
+                                    .put("running", false)
+                                    .put("done", i + 1)
+                                    .put("total", total)
+                                    .put("best_cmd", bestCmd)
+                                    .put("best_pct", 100)
+                                    .put("log", log.toString())
+                                    .toString());
+                                if (!Core.isRunning() && !Core.isDoHRunning()) Core.stop();
+                                return;
+                            }
                         }
-                        if (!bestCmd.isEmpty() && bestPct > 0) {
-                            RustVpnService.saveDpiCache(this, bestCmd);
+                        if (!cancelled) {
+                            pushEvent("dpi_gen", new JSONObject()
+                                .put("running", false)
+                                .put("done", total)
+                                .put("total", total)
+                                .put("best_cmd", bestPct > 0 ? bestCmd : "")
+                                .put("best_pct", Math.max(0, bestPct))
+                                .put("log", log.toString())
+                                .toString());
                         }
+                        if (!Core.isRunning() && !Core.isDoHRunning()) Core.stop();
                     } catch (Throwable e) {
-                        toast("DPI Tester: " + e.getMessage());
+                        toast("Генератор: " + e.getMessage());
+                        try {
+                            pushEvent("dpi_gen", new JSONObject()
+                                .put("running", false)
+                                .put("done", 0)
+                                .put("total", 0)
+                                .put("log", "Ошибка: " + e.getMessage())
+                                .toString());
+                        } catch (Throwable ignored) {}
                     }
                 });
                 break;
             }
             case "dpi_save_cache": {
-                final String cmdStr = a.optString("cmd", "");
+                final String cmdStr = a.optString("value", "");
                 if (!cmdStr.isEmpty()) {
                     RustVpnService.saveDpiCache(this, cmdStr);
                     toast("Стратегия сохранена в кэш сети");

@@ -3,7 +3,10 @@
 use crate::awg::AwgTunnel;
 use crate::config::{parse_conf, resolve_endpoint};
 use crate::doh_client::{plain_then_doh, AiSwitcher, Resolver, ResolverConfig, GEOHIDE_PLAIN_SERVERS};
-use crate::dpi::{auto_select_for_service, candidate_strategies, presets_json, verify_preset, DpiEngine};
+use crate::dpi::{
+    auto_select_for_service, candidate_strategies, generate_strategies, presets_json,
+    verify_preset, verify_preset_targets, CustomTarget, DpiEngine, GeneratorOptions,
+};
 use crate::http::tls_client_config;
 use crate::net::ProtectFn;
 use crate::netstack::{AppResolverFn, NetstackConfig, NetstackEngine};
@@ -274,6 +277,34 @@ pub fn dpi_candidate_strategies_json(sni: &str) -> String {
 pub fn verify_dpi_strategy_json(preset_or_args: &str, service_id: &str, listen_addr: &str, cache_dir: &str, protect: Option<ProtectFn>) -> String {
     let dpi = state().lock().unwrap_or_else(|e| e.into_inner()).dpi.clone();
     let res = verify_preset(&dpi, listen_addr, preset_or_args, cache_dir, service_id, protect);
+    serde_json::to_string(&res).unwrap_or_else(|_| "{}".into())
+}
+
+pub fn dpi_generate_strategies_json(opts_json: &str) -> String {
+    let opts: GeneratorOptions = serde_json::from_str(opts_json).unwrap_or_default();
+    serde_json::to_string(&generate_strategies(&opts)).unwrap_or_else(|_| "[]".into())
+}
+
+pub fn verify_dpi_targets_json(
+    preset_or_args: &str,
+    targets_json: &str,
+    listen_addr: &str,
+    cache_dir: &str,
+    timeout_ms: u64,
+    protect: Option<ProtectFn>,
+) -> String {
+    let dpi = state().lock().unwrap_or_else(|e| e.into_inner()).dpi.clone();
+    let targets: Vec<CustomTarget> = serde_json::from_str(targets_json).unwrap_or_default();
+    let res = verify_preset_targets(
+        &dpi,
+        listen_addr,
+        preset_or_args,
+        cache_dir,
+        "custom",
+        &targets,
+        timeout_ms,
+        protect,
+    );
     serde_json::to_string(&res).unwrap_or_else(|_| "{}".into())
 }
 

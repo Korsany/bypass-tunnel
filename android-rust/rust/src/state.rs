@@ -66,6 +66,79 @@ fn def_tg_addr() -> String {
 fn def_off() -> String {
     "off".into()
 }
+fn def_dpi_sni() -> String {
+    "www.gosuslugi.ru".into()
+}
+fn def_dpi_timeout() -> u32 {
+    5000
+}
+fn def_dpi_max_checks() -> u32 {
+    20
+}
+fn def_dpi_target() -> String {
+    "all".into()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DpiStrategy {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    pub args: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DpiDomainBlock {
+    pub id: String,
+    pub name: String,
+    #[serde(default = "t")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub domains: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DpiGenSettings {
+    #[serde(default = "def_dpi_sni")]
+    pub sni: String,
+    #[serde(default = "def_dpi_timeout")]
+    pub timeout_ms: u32,
+    #[serde(default = "def_dpi_max_checks")]
+    pub max_checks: u32,
+    #[serde(default = "t")]
+    pub stop_on_100: bool,
+    #[serde(default = "t")]
+    pub use_fake: bool,
+    #[serde(default = "t")]
+    pub use_split: bool,
+    #[serde(default = "t")]
+    pub use_disorder: bool,
+    #[serde(default = "t")]
+    pub use_oob: bool,
+    #[serde(default = "t")]
+    pub use_tlsrec: bool,
+    #[serde(default = "t")]
+    pub use_chains: bool,
+}
+
+impl Default for DpiGenSettings {
+    fn default() -> Self {
+        Self {
+            sni: def_dpi_sni(),
+            timeout_ms: def_dpi_timeout(),
+            max_checks: def_dpi_max_checks(),
+            stop_on_100: true,
+            use_fake: true,
+            use_split: true,
+            use_disorder: true,
+            use_oob: true,
+            use_tlsrec: true,
+            use_chains: true,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -123,11 +196,23 @@ pub struct Settings {
     pub dpi_addr: String,
     #[serde(default = "def_dpi_preset")]
     pub dpi_preset_or_args: String,
+    #[serde(default = "def_dpi_preset")]
+    pub dpi_selected_strategy: String,
+    pub dpi_saved_fallback_args: String,
+    pub dpi_user_strategies: Vec<DpiStrategy>,
+    #[serde(default = "t")]
+    pub dpi_yt_enabled: bool,
+    #[serde(default = "t")]
+    pub dpi_dc_enabled: bool,
     #[serde(default = "def_yt")]
     pub dpi_yt_domains: String,
     #[serde(default = "def_dc")]
     pub dpi_dc_domains: String,
     pub dpi_extra_domains: String,
+    pub dpi_custom_blocks: Vec<DpiDomainBlock>,
+    pub dpi_gen: DpiGenSettings,
+    #[serde(default = "def_dpi_target")]
+    pub dpi_target_block: String,
     pub enable_tgws: bool,
     #[serde(default = "def_tg_addr")]
     pub tgws_addr: String,
@@ -173,9 +258,17 @@ impl Default for Settings {
             enable_dpi: false,
             dpi_addr: def_dpi_addr(),
             dpi_preset_or_args: def_dpi_preset(),
+            dpi_selected_strategy: def_dpi_preset(),
+            dpi_saved_fallback_args: String::new(),
+            dpi_user_strategies: Vec::new(),
+            dpi_yt_enabled: true,
+            dpi_dc_enabled: true,
             dpi_yt_domains: def_yt(),
             dpi_dc_domains: def_dc(),
             dpi_extra_domains: String::new(),
+            dpi_custom_blocks: Vec::new(),
+            dpi_gen: DpiGenSettings::default(),
+            dpi_target_block: def_dpi_target(),
             enable_tgws: false,
             tgws_addr: def_tg_addr(),
             tgws_cf_workers: String::new(),
@@ -277,30 +370,54 @@ impl Settings {
             }),
         );
 
-        let yt = split_entries(&self.dpi_yt_domains);
-        let dc = split_entries(&self.dpi_dc_domains);
+        let yt = split_entries(DEFAULT_YT);
+        let dc = split_entries(DEFAULT_DC);
         if let Some(services) = map.get_mut("services").and_then(|v| v.as_array_mut()) {
             for svc in services.iter_mut() {
                 let is_yt = svc.get("id").and_then(|x| x.as_str()) == Some("youtube");
                 let is_dc = svc.get("id").and_then(|x| x.as_str()) == Some("discord");
-                if is_yt && !yt.is_empty() {
+                if is_yt {
                     svc["domains"] = json!(yt);
-                } else if is_dc && !dc.is_empty() {
+                    if self.enable_dpi && self.dpi_yt_enabled {
+                        svc["action"] = json!("dpi");
+                    } else if self.enable_dpi && !self.dpi_yt_enabled && self.routing_mode == "dpi_only" {
+                        svc["action"] = json!("direct");
+                    }
+                } else if is_dc {
                     svc["domains"] = json!(dc);
-                }
-                if (is_yt || is_dc) && self.enable_dpi {
-                    svc["action"] = json!("dpi");
+                    if self.enable_dpi && self.dpi_dc_enabled {
+                        svc["action"] = json!("dpi");
+                    } else if self.enable_dpi && !self.dpi_dc_enabled && self.routing_mode == "dpi_only" {
+                        svc["action"] = json!("direct");
+                    }
                 }
             }
         }
 
         let extra = split_entries(&self.dpi_extra_domains);
-        if !extra.is_empty() {
+        let mut custom_dpi: Vec<String> = Vec::new();
+        for pat in extra {
+            custom_dpi.push(pat);
+        }
+        for blk in &self.dpi_custom_blocks {
+            if blk.enabled {
+                for pat in &blk.domains {
+                    let clean = pat.trim();
+                    if !clean.is_empty() {
+                        custom_dpi.push(clean.to_string());
+                    }
+                }
+            }
+        }
+        if !custom_dpi.is_empty() {
             let action = if self.enable_dpi { "dpi" } else { "awg" };
             let entry = map.entry("custom").or_insert_with(|| json!([]));
             if let Some(arr) = entry.as_array_mut() {
-                for pat in extra {
-                    arr.push(json!({ "pattern": pat, "kind": "domain", "action": action }));
+                let mut seen = HashSet::new();
+                for pat in custom_dpi {
+                    if seen.insert(pat.clone()) {
+                        arr.push(json!({ "pattern": pat, "kind": "domain", "action": action }));
+                    }
                 }
             }
         }
@@ -357,10 +474,47 @@ pub struct AppStore {
 impl AppStore {
     pub fn load(data_dir: PathBuf) -> Self {
         let _ = fs::create_dir_all(data_dir.join("profiles"));
-        let settings = fs::read_to_string(data_dir.join("settings.json"))
+        let mut settings = fs::read_to_string(data_dir.join("settings.json"))
             .ok()
             .and_then(|s| serde_json::from_str::<Settings>(&s).ok())
             .unwrap_or_default();
+
+        // Migrate legacy raw args into a user strategy once.
+        let legacy = settings.dpi_preset_or_args.trim().to_string();
+        if settings.dpi_selected_strategy.trim().is_empty() {
+            settings.dpi_selected_strategy = if legacy.is_empty() {
+                "auto_chain".into()
+            } else {
+                legacy.clone()
+            };
+        }
+        if (legacy.starts_with('-') || legacy.contains(' '))
+            && !settings.dpi_user_strategies.iter().any(|u| u.args.trim() == legacy)
+            && settings.dpi_selected_strategy == "auto_chain"
+        {
+            let id = format!("user_{}", now_millis());
+            settings.dpi_user_strategies.push(DpiStrategy {
+                id: id.clone(),
+                name: "Моя стратегия".into(),
+                description: "Перенесено из старых настроек".into(),
+                args: legacy.clone(),
+            });
+            settings.dpi_selected_strategy = id;
+            settings.dpi_saved_fallback_args = legacy;
+        }
+        // Normalize extra domains to vertical line-separated form.
+        if !settings.dpi_extra_domains.is_empty() && settings.dpi_extra_domains.contains(',') {
+            settings.dpi_extra_domains = split_entries(&settings.dpi_extra_domains).join("\n");
+        }
+        // Keep built-in read-only domain strings canonical.
+        settings.dpi_yt_domains = DEFAULT_YT.into();
+        settings.dpi_dc_domains = DEFAULT_DC.into();
+        if settings.dpi_gen.timeout_ms < 1500 {
+            settings.dpi_gen.timeout_ms = 5000;
+        }
+        if settings.dpi_gen.max_checks == 0 {
+            settings.dpi_gen.max_checks = 20;
+        }
         Self { data_dir, settings }
     }
 
@@ -444,4 +598,28 @@ impl AppStore {
         }
         Ok(())
     }
+}
+
+pub fn now_millis() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0)
+}
+
+pub fn normalize_domain(raw: &str) -> Option<String> {
+    let mut s = raw.trim().to_ascii_lowercase();
+    if let Some(rest) = s.strip_prefix("https://") {
+        s = rest.to_string();
+    } else if let Some(rest) = s.strip_prefix("http://") {
+        s = rest.to_string();
+    }
+    if let Some((host, _)) = s.split_once('/') {
+        s = host.to_string();
+    }
+    let s = s.trim_matches(|c: char| c.is_whitespace() || c == ',' || c == ';');
+    if s.is_empty() || s.contains(' ') {
+        return None;
+    }
+    Some(s.to_string())
 }

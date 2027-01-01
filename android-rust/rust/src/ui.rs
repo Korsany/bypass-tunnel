@@ -2,7 +2,7 @@
 use crate::fn_game::FruitGame;
 use crate::gl::{Color, Renderer};
 use crate::puzzle::{self, Board, Save};
-use crate::state::{split_entries, AppStore, ProfileMeta, APP_VERSION};
+use crate::state::{normalize_domain, now_millis, split_entries, AppStore, DpiDomainBlock, DpiStrategy, ProfileMeta, APP_VERSION, DEFAULT_DC, DEFAULT_YT};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -28,6 +28,14 @@ const C_OFF_DOT: Color = Color::hex(0x8A8A8A);
 const C_PILL_BG: Color = Color::hex(0x222222);
 const C_PILL_B: Color = Color::hex(0x2E2E2E);
 
+#[derive(Clone, Debug)]
+pub struct BuiltinPreset {
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    pub args: String,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Home,
@@ -41,6 +49,11 @@ pub enum ModSub {
     None,
     Ai,
     Dpi,
+    DpiStrategies,
+    DpiStrategyEdit,
+    DpiGenerator,
+    DpiDomains,
+    DpiDomainBlock,
     Awg,
     Tg,
     Doh,
@@ -92,9 +105,25 @@ enum HitAction {
     AiBest,
     AiProbe,
     AiClear,
-    DpiAuto,
-    DpiAutoSvc(&'static str),
-    SetDpiPreset(String),
+    DpiSelectStrategy(String),
+    DpiNewStrategy,
+    DpiCopyStrategy { title: String, description: String, args: String },
+    DpiEditStrategy(String),
+    DpiDeleteStrategy(String),
+    DpiSetTarget(String),
+    DpiAutoStart,
+    DpiAutoStop,
+    DpiAutoApplyBest,
+    DpiGenStart,
+    DpiGenStop,
+    DpiGenApplyBest,
+    DpiGenSaveBest,
+    DpiOpenBlock(String),
+    DpiNewBlock,
+    DpiToggleBlock(String),
+    DpiDeleteBlock(String),
+    DpiAddDomain,
+    DpiRemoveDomain(usize),
     AwgTrace,
     SpeedTest,
     SetDohPreset(&'static str),
@@ -121,8 +150,6 @@ enum HitAction {
     CustomizeWidgets,
     TrafficDetails,
     CopyCfWorker,
-    DpiTester(&'static str),
-    DpiApplyBest,
     Feedback,
 }
 
@@ -175,10 +202,21 @@ pub struct UiState {
 
     pub probe_text: String,
     pub ai_out: String,
-    pub dpi_out: String,
-    pub dpi_presets: Vec<(String, String)>,
-    pub dpi_best_cmd: String,
-    pub dpi_test_log: String,
+
+    pub dpi_presets: Vec<BuiltinPreset>,
+    pub dpi_editing_strategy_id: String,
+    pub dpi_editing_block_id: String,
+    pub dpi_new_domain_input: String,
+    pub dpi_auto_running: bool,
+    pub dpi_auto_best_id: String,
+    pub dpi_auto_best_name: String,
+    pub dpi_auto_best_pct: u64,
+    pub dpi_auto_log: String,
+    pub dpi_gen_running: bool,
+    pub dpi_gen_best_cmd: String,
+    pub dpi_gen_best_pct: u64,
+    pub dpi_gen_log: String,
+
     pub awg_out: String,
     pub speed_out: String,
     pub traffic_out: String,
@@ -234,10 +272,19 @@ impl UiState {
             warp_msg: String::new(),
             probe_text: String::new(),
             ai_out: String::new(),
-            dpi_out: String::new(),
             dpi_presets: Vec::new(),
-            dpi_best_cmd: String::new(),
-            dpi_test_log: String::new(),
+            dpi_editing_strategy_id: String::new(),
+            dpi_editing_block_id: String::new(),
+            dpi_new_domain_input: String::new(),
+            dpi_auto_running: false,
+            dpi_auto_best_id: String::new(),
+            dpi_auto_best_name: String::new(),
+            dpi_auto_best_pct: 0,
+            dpi_auto_log: String::new(),
+            dpi_gen_running: false,
+            dpi_gen_best_cmd: String::new(),
+            dpi_gen_best_pct: 0,
+            dpi_gen_log: String::new(),
             awg_out: String::new(),
             speed_out: String::new(),
             traffic_out: String::new(),
@@ -406,9 +453,7 @@ impl UiState {
                 self.scroll = 0.0;
             }
             HitAction::ModBack => {
-                self.close_inline_edit();
-                self.mod_sub = ModSub::None;
-                self.scroll = 0.0;
+                self.on_mod_back();
             }
             HitAction::Power => {
                 if self.vpn.running || self.vpn.connecting {
@@ -450,6 +495,15 @@ impl UiState {
                     "ai_fallback_awg" => s.ai_fallback_awg = !s.ai_fallback_awg,
                     "ai_route_awg" => s.ai_route_awg = !s.ai_route_awg,
                     "enable_dpi" => s.enable_dpi = !s.enable_dpi,
+                    "dpi_yt_enabled" => s.dpi_yt_enabled = !s.dpi_yt_enabled,
+                    "dpi_dc_enabled" => s.dpi_dc_enabled = !s.dpi_dc_enabled,
+                    "dpi_gen_stop_on_100" => s.dpi_gen.stop_on_100 = !s.dpi_gen.stop_on_100,
+                    "dpi_gen_use_fake" => s.dpi_gen.use_fake = !s.dpi_gen.use_fake,
+                    "dpi_gen_use_split" => s.dpi_gen.use_split = !s.dpi_gen.use_split,
+                    "dpi_gen_use_disorder" => s.dpi_gen.use_disorder = !s.dpi_gen.use_disorder,
+                    "dpi_gen_use_oob" => s.dpi_gen.use_oob = !s.dpi_gen.use_oob,
+                    "dpi_gen_use_tlsrec" => s.dpi_gen.use_tlsrec = !s.dpi_gen.use_tlsrec,
+                    "dpi_gen_use_chains" => s.dpi_gen.use_chains = !s.dpi_gen.use_chains,
                     "enable_awg" => s.enable_awg = !s.enable_awg,
                     "awg_auto_select" => s.awg_auto_select = !s.awg_auto_select,
                     "awg_check_loc" => s.awg_check_loc = !s.awg_check_loc,
@@ -617,18 +671,218 @@ impl UiState {
                 self.emit(json!({ "cmd": "probe_ai_hosts" }));
             }
             HitAction::AiClear => self.emit(json!({ "cmd": "ai_clear_cache" })),
-            HitAction::DpiAuto => {
-                self.dpi_out = "Идёт подбор стратегий YT + DC…".into();
-                self.emit(json!({ "cmd": "dpi_autoselect" }));
+            HitAction::DpiSelectStrategy(id) => {
+                self.select_dpi_strategy(&id);
+                self.push_toast("Стратегия выбрана");
             }
-            HitAction::DpiAutoSvc(svc) => {
-                self.dpi_out = format!("Идёт подбор для {svc}…");
-                self.emit(json!({ "cmd": "dpi_auto_service", "service": svc }));
-            }
-            HitAction::SetDpiPreset(id) => {
-                self.store.settings.dpi_preset_or_args = id.clone();
+            HitAction::DpiNewStrategy => {
+                let id = format!("user_{}", now_millis());
+                let name = format!("Моя стратегия {}", self.store.settings.dpi_user_strategies.len() + 1);
+                self.store.settings.dpi_user_strategies.push(DpiStrategy {
+                    id: id.clone(),
+                    name,
+                    description: String::new(),
+                    args: "-s1 -r1+s -a1".into(),
+                });
                 let _ = self.store.save_settings();
-                self.push_toast(format!("Стратегия: {id}"));
+                self.dpi_editing_strategy_id = id;
+                self.mod_sub = ModSub::DpiStrategyEdit;
+                self.scroll = 0.0;
+            }
+            HitAction::DpiCopyStrategy { title, description, args } => {
+                let id = format!("user_{}", now_millis());
+                self.store.settings.dpi_user_strategies.push(DpiStrategy {
+                    id: id.clone(),
+                    name: format!("{title} (копия)"),
+                    description,
+                    args,
+                });
+                let _ = self.store.save_settings();
+                self.dpi_editing_strategy_id = id;
+                self.mod_sub = ModSub::DpiStrategyEdit;
+                self.scroll = 0.0;
+                self.push_toast("Создана копия стратегии");
+            }
+            HitAction::DpiEditStrategy(id) => {
+                self.close_inline_edit();
+                self.dpi_editing_strategy_id = id;
+                self.mod_sub = ModSub::DpiStrategyEdit;
+                self.scroll = 0.0;
+            }
+            HitAction::DpiDeleteStrategy(id) => {
+                self.close_inline_edit();
+                self.store.settings.dpi_user_strategies.retain(|s| s.id != id);
+                if self.store.settings.dpi_selected_strategy == id {
+                    self.select_dpi_strategy("auto_chain");
+                } else {
+                    let _ = self.store.save_settings();
+                }
+                self.mod_sub = ModSub::DpiStrategies;
+                self.scroll = 0.0;
+                self.push_toast("Стратегия удалена");
+            }
+            HitAction::DpiSetTarget(id) => {
+                self.store.settings.dpi_target_block = id;
+                let _ = self.store.save_settings();
+            }
+            HitAction::DpiAutoStart => {
+                let targets = self.build_dpi_targets_json();
+                if targets.as_array().map(|a| a.is_empty()).unwrap_or(true) {
+                    self.push_toast("В выбранном блоке нет доменов");
+                } else {
+                    let cands = self.build_dpi_auto_candidates_json();
+                    let timeout_ms = self.store.settings.dpi_gen.timeout_ms.clamp(1500, 15000);
+                    self.dpi_auto_running = true;
+                    self.dpi_auto_best_id.clear();
+                    self.dpi_auto_best_name.clear();
+                    self.dpi_auto_best_pct = 0;
+                    self.dpi_auto_log = "Подбор стратегий…".into();
+                    self.emit(json!({
+                        "cmd": "dpi_auto_run",
+                        "candidates": cands,
+                        "targets": targets,
+                        "timeout_ms": timeout_ms,
+                    }));
+                }
+            }
+            HitAction::DpiAutoStop => {
+                self.dpi_auto_running = false;
+                self.emit(json!({ "cmd": "dpi_auto_stop" }));
+                self.push_toast("Автоподбор остановлен");
+            }
+            HitAction::DpiAutoApplyBest => {
+                if !self.dpi_auto_best_id.is_empty() {
+                    let id = self.dpi_auto_best_id.clone();
+                    self.select_dpi_strategy(&id);
+                    let cache_val = self.store.settings.dpi_preset_or_args.clone();
+                    self.emit(json!({ "cmd": "dpi_save_cache", "value": cache_val }));
+                    self.push_toast("Лучшая стратегия применена");
+                }
+            }
+            HitAction::DpiGenStart => {
+                let targets = self.build_dpi_targets_json();
+                if targets.as_array().map(|a| a.is_empty()).unwrap_or(true) {
+                    self.push_toast("В выбранном блоке нет доменов");
+                } else {
+                    let g = &self.store.settings.dpi_gen;
+                    if !(g.use_fake || g.use_split || g.use_disorder || g.use_oob || g.use_tlsrec || g.use_chains) {
+                        self.push_toast("Включи хотя бы один метод");
+                    } else {
+                        let opts = json!({
+                            "sni": g.sni,
+                            "timeout_ms": g.timeout_ms.clamp(1500, 15000),
+                            "max_checks": g.max_checks.clamp(1, 100),
+                            "stop_on_100": g.stop_on_100,
+                            "use_fake": g.use_fake,
+                            "use_split": g.use_split,
+                            "use_disorder": g.use_disorder,
+                            "use_oob": g.use_oob,
+                            "use_tlsrec": g.use_tlsrec,
+                            "use_chains": g.use_chains,
+                        });
+                        self.dpi_gen_running = true;
+                        self.dpi_gen_best_cmd.clear();
+                        self.dpi_gen_best_pct = 0;
+                        self.dpi_gen_log = "Запуск генератора…".into();
+                        self.emit(json!({
+                            "cmd": "dpi_gen_run",
+                            "opts": opts,
+                            "targets": targets,
+                        }));
+                    }
+                }
+            }
+            HitAction::DpiGenStop => {
+                self.dpi_gen_running = false;
+                self.emit(json!({ "cmd": "dpi_gen_stop" }));
+                self.push_toast("Генератор остановлен");
+            }
+            HitAction::DpiGenApplyBest => {
+                if !self.dpi_gen_best_cmd.is_empty() {
+                    let cmd_str = self.dpi_gen_best_cmd.clone();
+                    let id = self.upsert_user_strategy("Генератор (лучшая)", "Подобрано генератором CiaDPI", &cmd_str);
+                    self.select_dpi_strategy(&id);
+                    self.emit(json!({ "cmd": "dpi_save_cache", "value": cmd_str }));
+                    self.push_toast("Сохранена и применена");
+                }
+            }
+            HitAction::DpiGenSaveBest => {
+                if !self.dpi_gen_best_cmd.is_empty() {
+                    let cmd_str = self.dpi_gen_best_cmd.clone();
+                    let target = self.dpi_target_label(&self.store.settings.dpi_target_block);
+                    let id = self.upsert_user_strategy(
+                        &format!("Подбор ({target})"),
+                        "Сохранено из генератора CiaDPI",
+                        &cmd_str,
+                    );
+                    self.dpi_editing_strategy_id = id;
+                    self.mod_sub = ModSub::DpiStrategyEdit;
+                    self.scroll = 0.0;
+                    self.push_toast("Сохранено в «Мои стратегии»");
+                }
+            }
+            HitAction::DpiOpenBlock(id) => {
+                self.close_inline_edit();
+                self.dpi_editing_block_id = id;
+                self.dpi_new_domain_input.clear();
+                self.mod_sub = ModSub::DpiDomainBlock;
+                self.scroll = 0.0;
+            }
+            HitAction::DpiNewBlock => {
+                let id = format!("blk_{}", now_millis());
+                let name = format!("Блок {}", self.store.settings.dpi_custom_blocks.len() + 1);
+                self.store.settings.dpi_custom_blocks.push(DpiDomainBlock {
+                    id: id.clone(),
+                    name,
+                    enabled: true,
+                    domains: Vec::new(),
+                });
+                let _ = self.store.save_settings();
+                self.dpi_editing_block_id = id;
+                self.dpi_new_domain_input.clear();
+                self.mod_sub = ModSub::DpiDomainBlock;
+                self.scroll = 0.0;
+            }
+            HitAction::DpiToggleBlock(id) => {
+                if id == "__yt" {
+                    self.store.settings.dpi_yt_enabled = !self.store.settings.dpi_yt_enabled;
+                } else if id == "__dc" {
+                    self.store.settings.dpi_dc_enabled = !self.store.settings.dpi_dc_enabled;
+                } else if let Some(b) = self.store.settings.dpi_custom_blocks.iter_mut().find(|b| b.id == id) {
+                    b.enabled = !b.enabled;
+                }
+                let _ = self.store.save_settings();
+            }
+            HitAction::DpiDeleteBlock(id) => {
+                self.close_inline_edit();
+                self.store.settings.dpi_custom_blocks.retain(|b| b.id != id);
+                if self.store.settings.dpi_target_block == id {
+                    self.store.settings.dpi_target_block = "all".into();
+                }
+                let _ = self.store.save_settings();
+                self.mod_sub = ModSub::DpiDomains;
+                self.scroll = 0.0;
+                self.push_toast("Блок удалён");
+            }
+            HitAction::DpiAddDomain => {
+                self.close_inline_edit();
+                self.commit_new_domain();
+            }
+            HitAction::DpiRemoveDomain(idx) => {
+                let bid = self.dpi_editing_block_id.clone();
+                if bid == "__extra" {
+                    let mut list = split_entries(&self.store.settings.dpi_extra_domains);
+                    if idx < list.len() {
+                        list.remove(idx);
+                        self.store.settings.dpi_extra_domains = list.join("\n");
+                        let _ = self.store.save_settings();
+                    }
+                } else if let Some(b) = self.store.settings.dpi_custom_blocks.iter_mut().find(|b| b.id == bid) {
+                    if idx < b.domains.len() {
+                        b.domains.remove(idx);
+                        let _ = self.store.save_settings();
+                    }
+                }
             }
             HitAction::AwgTrace => {
                 self.awg_out = "Проверяю выходной IP / trace…".into();
@@ -723,20 +977,6 @@ impl UiState {
             HitAction::CopyCfWorker => {
                 self.emit(json!({ "cmd": "copy_cf_worker" }));
             }
-            HitAction::DpiTester(svc) => {
-                self.dpi_best_cmd.clear();
-                self.dpi_test_log = format!("Перебор команд для {svc}…");
-                self.emit(json!({ "cmd": "dpi_tester", "service": svc }));
-            }
-            HitAction::DpiApplyBest => {
-                if !self.dpi_best_cmd.is_empty() {
-                    let cmd = self.dpi_best_cmd.clone();
-                    self.store.settings.dpi_preset_or_args = cmd.clone();
-                    let _ = self.store.save_settings();
-                    self.emit(json!({ "cmd": "dpi_save_cache", "cmd": cmd }));
-                    self.push_toast("Лучшая стратегия применена");
-                }
-            }
             HitAction::Feedback => {
                 self.emit(json!({ "cmd": "feedback" }));
             }
@@ -750,10 +990,34 @@ impl UiState {
             "whitelist_domains" => s.whitelist_domains.clone(),
             "ai_custom_domains" => s.ai_custom_domains.clone(),
             "dpi_addr" => s.dpi_addr.clone(),
-            "dpi_preset_or_args" => s.dpi_preset_or_args.clone(),
-            "dpi_yt_domains" => s.dpi_yt_domains.clone(),
-            "dpi_dc_domains" => s.dpi_dc_domains.clone(),
-            "dpi_extra_domains" => s.dpi_extra_domains.clone(),
+            "dpi_gen_sni" => s.dpi_gen.sni.clone(),
+            "dpi_gen_timeout" => s.dpi_gen.timeout_ms.to_string(),
+            "dpi_gen_max" => s.dpi_gen.max_checks.to_string(),
+            "dpi_strat_name" => s
+                .dpi_user_strategies
+                .iter()
+                .find(|u| u.id == self.dpi_editing_strategy_id)
+                .map(|u| u.name.clone())
+                .unwrap_or_default(),
+            "dpi_strat_desc" => s
+                .dpi_user_strategies
+                .iter()
+                .find(|u| u.id == self.dpi_editing_strategy_id)
+                .map(|u| u.description.clone())
+                .unwrap_or_default(),
+            "dpi_strat_args" => s
+                .dpi_user_strategies
+                .iter()
+                .find(|u| u.id == self.dpi_editing_strategy_id)
+                .map(|u| u.args.clone())
+                .unwrap_or_default(),
+            "dpi_blk_name" => s
+                .dpi_custom_blocks
+                .iter()
+                .find(|b| b.id == self.dpi_editing_block_id)
+                .map(|b| b.name.clone())
+                .unwrap_or_default(),
+            "dpi_new_domain" => self.dpi_new_domain_input.clone(),
             "tgws_addr" => s.tgws_addr.clone(),
             "tgws_cf_workers" => s.tgws_cf_workers.clone(),
             "doh_endpoints" => s.doh_endpoints.clone(),
@@ -765,6 +1029,12 @@ impl UiState {
     pub fn set_field(&mut self, key: &str, val: String) {
         if self.active_inline_key == key {
             self.active_inline_key.clear();
+        }
+        if key == "dpi_new_domain" {
+            self.dpi_new_domain_input = val;
+            self.commit_new_domain();
+            self.dirty = true;
+            return;
         }
         self.set_field_inner(key, val, true);
     }
@@ -780,16 +1050,53 @@ impl UiState {
             self.dirty = true;
             return;
         }
+        if key == "dpi_new_domain" {
+            self.dpi_new_domain_input = val;
+            self.dirty = true;
+            return;
+        }
         let s = &mut self.store.settings;
         match key {
             "blacklist_domains" => s.blacklist_domains = val,
             "whitelist_domains" => s.whitelist_domains = val,
             "ai_custom_domains" => s.ai_custom_domains = val,
             "dpi_addr" => s.dpi_addr = val,
-            "dpi_preset_or_args" => s.dpi_preset_or_args = val,
-            "dpi_yt_domains" => s.dpi_yt_domains = val,
-            "dpi_dc_domains" => s.dpi_dc_domains = val,
-            "dpi_extra_domains" => s.dpi_extra_domains = val,
+            "dpi_gen_sni" => s.dpi_gen.sni = val,
+            "dpi_gen_timeout" => {
+                if let Ok(v) = val.trim().parse::<u32>() {
+                    s.dpi_gen.timeout_ms = v.clamp(1500, 15000);
+                }
+            }
+            "dpi_gen_max" => {
+                if let Ok(v) = val.trim().parse::<u32>() {
+                    s.dpi_gen.max_checks = v.clamp(1, 100);
+                }
+            }
+            "dpi_strat_name" => {
+                if let Some(u) = s.dpi_user_strategies.iter_mut().find(|u| u.id == self.dpi_editing_strategy_id) {
+                    u.name = val;
+                }
+            }
+            "dpi_strat_desc" => {
+                if let Some(u) = s.dpi_user_strategies.iter_mut().find(|u| u.id == self.dpi_editing_strategy_id) {
+                    u.description = val;
+                }
+            }
+            "dpi_strat_args" => {
+                if let Some(u) = s.dpi_user_strategies.iter_mut().find(|u| u.id == self.dpi_editing_strategy_id) {
+                    let is_sel = s.dpi_selected_strategy == u.id;
+                    u.args = val.clone();
+                    if is_sel {
+                        s.dpi_preset_or_args = val.clone();
+                        s.dpi_saved_fallback_args = val;
+                    }
+                }
+            }
+            "dpi_blk_name" => {
+                if let Some(b) = s.dpi_custom_blocks.iter_mut().find(|b| b.id == self.dpi_editing_block_id) {
+                    b.name = val;
+                }
+            }
             "tgws_addr" => s.tgws_addr = val,
             "tgws_cf_workers" => s.tgws_cf_workers = val,
             "doh_endpoints" => s.doh_endpoints = val,
@@ -1014,8 +1321,9 @@ impl UiState {
             if wl { "Белый список" } else { "Чёрный список (*.ru)" },
             if app_cnt > 0 { format!(" · прилож.: {app_cnt}") } else { String::new() }
         );
+        let (dpi_name, _, _) = self.active_dpi_label();
         let dpi_sub = if s.enable_dpi {
-            format!("Стратегия: {}", if !self.vpn.dpi_preset.is_empty() { &self.vpn.dpi_preset } else { &s.dpi_preset_or_args })
+            format!("Стратегия: {dpi_name}")
         } else {
             "Быстрее VPN; если тормозит — AWG".into()
         };
@@ -1030,7 +1338,7 @@ impl UiState {
             ("Чёрный / белый список", list_sub.as_str(), if wl { "Белый" } else { "Чёрный" }, true, ModSub::Lists),
             ("AmneziaWG + DoH", if s.enable_supercell_dns { "AmneziaWG + DoH DNS" } else { "AmneziaWG + DoH" }, if s.enable_awg || s.enable_doh { "Готов" } else { "Выкл" }, s.enable_awg || s.enable_doh, ModSub::Awg),
             ("ИИ (ChatGPT / Claude / Gemini)", ai_sub.as_str(), if s.enable_ai { "Готов" } else { "Выкл" }, s.enable_ai, ModSub::Ai),
-            ("YouTube и Discord (ciadpi)", dpi_sub.as_str(), if s.enable_dpi { "Вкл" } else { "Выкл" }, s.enable_dpi, ModSub::Dpi),
+            ("CiaDPI", dpi_sub.as_str(), if s.enable_dpi { "Вкл" } else { "Выкл" }, s.enable_dpi, ModSub::Dpi),
             ("Telegram (tg-ws-proxy)", tg_sub.as_str(), if s.enable_tgws { "Вкл" } else { "Выкл" }, s.enable_tgws, ModSub::Tg),
         ];
         for (title, sub, badge, on, target) in rows {
@@ -1057,18 +1365,28 @@ impl UiState {
                 self.add_hit(x, y, 92.0, 34.0, false, false, HitAction::ModBack);
                 let title = match sub {
                     ModSub::Ai => "ИИ-фикс",
-                    ModSub::Dpi => "YouTube и Discord",
+                    ModSub::Dpi => "CiaDPI",
+                    ModSub::DpiStrategies => "Стратегии",
+                    ModSub::DpiStrategyEdit => "Редактор стратегии",
+                    ModSub::DpiGenerator => "Генератор стратегий",
+                    ModSub::DpiDomains => "Домены CiaDPI",
+                    ModSub::DpiDomainBlock => "Блок доменов",
                     ModSub::Awg => "AmneziaWG (VPN)",
                     ModSub::Tg => "Telegram (tg-ws-proxy)",
                     ModSub::Doh => "DoH DNS и Supercell",
                     ModSub::Lists => "Чёрный / белый список",
                     ModSub::None => "",
                 };
-                r.text(title, x + 104.0, y + 23.0, 17.0, true, C_TEXT);
+                r.text_ellip(title, x + 104.0, y + 23.0, w - 104.0, 17.0, true, C_TEXT);
                 y += 46.0;
                 match sub {
                     ModSub::Ai => self.draw_sub_ai(r, x, w, y),
                     ModSub::Dpi => self.draw_sub_dpi(r, x, w, y),
+                    ModSub::DpiStrategies => self.draw_sub_dpi_strategies(r, x, w, y),
+                    ModSub::DpiStrategyEdit => self.draw_sub_dpi_strategy_edit(r, x, w, y),
+                    ModSub::DpiGenerator => self.draw_sub_dpi_generator(r, x, w, y),
+                    ModSub::DpiDomains => self.draw_sub_dpi_domains(r, x, w, y),
+                    ModSub::DpiDomainBlock => self.draw_sub_dpi_domain_block(r, x, w, y),
                     ModSub::Awg => self.draw_sub_awg(r, x, w, y),
                     ModSub::Tg => self.draw_sub_tg(r, x, w, y),
                     ModSub::Doh => self.draw_sub_doh(r, x, w, y),
@@ -1093,7 +1411,7 @@ impl UiState {
         }
         let hint = match s.routing_mode.as_str() {
             "awg_all" => "Весь трафик (кроме исключений) через AmneziaWG.",
-            "dpi_only" => "YouTube/Discord и основной трафик через ciadpi.",
+            "dpi_only" => "Основной трафик и выбранные домены через CiaDPI.",
             _ => "ИИ, чёрный/белый список, автовыбор маршрута.",
         };
         r.text_ellip(hint, x + 16.0, y + 92.0, w - 32.0, 11.5, false, C_TEXT2);
@@ -1107,12 +1425,13 @@ impl UiState {
             self.profiles().first().map(|p| p.name.trim_end_matches(".conf").to_string()).unwrap_or_else(|| "Авто".into())
         };
         let ai_sub = format!("Умный DNS: {}", if !self.vpn.ai_dns.is_empty() { &self.vpn.ai_dns } else if s.ai_dns_mode == "manual" && !s.ai_dns_provider.is_empty() { &s.ai_dns_provider } else { "авто" });
-        let dpi_sub = format!("Стратегия: {}", s.dpi_preset_or_args);
+        let (dpi_name, _, _) = self.active_dpi_label();
+        let dpi_sub = format!("Стратегия: {dpi_name}");
         let awg_sub = format!("{} · {}", if s.awg_auto_select { "Авто" } else { "Ручной" }, clean);
         let list_sub = format!("Чёрный: {bl_cnt} · Белый: {wl_cnt} прилож.");
 
         y = self.draw_mcard(r, x, w, y, "ИИ-фикс", &ai_sub, Some(("enable_ai", s.enable_ai)), if s.enable_ai { "Вкл" } else { "Выкл" }, s.enable_ai, ModSub::Ai);
-        y = self.draw_mcard(r, x, w, y, "YouTube и Discord", &dpi_sub, Some(("enable_dpi", s.enable_dpi)), if s.enable_dpi { "Вкл" } else { "Выкл" }, s.enable_dpi, ModSub::Dpi);
+        y = self.draw_mcard(r, x, w, y, "CiaDPI", &dpi_sub, Some(("enable_dpi", s.enable_dpi)), if s.enable_dpi { "Вкл" } else { "Выкл" }, s.enable_dpi, ModSub::Dpi);
         y = self.draw_mcard(r, x, w, y, "AmneziaWG (VPN)", &awg_sub, Some(("enable_awg", s.enable_awg)), if s.enable_awg { "Вкл" } else { "Выкл" }, s.enable_awg, ModSub::Awg);
         y = self.draw_mcard(r, x, w, y, "Telegram (tg-ws-proxy)", "работает отдельно от VPN", Some(("enable_tgws", s.enable_tgws)), if s.enable_tgws { "Вкл" } else { "Выкл" }, s.enable_tgws, ModSub::Tg);
         y = self.draw_mcard(r, x, w, y, "DoH DNS и Supercell", "1.1.1.1 / Supercell DNS", Some(("enable_doh", s.enable_doh)), if s.enable_doh { "Вкл" } else { "Выкл" }, s.enable_doh, ModSub::Doh);
@@ -1202,83 +1521,644 @@ impl UiState {
         y
     }
 
+    pub fn on_mod_back(&mut self) -> bool {
+        self.close_inline_edit();
+        self.scroll = 0.0;
+        match self.mod_sub {
+            ModSub::None => false,
+            ModSub::DpiStrategyEdit => {
+                self.mod_sub = ModSub::DpiStrategies;
+                self.dirty = true;
+                true
+            }
+            ModSub::DpiStrategies | ModSub::DpiGenerator | ModSub::DpiDomains => {
+                self.mod_sub = ModSub::Dpi;
+                self.dirty = true;
+                true
+            }
+            ModSub::DpiDomainBlock => {
+                self.dpi_new_domain_input.clear();
+                self.mod_sub = ModSub::DpiDomains;
+                self.dirty = true;
+                true
+            }
+            _ => {
+                self.mod_sub = ModSub::None;
+                self.dirty = true;
+                true
+            }
+        }
+    }
+
+    pub fn reconcile_dpi_strategy(&mut self) {
+        let sel = self.store.settings.dpi_selected_strategy.clone();
+        if let Some(p) = self.dpi_presets.iter().find(|p| p.id == sel) {
+            self.store.settings.dpi_preset_or_args = p.id.clone();
+            self.store.settings.dpi_saved_fallback_args = p.args.clone();
+            let _ = self.store.save_settings();
+            return;
+        }
+        if let Some(u) = self.store.settings.dpi_user_strategies.iter().find(|u| u.id == sel) {
+            self.store.settings.dpi_preset_or_args = u.args.clone();
+            self.store.settings.dpi_saved_fallback_args = u.args.clone();
+            let _ = self.store.save_settings();
+            return;
+        }
+        if self.dpi_presets.is_empty() {
+            return;
+        }
+        // Built-in strategy disappeared in an update: preserve its args as a user strategy.
+        let saved = self.store.settings.dpi_saved_fallback_args.trim().to_string();
+        let fallback_args = if !saved.is_empty() {
+            saved
+        } else if self.store.settings.dpi_preset_or_args.contains('-')
+            || self.store.settings.dpi_preset_or_args.contains(' ')
+        {
+            self.store.settings.dpi_preset_or_args.trim().to_string()
+        } else {
+            String::new()
+        };
+        if !fallback_args.is_empty() {
+            let new_id = format!("user_{}", now_millis());
+            self.store.settings.dpi_user_strategies.push(DpiStrategy {
+                id: new_id.clone(),
+                name: format!("Сохранённая ({sel})"),
+                description: "Автоматически сохранена после обновления".into(),
+                args: fallback_args.clone(),
+            });
+            self.store.settings.dpi_selected_strategy = new_id;
+            self.store.settings.dpi_preset_or_args = fallback_args;
+            let _ = self.store.save_settings();
+            self.push_toast("Старая стратегия сохранена как своя");
+        } else {
+            self.select_dpi_strategy("auto_chain");
+        }
+    }
+
+    fn select_dpi_strategy(&mut self, id: &str) {
+        if let Some(p) = self.dpi_presets.iter().find(|p| p.id == id) {
+            self.store.settings.dpi_selected_strategy = p.id.clone();
+            self.store.settings.dpi_preset_or_args = p.id.clone();
+            self.store.settings.dpi_saved_fallback_args = p.args.clone();
+        } else if let Some(u) = self.store.settings.dpi_user_strategies.iter().find(|u| u.id == id) {
+            self.store.settings.dpi_selected_strategy = u.id.clone();
+            self.store.settings.dpi_preset_or_args = u.args.clone();
+            self.store.settings.dpi_saved_fallback_args = u.args.clone();
+        } else {
+            self.store.settings.dpi_selected_strategy = id.to_string();
+            self.store.settings.dpi_preset_or_args = id.to_string();
+        }
+        let _ = self.store.save_settings();
+    }
+
+    fn upsert_user_strategy(&mut self, name: &str, desc: &str, args: &str) -> String {
+        let trimmed = args.trim();
+        if let Some(existing) = self.store.settings.dpi_user_strategies.iter().find(|u| u.args.trim() == trimmed) {
+            return existing.id.clone();
+        }
+        let id = format!("user_{}", now_millis());
+        self.store.settings.dpi_user_strategies.push(DpiStrategy {
+            id: id.clone(),
+            name: name.to_string(),
+            description: desc.to_string(),
+            args: trimmed.to_string(),
+        });
+        let _ = self.store.save_settings();
+        id
+    }
+
+    fn active_dpi_label(&self) -> (String, String, bool) {
+        let sel = &self.store.settings.dpi_selected_strategy;
+        if let Some(u) = self.store.settings.dpi_user_strategies.iter().find(|u| &u.id == sel) {
+            return (u.name.clone(), u.args.clone(), true);
+        }
+        if let Some(p) = self.dpi_presets.iter().find(|p| &p.id == sel) {
+            return (p.title.clone(), p.args.clone(), false);
+        }
+        (self.store.settings.dpi_preset_or_args.clone(), String::new(), false)
+    }
+
+    fn dpi_target_options(&self) -> Vec<(String, String)> {
+        let mut out = vec![
+            ("all".into(), "Все включённые блоки".into()),
+            ("youtube".into(), "YouTube".into()),
+            ("discord".into(), "Discord".into()),
+            ("extra".into(), "Доп. домены".into()),
+        ];
+        for b in &self.store.settings.dpi_custom_blocks {
+            out.push((b.id.clone(), b.name.clone()));
+        }
+        out
+    }
+
+    fn dpi_target_label(&self, id: &str) -> String {
+        self.dpi_target_options()
+            .into_iter()
+            .find(|(k, _)| k == id)
+            .map(|(_, v)| v)
+            .unwrap_or_else(|| "Все включённые".into())
+    }
+
+    fn push_domain_targets(out: &mut Vec<Value>, domains: &[String]) {
+        for raw in domains {
+            let clean = raw.trim().trim_start_matches("*.").trim_start_matches('.');
+            if clean.is_empty() || clean.contains(' ') {
+                continue;
+            }
+            let url = format!("https://{clean}/");
+            if !out.iter().any(|v| v.get("url").and_then(|x| x.as_str()) == Some(url.as_str())) {
+                out.push(json!({
+                    "label": clean,
+                    "url": url,
+                    "min_bytes": 0,
+                    "any_status": true,
+                }));
+            }
+        }
+    }
+
+    fn push_yt_targets(out: &mut Vec<Value>) {
+        out.push(json!({ "label": "youtube", "url": "https://www.youtube.com/", "min_bytes": 16384, "any_status": false }));
+        out.push(json!({ "label": "ytimg", "url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", "min_bytes": 8192, "any_status": false }));
+        out.push(json!({ "label": "googlevideo", "url": "https://redirector.googlevideo.com/report_mapping?di=no", "min_bytes": 16, "any_status": false }));
+        out.push(json!({ "label": "youtubei", "url": "https://youtubei.googleapis.com/generate_204", "min_bytes": 0, "any_status": true }));
+    }
+
+    fn push_dc_targets(out: &mut Vec<Value>) {
+        out.push(json!({ "label": "discord", "url": "https://discord.com/api/v9/experiments", "min_bytes": 100, "any_status": false }));
+        out.push(json!({ "label": "dc-cdn", "url": "https://cdn.discordapp.com/embed/avatars/0.png", "min_bytes": 500, "any_status": false }));
+    }
+
+    fn build_dpi_targets_json(&self) -> Value {
+        let s = &self.store.settings;
+        let mut out: Vec<Value> = Vec::new();
+        match s.dpi_target_block.as_str() {
+            "youtube" => Self::push_yt_targets(&mut out),
+            "discord" => Self::push_dc_targets(&mut out),
+            "extra" => {
+                let list = split_entries(&s.dpi_extra_domains);
+                Self::push_domain_targets(&mut out, &list);
+            }
+            "all" => {
+                if s.dpi_yt_enabled {
+                    Self::push_yt_targets(&mut out);
+                }
+                if s.dpi_dc_enabled {
+                    Self::push_dc_targets(&mut out);
+                }
+                let extra = split_entries(&s.dpi_extra_domains);
+                Self::push_domain_targets(&mut out, &extra);
+                for b in &s.dpi_custom_blocks {
+                    if b.enabled {
+                        Self::push_domain_targets(&mut out, &b.domains);
+                    }
+                }
+            }
+            custom_id => {
+                if let Some(b) = s.dpi_custom_blocks.iter().find(|b| b.id == custom_id) {
+                    Self::push_domain_targets(&mut out, &b.domains);
+                }
+            }
+        }
+        // Limit to 12 probes per strategy to keep checks responsive.
+        out.truncate(12);
+        Value::Array(out)
+    }
+
+    fn build_dpi_auto_candidates_json(&self) -> Value {
+        let mut cands = Vec::new();
+        for u in &self.store.settings.dpi_user_strategies {
+            if !u.args.trim().is_empty() {
+                cands.push(json!({
+                    "id": u.id,
+                    "name": u.name,
+                    "preset_or_args": u.args,
+                }));
+            }
+        }
+        for p in &self.dpi_presets {
+            if p.id == "direct" {
+                continue;
+            }
+            cands.push(json!({
+                "id": p.id,
+                "name": p.title,
+                "preset_or_args": p.id,
+            }));
+        }
+        Value::Array(cands)
+    }
+
+    fn commit_new_domain(&mut self) {
+        let raw = self.dpi_new_domain_input.clone();
+        self.dpi_new_domain_input.clear();
+        let mut added = 0usize;
+        let bid = self.dpi_editing_block_id.clone();
+        for part in raw.split(|c: char| matches!(c, '\n' | '\r' | ',' | ';' | ' ' | '\t')) {
+            let Some(dom) = normalize_domain(part) else { continue };
+            if bid == "__extra" {
+                let mut list = split_entries(&self.store.settings.dpi_extra_domains);
+                if !list.iter().any(|x| x.eq_ignore_ascii_case(&dom)) {
+                    list.push(dom);
+                    self.store.settings.dpi_extra_domains = list.join("\n");
+                    added += 1;
+                }
+            } else if let Some(b) = self.store.settings.dpi_custom_blocks.iter_mut().find(|b| b.id == bid) {
+                if !b.domains.iter().any(|x| x.eq_ignore_ascii_case(&dom)) {
+                    b.domains.push(dom);
+                    added += 1;
+                }
+            }
+        }
+        if added > 0 {
+            let _ = self.store.save_settings();
+            self.push_toast(if added == 1 { "Домен добавлен".into() } else { format!("Добавлено: {added}") });
+        }
+    }
+
+    fn draw_nav_row(&mut self, r: &mut Renderer, x: f32, w: f32, y: f32, title: &str, sub: &str, act: HitAction) -> f32 {
+        r.rect(x, y, w, 66.0, 16.0, C_CARD);
+        r.text_ellip(title, x + 16.0, y + 27.0, w - 56.0, 14.5, true, C_TEXT);
+        r.text_ellip(sub, x + 16.0, y + 47.0, w - 56.0, 11.5, false, C_TEXT2);
+        r.text_centered("›", x + w - 24.0, y + 39.0, 20.0, true, C_TEXT2);
+        self.add_hit(x, y, w, 66.0, false, false, act);
+        y + 74.0
+    }
+
+    fn draw_dpi_target_list(&mut self, r: &mut Renderer, x: f32, w: f32, y: f32) -> f32 {
+        let opts = self.dpi_target_options();
+        let row_h = 40.0;
+        let card_h = 38.0 + opts.len() as f32 * row_h + 6.0;
+        r.rect(x, y, w, card_h, 16.0, C_CARD);
+        r.text("Цель проверки", x + 16.0, y + 24.0, 13.5, true, C_TEXT);
+        let sel = self.store.settings.dpi_target_block.clone();
+        let mut ry = y + 36.0;
+        for (i, (id, lbl)) in opts.iter().enumerate() {
+            let on = &sel == id;
+            r.circle(x + 24.0, ry + row_h * 0.5, 5.0, if on { C_LIGHT } else { Color::hex(0x444444) });
+            r.text_ellip(lbl, x + 38.0, ry + row_h * 0.5 + 4.5, w - 56.0, 13.0, on, if on { C_TEXT } else { C_TEXT2 });
+            if i + 1 < opts.len() {
+                r.rect(x + 38.0, ry + row_h - 1.0, w - 54.0, 1.0, 0.0, C_DIV);
+            }
+            self.add_hit(x + 12.0, ry, w - 24.0, row_h, false, false, HitAction::DpiSetTarget(id.clone()));
+            ry += row_h;
+        }
+        y + card_h + 10.0
+    }
+
     fn draw_sub_dpi(&mut self, r: &mut Renderer, x: f32, w: f32, mut y: f32) -> f32 {
         let s = self.store.settings.clone();
-        y = self.draw_switch_card(r, x, w, y, "Включить ciadpi", "Обход DPI для YouTube и Discord", "enable_dpi", s.enable_dpi);
-        y = self.draw_field_card(r, x, w, y, "Адрес ciadpi", &s.dpi_addr, "dpi_addr", false);
-        y = self.draw_field_card(r, x, w, y, "Стратегия / аргументы", &s.dpi_preset_or_args, "dpi_preset_or_args", false);
-
-        // Autoselect buttons (YT+DC, YouTube, Discord)
-        r.rect(x, y, w, 92.0, 16.0, C_CARD);
-        r.text("Автоподбор стратегий", x + 16.0, y + 25.0, 14.0, true, C_TEXT);
-        let bw3 = (w - 44.0) / 3.0;
-        self.draw_pill(r, x + 16.0, y + 40.0, bw3, 36.0, "YT + DC", true, false, HitAction::DpiAuto);
-        self.draw_pill(r, x + 22.0 + bw3, y + 40.0, bw3, 36.0, "YouTube", false, true, HitAction::DpiAutoSvc("youtube"));
-        self.draw_pill(r, x + 28.0 + bw3 * 2.0, y + 40.0, bw3, 36.0, "Discord", false, true, HitAction::DpiAutoSvc("discord"));
-        y += 102.0;
-
-        // Preset chips
-        let presets = if self.dpi_presets.is_empty() {
-            vec![
-                ("auto_chain".into(), "auto_chain".into()),
-                ("fake_ttl4_s1".into(), "fake_ttl4_s1".into()),
-                ("split_s1_oob".into(), "split_s1_oob".into()),
-                ("disorder_s1".into(), "disorder_s1".into()),
-                ("tlsrec_s1".into(), "tlsrec_s1".into()),
-            ]
+        let (strat_name, _, is_user) = self.active_dpi_label();
+        let strat_sub = format!("{} · {}", if is_user { "Своя" } else { "Встроенная" }, strat_name);
+        let sw_sub = if self.vpn.running && !self.vpn.dpi_preset.is_empty() {
+            format!("Активно: {}", self.vpn.dpi_preset)
         } else {
-            self.dpi_presets.clone()
+            "Обход DPI для выбранных блоков доменов".into()
         };
-        let mut rows = 1usize;
-        let mut cx = x + 16.0;
-        for (_, title) in &presets {
-            let cw = r.measure_text(title, 11.0, true) + 20.0;
-            if cx + cw > x + w - 16.0 {
-                cx = x + 16.0;
-                rows += 1;
-            }
-            cx += cw + 6.0;
-        }
-        let ph = 42.0 + rows as f32 * 34.0 + 6.0;
-        r.rect(x, y, w, ph, 16.0, C_CARD);
-        r.text("Готовые пресеты", x + 16.0, y + 24.0, 13.5, true, C_TEXT);
-        let mut px = x + 16.0;
-        let mut py = y + 36.0;
-        for (id, title) in presets {
-            let cw = r.measure_text(&title, 11.0, true) + 20.0;
-            if px + cw > x + w - 16.0 {
-                px = x + 16.0;
-                py += 34.0;
-            }
-            let on = s.dpi_preset_or_args == id;
-            self.draw_chip(r, px, py, cw, 28.0, &title, on, HitAction::SetDpiPreset(id));
-            px += cw + 6.0;
-        }
-        y += ph + 10.0;
+        y = self.draw_switch_card(r, x, w, y, "Включить CiaDPI", &sw_sub, "enable_dpi", s.enable_dpi);
 
-        if !self.dpi_out.is_empty() {
-            y = self.draw_mono_card(r, x, w, y, "Результат автоподбора", &self.dpi_out);
-        }
+        y = self.draw_nav_row(r, x, w, y, "Стратегии", &strat_sub, HitAction::OpenMod(ModSub::DpiStrategies));
 
-        // ByeByeDPI command tester
-        let has_best = !self.dpi_best_cmd.is_empty();
-        let dt_h = if has_best { 134.0 } else { 92.0 };
-        r.rect(x, y, w, dt_h, 16.0, C_CARD);
-        r.text("Перебор команд (DPI Tester)", x + 16.0, y + 25.0, 14.0, true, C_TEXT);
-        let bw2 = (w - 40.0) * 0.5;
-        self.draw_pill(r, x + 16.0, y + 40.0, bw2, 36.0, "Тест YouTube", true, false, HitAction::DpiTester("youtube"));
-        self.draw_pill(r, x + 24.0 + bw2, y + 40.0, bw2, 36.0, "Тест Discord", false, true, HitAction::DpiTester("discord"));
+        let g = &s.dpi_gen;
+        let mut methods = Vec::new();
+        if g.use_fake { methods.push("Fake"); }
+        if g.use_split { methods.push("Split"); }
+        if g.use_disorder { methods.push("Disorder"); }
+        if g.use_oob { methods.push("OOB"); }
+        if g.use_tlsrec { methods.push("TLSRec"); }
+        if g.use_chains { methods.push("Цепочки"); }
+        let gen_sub = format!("SNI: {} · {} мс · {}", g.sni, g.timeout_ms, if methods.is_empty() { "—" } else { methods.first().copied().unwrap_or("") });
+        let gen_sub = if methods.len() > 1 {
+            format!("{} +{} · {} мс", gen_sub, methods.len() - 1, g.timeout_ms)
+        } else {
+            gen_sub
+        };
+        y = self.draw_nav_row(r, x, w, y, "Генератор стратегий", &gen_sub, HitAction::OpenMod(ModSub::DpiGenerator));
+
+        let extra_cnt = split_entries(&s.dpi_extra_domains).len();
+        let custom_cnt = s.dpi_custom_blocks.len();
+        let dom_sub = format!(
+            "YT: {} · DC: {} · блоков: {} · доп.: {}",
+            if s.dpi_yt_enabled { "вкл" } else { "выкл" },
+            if s.dpi_dc_enabled { "вкл" } else { "выкл" },
+            custom_cnt,
+            extra_cnt
+        );
+        y = self.draw_nav_row(r, x, w, y, "Домены", &dom_sub, HitAction::OpenMod(ModSub::DpiDomains));
+
+        y = self.draw_field_card(r, x, w, y, "Адрес локального прокси", &s.dpi_addr, "dpi_addr", false);
+        y
+    }
+
+    fn draw_sub_dpi_strategies(&mut self, r: &mut Renderer, x: f32, w: f32, mut y: f32) -> f32 {
+        let sel = self.store.settings.dpi_selected_strategy.clone();
+
+        // Autoselect block
+        y = self.draw_dpi_target_list(r, x, w, y);
+        let has_best = !self.dpi_auto_best_id.is_empty() && !self.dpi_auto_running;
+        let auto_h = if has_best { 126.0 } else { 84.0 };
+        r.rect(x, y, w, auto_h, 16.0, C_CARD);
+        r.text("Автоподбор по стратегиям", x + 16.0, y + 24.0, 13.5, true, C_TEXT);
+        if self.dpi_auto_running {
+            self.draw_pill(r, x + 16.0, y + 38.0, w - 32.0, 36.0, "Остановить подбор", false, true, HitAction::DpiAutoStop);
+        } else {
+            self.draw_pill(r, x + 16.0, y + 38.0, w - 32.0, 36.0, "Запустить автоподбор", true, false, HitAction::DpiAutoStart);
+        }
         if has_best {
-            self.draw_pill(r, x + 16.0, y + 84.0, w - 32.0, 36.0, "Применить лучшую стратегию", true, false, HitAction::DpiApplyBest);
+            let lbl = format!("Применить: {} ({}%)", self.dpi_auto_best_name, self.dpi_auto_best_pct);
+            self.draw_pill(r, x + 16.0, y + 80.0, w - 32.0, 34.0, &lbl, false, true, HitAction::DpiAutoApplyBest);
         }
-        y += dt_h + 10.0;
-        if !self.dpi_test_log.is_empty() {
-            y = self.draw_mono_card(r, x, w, y, "Прогресс DPI Tester", &self.dpi_test_log);
+        y += auto_h + 10.0;
+        if !self.dpi_auto_log.is_empty() {
+            y = self.draw_mono_card(r, x, w, y, "Результат автоподбора", &self.dpi_auto_log);
         }
 
-        y = self.draw_field_card(r, x, w, y, "Домены YouTube", &s.dpi_yt_domains, "dpi_yt_domains", true);
-        y = self.draw_field_card(r, x, w, y, "Домены Discord", &s.dpi_dc_domains, "dpi_dc_domains", true);
-        y = self.draw_field_card(r, x, w, y, "Доп. домены DPI", &s.dpi_extra_domains, "dpi_extra_domains", false);
+        // Create new strategy button
+        self.draw_pill(r, x, y, w, 42.0, "+ Создать свою стратегию", false, true, HitAction::DpiNewStrategy);
+        y += 52.0;
+
+        // User strategies (vertical)
+        let user_list = self.store.settings.dpi_user_strategies.clone();
+        if !user_list.is_empty() {
+            let row_h = 58.0;
+            let card_h = 36.0 + user_list.len() as f32 * row_h + 6.0;
+            r.rect(x, y, w, card_h, 16.0, C_CARD);
+            r.text(&format!("Мои стратегии ({})", user_list.len()), x + 16.0, y + 24.0, 13.5, true, C_TEXT);
+            let mut ry = y + 34.0;
+            for (i, u) in user_list.iter().enumerate() {
+                let on = u.id == sel;
+                r.circle(x + 24.0, ry + row_h * 0.5, 5.0, if on { C_LIGHT } else { Color::hex(0x444444) });
+                r.text_ellip(&u.name, x + 38.0, ry + 23.0, w - 108.0, 13.5, on, C_TEXT);
+                r.text_ellip(&u.args, x + 38.0, ry + 41.0, w - 108.0, 10.5, false, C_TEXT2);
+                self.add_hit(x + 12.0, ry, w - 76.0, row_h, false, false, HitAction::DpiSelectStrategy(u.id.clone()));
+                self.draw_pill(r, x + w - 62.0, ry + 14.0, 48.0, 30.0, "Изм.", false, true, HitAction::DpiEditStrategy(u.id.clone()));
+                if i + 1 < user_list.len() {
+                    r.rect(x + 38.0, ry + row_h - 1.0, w - 54.0, 1.0, 0.0, C_DIV);
+                }
+                ry += row_h;
+            }
+            y += card_h + 10.0;
+        }
+
+        // Built-in presets (vertical, read-only, copyable)
+        let presets = self.dpi_presets.clone();
+        if !presets.is_empty() {
+            let row_h = 62.0;
+            let card_h = 36.0 + presets.len() as f32 * row_h + 6.0;
+            r.rect(x, y, w, card_h, 16.0, C_CARD);
+            r.text(&format!("Предложенные ({})", presets.len()), x + 16.0, y + 24.0, 13.5, true, C_TEXT);
+            let mut ry = y + 34.0;
+            for (i, p) in presets.iter().enumerate() {
+                let on = p.id == sel;
+                r.circle(x + 24.0, ry + row_h * 0.5, 5.0, if on { C_LIGHT } else { Color::hex(0x444444) });
+                r.text_ellip(&p.title, x + 38.0, ry + 24.0, w - 118.0, 13.0, on, C_TEXT);
+                let sub = if p.description.is_empty() { &p.args } else { &p.description };
+                r.text_ellip(sub, x + 38.0, ry + 43.0, w - 118.0, 10.5, false, C_TEXT2);
+                self.add_hit(x + 12.0, ry, w - 86.0, row_h, false, false, HitAction::DpiSelectStrategy(p.id.clone()));
+                self.draw_pill(
+                    r,
+                    x + w - 72.0,
+                    ry + 16.0,
+                    58.0,
+                    30.0,
+                    "Копия",
+                    false,
+                    true,
+                    HitAction::DpiCopyStrategy {
+                        title: p.title.clone(),
+                        description: p.description.clone(),
+                        args: p.args.clone(),
+                    },
+                );
+                if i + 1 < presets.len() {
+                    r.rect(x + 38.0, ry + row_h - 1.0, w - 54.0, 1.0, 0.0, C_DIV);
+                }
+                ry += row_h;
+            }
+            y += card_h + 10.0;
+        }
+        y
+    }
+
+    fn draw_sub_dpi_strategy_edit(&mut self, r: &mut Renderer, x: f32, w: f32, mut y: f32) -> f32 {
+        let Some(u) = self
+            .store
+            .settings
+            .dpi_user_strategies
+            .iter()
+            .find(|u| u.id == self.dpi_editing_strategy_id)
+            .cloned()
+        else {
+            r.rect(x, y, w, 64.0, 16.0, C_CARD);
+            r.text("Стратегия не найдена", x + 16.0, y + 36.0, 13.5, false, C_TEXT2);
+            return y + 74.0;
+        };
+        let is_active = self.store.settings.dpi_selected_strategy == u.id;
+        y = self.draw_field_card(r, x, w, y, "Название", &u.name, "dpi_strat_name", false);
+        y = self.draw_field_card(r, x, w, y, "Описание", &u.description, "dpi_strat_desc", false);
+        y = self.draw_field_card(r, x, w, y, "Аргументы ciadpi", &u.args, "dpi_strat_args", true);
+
+        self.draw_pill(
+            r,
+            x,
+            y,
+            w,
+            40.0,
+            if is_active { "Активная стратегия" } else { "Сделать активной" },
+            !is_active,
+            is_active,
+            HitAction::DpiSelectStrategy(u.id.clone()),
+        );
+        y += 48.0;
+        let bw2 = (w - 8.0) * 0.5;
+        self.draw_pill(
+            r,
+            x,
+            y,
+            bw2,
+            38.0,
+            "Дублировать",
+            false,
+            true,
+            HitAction::DpiCopyStrategy {
+                title: u.name.clone(),
+                description: u.description.clone(),
+                args: u.args.clone(),
+            },
+        );
+        self.draw_pill(r, x + bw2 + 8.0, y, bw2, 38.0, "Удалить", false, true, HitAction::DpiDeleteStrategy(u.id));
+        y + 48.0
+    }
+
+    fn draw_sub_dpi_generator(&mut self, r: &mut Renderer, x: f32, w: f32, mut y: f32) -> f32 {
+        let g = self.store.settings.dpi_gen.clone();
+
+        y = self.draw_dpi_target_list(r, x, w, y);
+
+        y = self.draw_field_card(r, x, w, y, "Fake SNI", &g.sni, "dpi_gen_sni", false);
+        y = self.draw_field_card(r, x, w, y, "Таймаут проверки (мс)", &g.timeout_ms.to_string(), "dpi_gen_timeout", false);
+        y = self.draw_field_card(r, x, w, y, "Макс. число проверок", &g.max_checks.to_string(), "dpi_gen_max", false);
+        y = self.draw_switch_card(r, x, w, y, "Стоп при 100%", "Завершить перебор сразу после рабочей стратегии", "dpi_gen_stop_on_100", g.stop_on_100);
+
+        r.rect(x, y, w, 34.0, 12.0, C_SURFACE);
+        r.text("Методы перебора", x + 6.0, y + 22.0, 13.0, true, C_TEXT2);
+        y += 34.0;
+        y = self.draw_switch_card(r, x, w, y, "Fake / TTL", "Фейковые пакеты (-f / -t)", "dpi_gen_use_fake", g.use_fake);
+        y = self.draw_switch_card(r, x, w, y, "Split", "Дробление TCP-потока (-s)", "dpi_gen_use_split", g.use_split);
+        y = self.draw_switch_card(r, x, w, y, "Disorder", "Обратный порядок сегментов (-d / -q)", "dpi_gen_use_disorder", g.use_disorder);
+        y = self.draw_switch_card(r, x, w, y, "OOB", "Out-Of-Band байты (-o / -q)", "dpi_gen_use_oob", g.use_oob);
+        y = self.draw_switch_card(r, x, w, y, "TLSRec", "Разрез TLS record (-r)", "dpi_gen_use_tlsrec", g.use_tlsrec);
+        y = self.draw_switch_card(r, x, w, y, "Цепочки (-A)", "Авто-переключение стратегий при сбое", "dpi_gen_use_chains", g.use_chains);
+
+        let has_best = !self.dpi_gen_best_cmd.is_empty();
+        let card_h = if has_best { 126.0 } else { 84.0 };
+        r.rect(x, y, w, card_h, 16.0, C_CARD);
+        r.text("Запуск генератора", x + 16.0, y + 24.0, 13.5, true, C_TEXT);
+        if self.dpi_gen_running {
+            self.draw_pill(r, x + 16.0, y + 38.0, w - 32.0, 36.0, "Остановить", false, true, HitAction::DpiGenStop);
+        } else {
+            self.draw_pill(r, x + 16.0, y + 38.0, w - 32.0, 36.0, "Запустить перебор", true, false, HitAction::DpiGenStart);
+        }
+        if has_best {
+            let bw2 = (w - 40.0) * 0.5;
+            self.draw_pill(r, x + 16.0, y + 82.0, bw2, 34.0, "Применить лучшую", true, false, HitAction::DpiGenApplyBest);
+            self.draw_pill(r, x + 24.0 + bw2, y + 82.0, bw2, 34.0, "Сохранить в свои", false, true, HitAction::DpiGenSaveBest);
+        }
+        y += card_h + 10.0;
+
+        if !self.dpi_gen_log.is_empty() {
+            y = self.draw_mono_card(r, x, w, y, "Результаты перебора", &self.dpi_gen_log);
+        }
+        y
+    }
+
+    fn draw_dpi_block_row(&mut self, r: &mut Renderer, x: f32, w: f32, y: f32, id: &str, title: &str, sub: &str, on: bool) -> f32 {
+        r.rect(x, y, w, 66.0, 16.0, C_CARD);
+        r.text_ellip(title, x + 16.0, y + 27.0, w - 96.0, 14.5, true, C_TEXT);
+        r.text_ellip(sub, x + 16.0, y + 47.0, w - 96.0, 11.5, false, C_TEXT2);
+        self.add_hit(x, y, w - 76.0, 66.0, false, false, HitAction::DpiOpenBlock(id.to_string()));
+        let sx = x + w - 64.0;
+        let sy = y + 20.0;
+        r.rect(sx, sy, 48.0, 26.0, 13.0, if on { C_LIGHT } else { C_DIV });
+        let kx = if on { sx + 26.0 } else { sx + 4.0 };
+        r.circle(kx + 9.0, sy + 13.0, 9.0, if on { C_INK } else { C_MUTED });
+        self.add_hit(sx - 6.0, sy - 6.0, 60.0, 38.0, false, false, HitAction::DpiToggleBlock(id.to_string()));
+        y + 74.0
+    }
+
+    fn draw_sub_dpi_domains(&mut self, r: &mut Renderer, x: f32, w: f32, mut y: f32) -> f32 {
+        let s = self.store.settings.clone();
+        let yt_cnt = split_entries(DEFAULT_YT).len();
+        let dc_cnt = split_entries(DEFAULT_DC).len();
+        let extra_cnt = split_entries(&s.dpi_extra_domains).len();
+
+        y = self.draw_dpi_block_row(r, x, w, y, "__yt", "YouTube", &format!("Встроенный · доменов: {yt_cnt}"), s.dpi_yt_enabled);
+        y = self.draw_dpi_block_row(r, x, w, y, "__dc", "Discord", &format!("Встроенный · доменов: {dc_cnt}"), s.dpi_dc_enabled);
+
+        for b in &s.dpi_custom_blocks {
+            let sub = format!("Свой блок · доменов: {}", b.domains.len());
+            y = self.draw_dpi_block_row(r, x, w, y, &b.id, &b.name, &sub, b.enabled);
+        }
+
+        y = self.draw_nav_row(r, x, w, y, "Доп. домены", &format!("Общий список · доменов: {extra_cnt}"), HitAction::DpiOpenBlock("__extra".into()));
+
+        self.draw_pill(r, x, y, w, 42.0, "+ Создать свой блок доменов", false, true, HitAction::DpiNewBlock);
+        y + 52.0
+    }
+
+    fn draw_sub_dpi_domain_block(&mut self, r: &mut Renderer, x: f32, w: f32, mut y: f32) -> f32 {
+        let bid = self.dpi_editing_block_id.clone();
+        let is_yt = bid == "__yt";
+        let is_dc = bid == "__dc";
+        let is_extra = bid == "__extra";
+        let readonly = is_yt || is_dc;
+
+        let (title, enabled, domains) = if is_yt {
+            ("YouTube".into(), self.store.settings.dpi_yt_enabled, split_entries(DEFAULT_YT))
+        } else if is_dc {
+            ("Discord".into(), self.store.settings.dpi_dc_enabled, split_entries(DEFAULT_DC))
+        } else if is_extra {
+            ("Доп. домены".into(), true, split_entries(&self.store.settings.dpi_extra_domains))
+        } else if let Some(b) = self.store.settings.dpi_custom_blocks.iter().find(|b| b.id == bid) {
+            (b.name.clone(), b.enabled, b.domains.clone())
+        } else {
+            r.rect(x, y, w, 64.0, 16.0, C_CARD);
+            r.text("Блок не найден", x + 16.0, y + 36.0, 13.5, false, C_TEXT2);
+            return y + 74.0;
+        };
+
+        if readonly {
+            r.rect(x, y, w, 72.0, 16.0, C_CARD);
+            r.text_ellip(&title, x + 16.0, y + 28.0, w - 92.0, 15.0, true, C_TEXT);
+            r.text("Встроенный блок — можно только выключить", x + 16.0, y + 50.0, 11.5, false, C_TEXT2);
+            let sx = x + w - 64.0;
+            let sy = y + 22.0;
+            r.rect(sx, sy, 48.0, 26.0, 13.0, if enabled { C_LIGHT } else { C_DIV });
+            let kx = if enabled { sx + 26.0 } else { sx + 4.0 };
+            r.circle(kx + 9.0, sy + 13.0, 9.0, if enabled { C_INK } else { C_MUTED });
+            self.add_hit(sx - 6.0, sy - 6.0, 60.0, 38.0, false, false, HitAction::DpiToggleBlock(bid.clone()));
+            y += 82.0;
+        } else if !is_extra {
+            y = self.draw_field_card(r, x, w, y, "Название блока", &title, "dpi_blk_name", false);
+            r.rect(x, y, w, 58.0, 16.0, C_CARD);
+            r.text("Блок активен", x + 16.0, y + 34.0, 14.0, true, C_TEXT);
+            let sx = x + w - 64.0;
+            let sy = y + 16.0;
+            r.rect(sx, sy, 48.0, 26.0, 13.0, if enabled { C_LIGHT } else { C_DIV });
+            let kx = if enabled { sx + 26.0 } else { sx + 4.0 };
+            r.circle(kx + 9.0, sy + 13.0, 9.0, if enabled { C_INK } else { C_MUTED });
+            self.add_hit(sx - 6.0, sy - 6.0, 60.0, 38.0, false, false, HitAction::DpiToggleBlock(bid.clone()));
+            y += 66.0;
+        }
+
+        if !readonly {
+            let active = self.active_inline_key == "dpi_new_domain";
+            r.rect(x, y, w, 78.0, 16.0, C_CARD);
+            r.text("Добавить домен", x + 16.0, y + 22.0, 12.0, false, C_TEXT2);
+            let bx = x + 12.0;
+            let by = y + 32.0;
+            let bw = w - 76.0;
+            let bh = 36.0;
+            r.rect_bordered(bx, by, bw, bh, 11.0, C_ELEV, 1.0, if active { Color::hex(0x5A5A5A) } else { C_DIV });
+            if !active {
+                let disp = if self.dpi_new_domain_input.trim().is_empty() { "example.com" } else { self.dpi_new_domain_input.trim() };
+                r.text_ellip(disp, bx + 12.0, by + 22.5, bw - 24.0, 13.0, false, if self.dpi_new_domain_input.trim().is_empty() { C_MUTED } else { C_TEXT });
+            }
+            self.add_hit(bx, by, bw, bh, false, false, HitAction::EditField { key: "dpi_new_domain".into(), title: "example.com".into(), multiline: false });
+            self.draw_pill(r, x + w - 58.0, by, 46.0, bh, "+", true, false, HitAction::DpiAddDomain);
+            y += 86.0;
+        }
+
+        // Vertical domain list (one per line)
+        let row_h = 44.0;
+        let list_h = if domains.is_empty() {
+            76.0
+        } else {
+            36.0 + domains.len() as f32 * row_h + 6.0
+        };
+        r.rect(x, y, w, list_h, 16.0, C_CARD);
+        r.text(&format!("Домены ({})", domains.len()), x + 16.0, y + 24.0, 13.5, true, C_TEXT);
+        if domains.is_empty() {
+            r.text("Список пуст", x + 16.0, y + 52.0, 12.5, false, C_TEXT2);
+        } else {
+            let mut ry = y + 34.0;
+            for (i, d) in domains.iter().enumerate() {
+                r.text_ellip(d, x + 16.0, ry + 27.0, w - if readonly { 32.0 } else { 66.0 }, 13.0, false, C_TEXT);
+                if !readonly {
+                    self.draw_pill(r, x + w - 48.0, ry + 8.0, 34.0, 28.0, "×", false, true, HitAction::DpiRemoveDomain(i));
+                }
+                if i + 1 < domains.len() {
+                    r.rect(x + 16.0, ry + row_h - 1.0, w - 32.0, 1.0, 0.0, C_DIV);
+                }
+                ry += row_h;
+            }
+        }
+        y += list_h + 10.0;
+
+        if !readonly && !is_extra {
+            self.draw_pill(r, x, y, w, 40.0, "Удалить блок", false, true, HitAction::DpiDeleteBlock(bid));
+            y += 48.0;
+        }
         y
     }
 
@@ -1629,7 +2509,7 @@ impl UiState {
         r.text("Справка (FAQ)", x + 2.0, y + 16.0, 12.0, false, C_TEXT2);
         y += 26.0;
         let faqs = [
-            ("Режимы работы", "Smart объединяет ИИ, списки, AWG и DPI.\nAWG All пускает весь трафик через VPN.\nDPI Only — без VPN, только ciadpi."),
+            ("Режимы работы", "Smart объединяет ИИ, списки, AWG и CiaDPI.\nAWG All пускает весь трафик через VPN.\nDPI Only — без VPN, только CiaDPI."),
             ("ИИ и Smart DNS", "Smart DNS сверяет ответы с 1.1.1.1.\nВыбери нужные сервисы и приложения\nв Модули → ИИ-фикс."),
             ("Списки и локальная сеть", "Чёрный список пускает *.ru и выбранные\nприложения напрямую мимо туннеля.\nLAN-подсети исключаются в AWG."),
         ];
@@ -1890,7 +2770,7 @@ fn will_launch_text(s: &crate::state::Settings) -> String {
     if s.enable_awg { parts.push("VPN"); }
     if s.enable_ai { parts.push("ИИ"); }
     if s.enable_doh { parts.push("DoH"); }
-    if s.enable_dpi { parts.push("ciadpi"); }
+    if s.enable_dpi { parts.push("CiaDPI"); }
     if s.enable_tgws { parts.push("TG"); }
     if parts.is_empty() {
         "Включи хотя бы один модуль".into()

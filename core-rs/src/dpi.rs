@@ -122,6 +122,109 @@ pub fn candidate_strategies(sni: &str) -> Vec<String> {
     CANDIDATE_TEMPLATES.iter().map(|t| t.replace("{sni}", sni)).collect()
 }
 
+#[derive(Debug, Clone, serde::Deserialize, Serialize)]
+#[serde(default)]
+pub struct GeneratorOptions {
+    pub sni: String,
+    pub timeout_ms: u64,
+    pub max_checks: usize,
+    pub stop_on_100: bool,
+    pub use_fake: bool,
+    pub use_split: bool,
+    pub use_disorder: bool,
+    pub use_oob: bool,
+    pub use_tlsrec: bool,
+    pub use_chains: bool,
+}
+
+impl Default for GeneratorOptions {
+    fn default() -> Self {
+        Self {
+            sni: "www.gosuslugi.ru".into(),
+            timeout_ms: 5000,
+            max_checks: 20,
+            stop_on_100: true,
+            use_fake: true,
+            use_split: true,
+            use_disorder: true,
+            use_oob: true,
+            use_tlsrec: true,
+            use_chains: true,
+        }
+    }
+}
+
+fn strategy_uses_token(args: &str, prefixes: &[&str]) -> bool {
+    args.split_whitespace()
+        .any(|tok| prefixes.iter().any(|p| tok.starts_with(p)))
+}
+
+pub fn generate_strategies(opts: &GeneratorOptions) -> Vec<String> {
+    let sni = opts.sni.trim();
+    let sni = if sni.is_empty() { "www.gosuslugi.ru" } else { sni };
+    let max_checks = opts.max_checks.clamp(1, 100);
+
+    // Extra focused templates so single-method toggles still produce useful candidates.
+    const EXTRA_TEMPLATES: &[&str] = &[
+        "-s1 -a1",
+        "-s1+s -a1",
+        "-s2+s -s5+s -a1",
+        "-d1 -a1",
+        "-d1+s -a1",
+        "-o1 -a1",
+        "-o1+s -a1",
+        "-r1+s -a1",
+        "-r6 -a1",
+        "-f-1 -n {sni} -Qr -t3 -a1",
+        "-f-1 -n {sni} -Qr -t6 -a1",
+        "-f-1 -n {sni} -Qr -t7 -a1",
+        "-f-1 -n {sni} -Qr -t8 -a1",
+        "-T2 -W1.2:1 -f-1 -n {sni} -Qr -t4 -A torst,ssl_err -f-1 -n {sni} -Qr -t6",
+        "-T2 -W1.2:1 -d1 -d3+s -A torst,ssl_err -s1+s -r1+s",
+    ];
+
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for tmpl in CANDIDATE_TEMPLATES.iter().chain(EXTRA_TEMPLATES.iter()) {
+        let has_chain = strategy_uses_token(tmpl, &["-A", "-T"]);
+        let has_fake = strategy_uses_token(tmpl, &["-f", "-t"]);
+        let has_split = strategy_uses_token(tmpl, &["-s"]);
+        let has_disorder = strategy_uses_token(tmpl, &["-d", "-q"]);
+        let has_oob = strategy_uses_token(tmpl, &["-o", "-q"]);
+        let has_tlsrec = strategy_uses_token(tmpl, &["-r"]);
+
+        if has_chain && !opts.use_chains {
+            continue;
+        }
+        if has_fake && !opts.use_fake {
+            continue;
+        }
+        if has_split && !opts.use_split {
+            continue;
+        }
+        if has_disorder && !opts.use_disorder {
+            continue;
+        }
+        if has_oob && !opts.use_oob {
+            continue;
+        }
+        if has_tlsrec && !opts.use_tlsrec {
+            continue;
+        }
+        if !(has_chain || has_fake || has_split || has_disorder || has_oob || has_tlsrec) {
+            continue;
+        }
+        let s = tmpl.replace("{sni}", sni);
+        if seen.insert(s.clone()) {
+            out.push(s);
+            if out.len() >= max_checks {
+                break;
+            }
+        }
+    }
+    out
+}
+
 #[repr(C)]
 struct AlignedCmsgBuf {
     _align: [libc::cmsghdr; 0],
@@ -537,6 +640,7 @@ struct ProbeTarget {
     any_status: bool,
 }
 
+#[cfg(test)]
 impl ProbeTarget {
     fn passes(&self, status: u16, n: u64) -> bool {
         if self.any_status {
@@ -841,15 +945,48 @@ fn fetch_via_socks5(proxy_addr: &str, url: &str, timeout: Duration, protect: Opt
     Ok((status, body_bytes))
 }
 
-pub fn verify_preset(
+#[derive(Debug, Clone, serde::Deserialize, Serialize)]
+pub struct CustomTarget {
+    pub label: String,
+    pub url: String,
+    #[serde(default)]
+    pub min_bytes: u64,
+    #[serde(default)]
+    pub any_status: bool,
+}
+
+impl CustomTarget {
+    fn passes(&self, status: u16, n: u64) -> bool {
+        if self.any_status {
+            status > 0
+        } else {
+            (200..400).contains(&status) && n >= self.min_bytes
+        }
+    }
+}
+
+pub fn default_custom_targets(service_id: &str) -> Vec<CustomTarget> {
+    targets_for_service(service_id)
+        .into_iter()
+        .map(|t| CustomTarget {
+            label: t.label.into(),
+            url: t.url.into(),
+            min_bytes: t.min_bytes,
+            any_status: t.any_status,
+        })
+        .collect()
+}
+
+pub fn verify_preset_targets(
     eng: &DpiEngine,
     listen_addr: &str,
     preset_name: &str,
     cache_dir: &str,
     service_id: &str,
+    targets: &[CustomTarget],
+    timeout_override_ms: u64,
     protect: Option<ProtectFn>,
 ) -> ProbeResult {
-    let targets = targets_for_service(service_id);
     let mut res = ProbeResult {
         preset: preset_name.into(),
         service: service_id.into(),
@@ -861,6 +998,10 @@ pub fn verify_preset(
         error: String::new(),
         targets: Vec::new(),
     };
+    if targets.is_empty() {
+        res.error = "no probe targets".into();
+        return res;
+    }
     eng.stop();
     if let Err(e) = eng.start(listen_addr, preset_name, cache_dir, protect.clone()) {
         res.error = e;
@@ -870,7 +1011,11 @@ pub fn verify_preset(
         let b = eng.listen_addr();
         if b.is_empty() { listen_addr.to_string() } else { b }
     };
-    let timeout = probe_timeout(preset_name);
+    let timeout = if timeout_override_ms > 0 {
+        Duration::from_millis(timeout_override_ms.clamp(1500, 20000))
+    } else {
+        probe_timeout(preset_name)
+    };
     let t0 = Instant::now();
 
     let target_results: Vec<TargetResult> = thread::scope(|scope| {
@@ -881,11 +1026,11 @@ pub fn verify_preset(
                 let p_ref = protect.as_ref();
                 scope.spawn(move || {
                     let ts = Instant::now();
-                    match fetch_via_socks5(bound_ref, t.url, timeout, p_ref) {
+                    match fetch_via_socks5(bound_ref, &t.url, timeout, p_ref) {
                         Ok((status, bytes)) => {
                             let ok = t.passes(status, bytes);
                             TargetResult {
-                                label: t.label.into(),
+                                label: t.label.clone(),
                                 ok,
                                 status,
                                 bytes,
@@ -898,7 +1043,7 @@ pub fn verify_preset(
                             }
                         }
                         Err(e) => TargetResult {
-                            label: t.label.into(),
+                            label: t.label.clone(),
                             ok: false,
                             status: 0,
                             bytes: 0,
@@ -927,6 +1072,18 @@ pub fn verify_preset(
     }
     res.targets = target_results;
     res
+}
+
+pub fn verify_preset(
+    eng: &DpiEngine,
+    listen_addr: &str,
+    preset_name: &str,
+    cache_dir: &str,
+    service_id: &str,
+    protect: Option<ProtectFn>,
+) -> ProbeResult {
+    let targets = default_custom_targets(service_id);
+    verify_preset_targets(eng, listen_addr, preset_name, cache_dir, service_id, &targets, 0, protect)
 }
 
 pub fn auto_select_for_service(

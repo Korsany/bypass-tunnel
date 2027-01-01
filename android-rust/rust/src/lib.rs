@@ -269,9 +269,7 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeOnBack(
                 u.dirty = true;
                 return true;
             }
-            if u.page == ui::Page::Modules && u.mod_sub != ui::ModSub::None {
-                u.mod_sub = ui::ModSub::None;
-                u.dirty = true;
+            if u.page == ui::Page::Modules && u.on_mod_back() {
                 return true;
             }
             if u.page != ui::Page::Home {
@@ -431,16 +429,44 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeSetEvent(
                 u.ai_out = lines.join("\n");
             }
             "dpi_auto" => {
-                u.dpi_out = serde_json::to_string_pretty(&v).unwrap_or_else(|_| raw.clone());
+                let running = v.get("running").and_then(|x| x.as_bool()).unwrap_or(false);
+                let done = v.get("done").and_then(|x| x.as_u64()).unwrap_or(0);
+                let total = v.get("total").and_then(|x| x.as_u64()).unwrap_or(0);
+                let best_id = v.get("best_id").and_then(|x| x.as_str()).unwrap_or("");
+                let best_name = v.get("best_name").and_then(|x| x.as_str()).unwrap_or("");
+                let best_pct = v.get("best_pct").and_then(|x| x.as_u64()).unwrap_or(0);
+                let log = v.get("log").and_then(|x| x.as_str()).unwrap_or("");
+                u.dpi_auto_running = running;
+                u.dpi_auto_best_id = best_id.into();
+                u.dpi_auto_best_name = best_name.into();
+                u.dpi_auto_best_pct = best_pct;
+                let head = if running {
+                    format!("Подбор: {done}/{total} · Лучшая: {best_pct}%")
+                } else if !best_name.is_empty() {
+                    format!("Готово ({done}/{total}) · Лучшая: {best_name} ({best_pct}%)")
+                } else {
+                    format!("Завершено ({done}/{total}) · рабочая стратегия не найдена")
+                };
+                u.dpi_auto_log = if log.is_empty() { head } else { format!("{head}\n{log}") };
             }
-            "dpi_tester" => {
+            "dpi_gen" => {
+                let running = v.get("running").and_then(|x| x.as_bool()).unwrap_or(false);
                 let done = v.get("done").and_then(|x| x.as_u64()).unwrap_or(0);
                 let total = v.get("total").and_then(|x| x.as_u64()).unwrap_or(0);
                 let best_pct = v.get("best_pct").and_then(|x| x.as_u64()).unwrap_or(0);
                 let best_cmd = v.get("best_cmd").and_then(|x| x.as_str()).unwrap_or("");
                 let log = v.get("log").and_then(|x| x.as_str()).unwrap_or("");
-                u.dpi_best_cmd = best_cmd.into();
-                u.dpi_test_log = format!("Проверено: {done}/{total} · Лучшая: {best_pct}%\n{log}");
+                u.dpi_gen_running = running;
+                u.dpi_gen_best_cmd = best_cmd.into();
+                u.dpi_gen_best_pct = best_pct;
+                let head = if running {
+                    format!("Проверено: {done}/{total} · Лучшая: {best_pct}%")
+                } else if !best_cmd.is_empty() {
+                    format!("Готово ({done}/{total}) · Лучшая: {best_pct}%")
+                } else {
+                    format!("Завершено ({done}/{total}) · ничего не подошло")
+                };
+                u.dpi_gen_log = if log.is_empty() { head } else { format!("{head}\n{log}") };
             }
             "dpi_presets" => {
                 if let Some(arr) = v.as_array() {
@@ -449,9 +475,12 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeSetEvent(
                         .filter_map(|o| {
                             let id = o.get("id")?.as_str()?.to_string();
                             let title = o.get("title").and_then(|x| x.as_str()).unwrap_or(&id).to_string();
-                            Some((id, title))
+                            let description = o.get("description").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                            let args = o.get("args").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                            Some(ui::BuiltinPreset { id, title, description, args })
                         })
                         .collect();
+                    u.reconcile_dpi_strategy();
                 }
             }
             "awg_trace" => {

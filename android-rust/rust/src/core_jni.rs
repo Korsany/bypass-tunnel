@@ -267,6 +267,39 @@ pub extern "system" fn Java_core_Core_verifyDPIStrategyJSON(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_core_Core_dpiGenerateStrategiesJSON(
+    mut env: JNIEnv,
+    _cls: JClass,
+    opts_json: JString,
+) -> jstring {
+    jni_guard(std::ptr::null_mut(), || {
+        let o = jstr(&mut env, opts_json);
+        to_jstr(&mut env, &engine::dpi_generate_strategies_json(&o))
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_core_Core_verifyDPITargetsJSON(
+    mut env: JNIEnv,
+    _cls: JClass,
+    preset_or_args: JString,
+    targets_json: JString,
+    listen: JString,
+    cache_dir: JString,
+    timeout_ms: jlong,
+    protector: JObject,
+) -> jstring {
+    jni_guard(std::ptr::null_mut(), || {
+        let pa = jstr(&mut env, preset_or_args);
+        let tj = jstr(&mut env, targets_json);
+        let l = jstr(&mut env, listen);
+        let cd = jstr(&mut env, cache_dir);
+        let p = make_protector(&mut env, protector);
+        to_jstr(&mut env, &engine::verify_dpi_targets_json(&pa, &tj, &l, &cd, timeout_ms.max(0) as u64, p))
+    })
+}
+
+#[no_mangle]
 pub extern "system" fn Java_core_Core_autoSelectDPIForServiceJSON(
     mut env: JNIEnv,
     _cls: JClass,

@@ -21,7 +21,9 @@ public final class Core {
     public static native String dpiActivePreset();
     public static native String dpiPresetsJSON() throws Exception;
     public static native String dpiCandidateStrategiesJSON(String sni);
+    public static native String dpiGenerateStrategiesJSON(String optsJSON);
     public static native String verifyDPIStrategyJSON(String presetOrArgs, String serviceID, String listenAddr, String cacheDir, Protector protector);
+    public static native String verifyDPITargetsJSON(String presetOrArgs, String targetsJSON, String listenAddr, String cacheDir, long timeoutMs, Protector protector);
     public static native String autoSelectDPIForServiceJSON(String serviceID, String listenAddr, String cacheDir, Protector protector);
     public static native String autoSelectDPIJSON(String listenAddr, String socketDir, long timeoutMs, Protector protector) throws Exception;
     public static native String getPolicyJSON(String mode) throws Exception;
