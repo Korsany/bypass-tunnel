@@ -1,0 +1,9 @@
+[package]
+name = "awg-interop"
+version = "0.1.0"
+edition = "2021"
+[workspace]
+
+[dependencies]
+awgtun = { git = "https://github.com/AYastrebov/awgtun", rev = "6992ff75c6d7e8af0296705812ba1ec50adf1c23" }
+hex = "0.4"
