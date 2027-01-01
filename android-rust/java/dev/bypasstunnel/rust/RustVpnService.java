@@ -406,6 +406,15 @@ public class RustVpnService extends VpnService {
         }
     }
 
+    private void setStage(int myGen, String msg) {
+        android.util.Log.i("BypassRust", msg);
+        synchronized (sStateLock) {
+            if (myGen != sGen.get()) return;
+            sError = msg;
+        }
+        notifyState();
+    }
+
     private void runConnect(int myGen, int attempt) {
         java.util.List<String> warnings = new java.util.ArrayList<>();
         try {
@@ -420,6 +429,7 @@ public class RustVpnService extends VpnService {
             if (myGen != sGen.get()) return;
 
             String routingMode = s.optString("routing_mode", "smart");
+            setStage(myGen, "Политика: " + routingMode);
             String basePolicy = Core.getPolicyJSON(routingMode);
             String finalPolicy = RustCore.nativeBuildPolicyJson(basePolicy);
             Core.setPolicyJSON(finalPolicy);
@@ -428,6 +438,7 @@ public class RustVpnService extends VpnService {
 
             String upstreamDns = "1.1.1.1:53";
             if (s.optBoolean("enable_doh", true)) {
+                setStage(myGen, "Запуск DoH…");
                 try {
                     String eps = s.optString("doh_endpoints", "");
                     Core.startDoH("127.0.0.1:5335", eps, protector);
@@ -507,9 +518,11 @@ public class RustVpnService extends VpnService {
                 Throwable lastErr = null;
                 boolean awgOk = false;
                 boolean checkLoc = s.optBoolean("awg_check_loc", false);
-                for (int ci = 0; ci < candidates.size(); ci++) {
+                int maxTries = autoSel ? Math.min(candidates.size(), 8) : candidates.size();
+                for (int ci = 0; ci < maxTries; ci++) {
                     String cand = candidates.get(ci);
                     if (myGen != sGen.get()) { stopCoreIfStaleOrFailed(myGen); return; }
+                    setStage(myGen, "AWG " + (ci + 1) + "/" + maxTries + ": " + cand.replace(".conf", ""));
                     try {
                         String conf = RustCore.nativeGetProfileConf(cand);
                         if (conf == null || conf.isEmpty()) continue;
@@ -524,14 +537,14 @@ public class RustVpnService extends VpnService {
                         Core.startAWGNetstack(cand, conf, candEp, protector);
                         if (!Core.isRunning()) throw new RuntimeException("AWG не запустился: " + cand);
                         if (autoSel && candidates.size() > 1) {
-                            Core.checkAWGHealth(4500);
+                            Core.checkAWGHealth(2500);
                         }
                         String locTag = "";
                         if (checkLoc) {
                             try {
                                 JSONObject tr = new JSONObject(Core.probeAWGTraceJSON(4000));
                                 String loc = tr.optString("loc", "");
-                                if ("RU".equalsIgnoreCase(loc) && autoSel && ci + 1 < candidates.size()) {
+                                if ("RU".equalsIgnoreCase(loc) && autoSel && ci + 1 < maxTries) {
                                     continue;
                                 }
                                 if (!loc.isEmpty()) locTag = " [" + loc + "]";
@@ -547,11 +560,13 @@ public class RustVpnService extends VpnService {
                         break;
                     } catch (Throwable e) {
                         lastErr = e;
+                        setStage(myGen, "AWG ошибка " + cand.replace(".conf", "") + ": " + shortErr(e));
                         if (!autoSel) throw e;
                     }
                 }
 
                 if (!awgOk && candidates.isEmpty()) {
+                    setStage(myGen, "Генерация WARP…");
                     String raw = Core.generateWarpConfigJSON("awg2", "1111", false, protector);
                     JSONObject w = new JSONObject(raw);
                     String conf = w.optString("config", w.optString("conf", ""));
@@ -579,6 +594,7 @@ public class RustVpnService extends VpnService {
                 ? s.optString("ai_dns_provider", "") : "";
             Core.setAIConfig(s.optBoolean("ai_plain_first", true), prefAi);
 
+            setStage(myGen, "Создание TUN…");
             Builder b = new Builder()
                 .setSession("Bypass Tunnel Rust")
                 .setMtu(mtu)
@@ -606,7 +622,8 @@ public class RustVpnService extends VpnService {
                     return;
                 }
                 ParcelFileDescriptor pfd = b.establish();
-                if (pfd == null) throw new RuntimeException("Не удалось создать TUN-интерфейс");
+                if (pfd == null) throw new RuntimeException("Не удалось создать TUN-интерфейс (нет разрешения VPN?)");
+                setStage(myGen, "Запуск роутера…");
                 try {
                     Core.startRouter(pfd.detachFd(), mtu, upstreamDns, protector, buildAppResolver());
                 } catch (Throwable e) {

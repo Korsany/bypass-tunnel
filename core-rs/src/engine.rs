@@ -139,17 +139,21 @@ pub fn start_doh(listen_addr: &str, endpoints_csv: &str, protect: Option<Protect
         ..Default::default()
     })?;
     let bound = res.start_server(listen_addr)?;
-    let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(old) = st.doh.take() {
-        old.stop();
-    }
-    st.doh = Some(res);
-    if st.ai_switcher.is_none() {
-        let sw = Arc::new(AiSwitcher::new(protect));
-        if !st.ai_preferred.is_empty() {
-            sw.set_preferred_provider(&st.ai_preferred);
+    let old = {
+        let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+        let old = st.doh.replace(res);
+        if st.ai_switcher.is_none() {
+            let sw = Arc::new(AiSwitcher::new(protect));
+            if !st.ai_preferred.is_empty() {
+                sw.set_preferred_provider(&st.ai_preferred);
+            }
+            st.ai_switcher = Some(sw);
         }
-        st.ai_switcher = Some(sw);
+        st.logger.add("sys", "core", "doh", &bound, "ok", "start_doh");
+        old
+    };
+    if let Some(r) = old {
+        r.stop();
     }
     Ok(bound)
 }
@@ -184,11 +188,14 @@ pub fn start_tgws(listen_addr: &str, secret_hex: &str, cf_workers_csv: &str, pro
         protect,
     })?);
     let link = proxy.start()?;
-    let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(old) = st.tgws.take() {
-        old.stop();
+    let old = {
+        let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+        st.logger.add("sys", "core", "tgws", listen_addr, "ok", "start_tgws");
+        st.tgws.replace(proxy)
+    };
+    if let Some(p) = old {
+        p.stop();
     }
-    st.tgws = Some(proxy);
     Ok(link)
 }
 
@@ -292,12 +299,15 @@ pub fn start_awg_netstack(name: &str, config_text: &str, resolved_endpoint: &str
     let tunnel = AwgTunnel::start(&cfg, endpoint, protect, on_inbound)?;
     let _ = tunnel.initiate_handshake();
 
-    let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(old) = st.awg.take() {
-        old.stop();
+    let old = {
+        let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+        st.current_mode = "awg".into();
+        st.logger.add("sys", "core", name, &ep_str, "awg", "start_awg");
+        st.awg.replace(tunnel)
+    };
+    if let Some(o) = old {
+        o.stop();
     }
-    st.awg = Some(tunnel);
-    st.current_mode = "awg".into();
     Ok(())
 }
 
@@ -407,12 +417,14 @@ pub fn start_router(
     };
 
     let engine = NetstackEngine::start(cfg)?;
-    let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(old) = st.netstack.take() {
-        old.stop();
+    let old = {
+        let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+        st.logger.add("sys", "core", "router", &format!("fd={tun_fd} mtu={mtu}"), "ok", "start_router");
+        st.netstack.replace(engine)
+    };
+    if let Some(o) = old {
+        o.stop();
     }
-    st.netstack = Some(engine);
-    drop(st);
 
     start_github_probe(protect);
     Ok(())
@@ -485,11 +497,28 @@ pub fn check_awg_health(timeout_ms: i64) -> Result<(), String> {
     }
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
-        if awg.last_handshake_age_sec() >= 0 {
+        let age = awg.last_handshake_age_sec();
+        if age >= 0 {
+            state().lock().unwrap_or_else(|e| e.into_inner()).logger.add(
+                "sys",
+                "core",
+                awg.profile(),
+                "",
+                "awg",
+                &format!("handshake-ok age={age}s"),
+            );
             return Ok(());
         }
-        thread::sleep(Duration::from_millis(150));
+        thread::sleep(Duration::from_millis(120));
     }
+    state().lock().unwrap_or_else(|e| e.into_inner()).logger.add(
+        "sys",
+        "core",
+        awg.profile(),
+        "",
+        "err",
+        "handshake-timeout",
+    );
     Err("no AWG handshake".into())
 }
 
