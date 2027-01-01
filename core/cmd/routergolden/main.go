@@ -21,6 +21,16 @@ type flowCase struct {
 	Want   router.Decision `json:"want"`
 }
 
+type parseCase struct {
+	Name      string          `json:"name"`
+	RawJSON   string          `json:"raw_json"`
+	WantErr   bool            `json:"want_err"`
+	Policy    router.Policy   `json:"policy,omitempty"`
+	ProbeHost string          `json:"probe_host,omitempty"`
+	ProbeCaps capsJSON        `json:"probe_caps,omitempty"`
+	ProbeWant router.Decision `json:"probe_want,omitempty"`
+}
+
 type capsJSON struct {
 	AWGEnabled         bool          `json:"awg_enabled"`
 	DPIEnabled         bool          `json:"dpi_enabled"`
@@ -35,9 +45,21 @@ type goldenFile struct {
 	DefaultAWGAll  router.Policy `json:"default_awg_all"`
 	DefaultDPIOnly router.Policy `json:"default_dpi_only"`
 	Cases          []flowCase    `json:"cases"`
+	ParseCases     []parseCase   `json:"parse_cases"`
 }
 
 func b(v bool) *bool { return &v }
+
+func (c capsJSON) toGo() router.FlowCaps {
+	return router.FlowCaps{
+		AWGEnabled:         c.AWGEnabled,
+		DPIEnabled:         c.DPIEnabled,
+		DoHEnabled:         c.DoHEnabled,
+		AIDNSFailed:        c.AIDNSFailed,
+		SupercellDNSFailed: c.SupercellDNSFailed,
+		GitHubRoute:        c.GitHubRoute,
+	}
+}
 
 func main() {
 	smart := router.DefaultPolicy("smart")
@@ -113,14 +135,109 @@ func main() {
 
 	for i := range rawCases {
 		c := &rawCases[i]
-		c.Want = c.Policy.DecideFlow(c.Domain, c.IP, c.Port, c.Proto, c.Pkg, router.FlowCaps{
-			AWGEnabled:         c.Caps.AWGEnabled,
-			DPIEnabled:         c.Caps.DPIEnabled,
-			DoHEnabled:         c.Caps.DoHEnabled,
-			AIDNSFailed:        c.Caps.AIDNSFailed,
-			SupercellDNSFailed: c.Caps.SupercellDNSFailed,
-			GitHubRoute:        c.Caps.GitHubRoute,
-		})
+		c.Want = c.Policy.DecideFlow(c.Domain, c.IP, c.Port, c.Proto, c.Pkg, c.Caps.toGo())
+	}
+
+	parseCases := []parseCase{
+		{
+			Name: "all-nulls",
+			RawJSON: `{
+				"mode": null,
+				"default_action": null,
+				"filter_mode": null,
+				"ai": null,
+				"ai_enabled": null,
+				"ai_quic_drop": null,
+				"ai_fallback_awg": null,
+				"ai_apps_awg": null,
+				"ai_route_awg": null,
+				"supercell_enabled": null,
+				"blacklist": null,
+				"whitelist": null,
+				"services": null,
+				"custom": null
+			}`,
+			ProbeHost: "example.com",
+			ProbeCaps: allOn,
+		},
+		{
+			Name: "nested-nulls",
+			RawJSON: `{
+				"ai": {"domains": null, "apps": null, "cidrs": null},
+				"blacklist": {"domains": ["*.ru"], "apps": null, "cidrs": null},
+				"services": [{"id": null, "title": null, "enabled": null, "action": null, "domains": null, "cidrs": null, "apps": null}],
+				"custom": [{"pattern": null, "kind": null, "action": null}]
+			}`,
+			ProbeHost: "ya.ru",
+			ProbeCaps: allOn,
+		},
+		{
+			Name: "unknown-action-and-filter-mode",
+			RawJSON: `{
+				"mode": "future",
+				"default_action": "warp_v9",
+				"filter_mode": "graylist",
+				"blacklist": {"domains": ["*.ru"]},
+				"services": [{"id": "svc", "enabled": true, "action": "magic", "domains": ["m.example"]}]
+			}`,
+			ProbeHost: "m.example",
+			ProbeCaps: allOn,
+		},
+		{
+			Name: "unknown-action-awg-off",
+			RawJSON: `{
+				"default_action": "FUTURE_ACTION",
+				"filter_mode": "WHITELIST"
+			}`,
+			ProbeHost: "example.com",
+			ProbeCaps: noAWG,
+		},
+		{
+			Name: "mixed-case-keys-and-unknown-extra",
+			RawJSON: `{
+				"MODE": "smart",
+				"Default_Action": "awg",
+				"Filter_Mode": "whitelist",
+				"Ai_Enabled": false,
+				"WHITELIST": {"DOMAINS": ["ok.example"], "APPS": null},
+				"Services": [{"ID": "yt", "Title": "YT", "Enabled": true, "Action": "dpi", "Domains": ["youtube.com"]}],
+				"UnknownFutureField": {"nested": [1, 2, 3]}
+			}`,
+			ProbeHost: "ok.example",
+			ProbeCaps: allOn,
+		},
+		{
+			Name: "case-duplicate-last-wins",
+			RawJSON: `{
+				"mode": "exact",
+				"MODE": "upper",
+				"default_action": "awg",
+				"Default_Action": "direct"
+			}`,
+			ProbeHost: "example.com",
+			ProbeCaps: allOn,
+		},
+		{
+			Name:    "invalid-json",
+			RawJSON: `{not json`,
+		},
+		{
+			Name:    "wrong-type-port-bool",
+			RawJSON: `{"ai_enabled": "yes"}`,
+		},
+	}
+
+	for i := range parseCases {
+		pc := &parseCases[i]
+		p, err := router.ParsePolicyJSON(pc.RawJSON)
+		if err != nil {
+			pc.WantErr = true
+			continue
+		}
+		pc.Policy = p
+		if pc.ProbeHost != "" {
+			pc.ProbeWant = p.DecideFlow(pc.ProbeHost, "", 443, "tcp", "", pc.ProbeCaps.toGo())
+		}
 	}
 
 	out, err := json.MarshalIndent(goldenFile{
@@ -128,6 +245,7 @@ func main() {
 		DefaultAWGAll:  awgAll,
 		DefaultDPIOnly: dpiOnly,
 		Cases:          rawCases,
+		ParseCases:     parseCases,
 	}, "", "  ")
 	if err != nil {
 		panic(err)

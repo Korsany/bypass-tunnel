@@ -4950,5 +4950,373 @@
         "reason": "default-awg-off-\u003edirect"
       }
     }
+  ],
+  "parse_cases": [
+    {
+      "name": "all-nulls",
+      "raw_json": "{\n\t\t\t\t\"mode\": null,\n\t\t\t\t\"default_action\": null,\n\t\t\t\t\"filter_mode\": null,\n\t\t\t\t\"ai\": null,\n\t\t\t\t\"ai_enabled\": null,\n\t\t\t\t\"ai_quic_drop\": null,\n\t\t\t\t\"ai_fallback_awg\": null,\n\t\t\t\t\"ai_apps_awg\": null,\n\t\t\t\t\"ai_route_awg\": null,\n\t\t\t\t\"supercell_enabled\": null,\n\t\t\t\t\"blacklist\": null,\n\t\t\t\t\"whitelist\": null,\n\t\t\t\t\"services\": null,\n\t\t\t\t\"custom\": null\n\t\t\t}",
+      "want_err": false,
+      "policy": {
+        "mode": "custom",
+        "default_action": "direct",
+        "ai": {
+          "apps": null,
+          "domains": [
+            "gemini.google.com",
+            "robinfrontend-pa.googleapis.com",
+            "geller-pa.googleapis.com",
+            "proactivebackend-pa.googleapis.com"
+          ]
+        },
+        "blacklist": {
+          "apps": null,
+          "domains": null
+        },
+        "whitelist": {
+          "apps": null,
+          "domains": null
+        },
+        "services": null,
+        "custom": null
+      },
+      "probe_host": "example.com",
+      "probe_caps": {
+        "awg_enabled": true,
+        "dpi_enabled": true,
+        "doh_enabled": true,
+        "ai_dns_failed": false,
+        "supercell_dns_failed": false,
+        "github_route": ""
+      },
+      "probe_want": {
+        "action": "direct",
+        "reason": "default"
+      }
+    },
+    {
+      "name": "nested-nulls",
+      "raw_json": "{\n\t\t\t\t\"ai\": {\"domains\": null, \"apps\": null, \"cidrs\": null},\n\t\t\t\t\"blacklist\": {\"domains\": [\"*.ru\"], \"apps\": null, \"cidrs\": null},\n\t\t\t\t\"services\": [{\"id\": null, \"title\": null, \"enabled\": null, \"action\": null, \"domains\": null, \"cidrs\": null, \"apps\": null}],\n\t\t\t\t\"custom\": [{\"pattern\": null, \"kind\": null, \"action\": null}]\n\t\t\t}",
+      "want_err": false,
+      "policy": {
+        "mode": "custom",
+        "default_action": "direct",
+        "ai": {
+          "apps": null,
+          "domains": [
+            "gemini.google.com",
+            "robinfrontend-pa.googleapis.com",
+            "geller-pa.googleapis.com",
+            "proactivebackend-pa.googleapis.com"
+          ]
+        },
+        "blacklist": {
+          "apps": null,
+          "domains": [
+            "*.ru"
+          ]
+        },
+        "whitelist": {
+          "apps": null,
+          "domains": null
+        },
+        "services": [
+          {
+            "id": "",
+            "title": "",
+            "enabled": false,
+            "action": "",
+            "domains": null,
+            "cidrs": null,
+            "apps": null
+          }
+        ],
+        "custom": [
+          {
+            "pattern": "",
+            "kind": "",
+            "action": ""
+          }
+        ]
+      },
+      "probe_host": "ya.ru",
+      "probe_caps": {
+        "awg_enabled": true,
+        "dpi_enabled": true,
+        "doh_enabled": true,
+        "ai_dns_failed": false,
+        "supercell_dns_failed": false,
+        "github_route": ""
+      },
+      "probe_want": {
+        "action": "direct",
+        "reason": "blacklist"
+      }
+    },
+    {
+      "name": "unknown-action-and-filter-mode",
+      "raw_json": "{\n\t\t\t\t\"mode\": \"future\",\n\t\t\t\t\"default_action\": \"warp_v9\",\n\t\t\t\t\"filter_mode\": \"graylist\",\n\t\t\t\t\"blacklist\": {\"domains\": [\"*.ru\"]},\n\t\t\t\t\"services\": [{\"id\": \"svc\", \"enabled\": true, \"action\": \"magic\", \"domains\": [\"m.example\"]}]\n\t\t\t}",
+      "want_err": false,
+      "policy": {
+        "mode": "future",
+        "default_action": "warp_v9",
+        "filter_mode": "graylist",
+        "ai": {
+          "apps": null,
+          "domains": [
+            "gemini.google.com",
+            "robinfrontend-pa.googleapis.com",
+            "geller-pa.googleapis.com",
+            "proactivebackend-pa.googleapis.com"
+          ]
+        },
+        "blacklist": {
+          "apps": null,
+          "domains": [
+            "*.ru"
+          ]
+        },
+        "whitelist": {
+          "apps": null,
+          "domains": null
+        },
+        "services": [
+          {
+            "id": "svc",
+            "title": "",
+            "enabled": true,
+            "action": "magic",
+            "domains": [
+              "m.example"
+            ],
+            "cidrs": null,
+            "apps": null
+          }
+        ],
+        "custom": null
+      },
+      "probe_host": "m.example",
+      "probe_caps": {
+        "awg_enabled": true,
+        "dpi_enabled": true,
+        "doh_enabled": true,
+        "ai_dns_failed": false,
+        "supercell_dns_failed": false,
+        "github_route": ""
+      },
+      "probe_want": {
+        "action": "awg",
+        "reason": "default"
+      }
+    },
+    {
+      "name": "unknown-action-awg-off",
+      "raw_json": "{\n\t\t\t\t\"default_action\": \"FUTURE_ACTION\",\n\t\t\t\t\"filter_mode\": \"WHITELIST\"\n\t\t\t}",
+      "want_err": false,
+      "policy": {
+        "mode": "custom",
+        "default_action": "FUTURE_ACTION",
+        "filter_mode": "WHITELIST",
+        "ai": {
+          "apps": null,
+          "domains": [
+            "gemini.google.com",
+            "robinfrontend-pa.googleapis.com",
+            "geller-pa.googleapis.com",
+            "proactivebackend-pa.googleapis.com"
+          ]
+        },
+        "blacklist": {
+          "apps": null,
+          "domains": null
+        },
+        "whitelist": {
+          "apps": null,
+          "domains": null
+        },
+        "services": null,
+        "custom": null
+      },
+      "probe_host": "example.com",
+      "probe_caps": {
+        "awg_enabled": false,
+        "dpi_enabled": true,
+        "doh_enabled": true,
+        "ai_dns_failed": false,
+        "supercell_dns_failed": false,
+        "github_route": ""
+      },
+      "probe_want": {
+        "action": "direct",
+        "reason": "default-direct"
+      }
+    },
+    {
+      "name": "mixed-case-keys-and-unknown-extra",
+      "raw_json": "{\n\t\t\t\t\"MODE\": \"smart\",\n\t\t\t\t\"Default_Action\": \"awg\",\n\t\t\t\t\"Filter_Mode\": \"whitelist\",\n\t\t\t\t\"Ai_Enabled\": false,\n\t\t\t\t\"WHITELIST\": {\"DOMAINS\": [\"ok.example\"], \"APPS\": null},\n\t\t\t\t\"Services\": [{\"ID\": \"yt\", \"Title\": \"YT\", \"Enabled\": true, \"Action\": \"dpi\", \"Domains\": [\"youtube.com\"]}],\n\t\t\t\t\"UnknownFutureField\": {\"nested\": [1, 2, 3]}\n\t\t\t}",
+      "want_err": false,
+      "policy": {
+        "mode": "smart",
+        "default_action": "awg",
+        "filter_mode": "whitelist",
+        "ai": {
+          "apps": null,
+          "domains": [
+            "gemini.google.com",
+            "robinfrontend-pa.googleapis.com",
+            "geller-pa.googleapis.com",
+            "proactivebackend-pa.googleapis.com"
+          ]
+        },
+        "ai_enabled": false,
+        "blacklist": {
+          "apps": null,
+          "domains": null
+        },
+        "whitelist": {
+          "apps": null,
+          "domains": [
+            "ok.example"
+          ]
+        },
+        "services": [
+          {
+            "id": "yt",
+            "title": "YT",
+            "enabled": true,
+            "action": "dpi",
+            "domains": [
+              "youtube.com"
+            ],
+            "cidrs": null,
+            "apps": null
+          }
+        ],
+        "custom": null
+      },
+      "probe_host": "ok.example",
+      "probe_caps": {
+        "awg_enabled": true,
+        "dpi_enabled": true,
+        "doh_enabled": true,
+        "ai_dns_failed": false,
+        "supercell_dns_failed": false,
+        "github_route": ""
+      },
+      "probe_want": {
+        "action": "awg",
+        "reason": "default"
+      }
+    },
+    {
+      "name": "case-duplicate-last-wins",
+      "raw_json": "{\n\t\t\t\t\"mode\": \"exact\",\n\t\t\t\t\"MODE\": \"upper\",\n\t\t\t\t\"default_action\": \"awg\",\n\t\t\t\t\"Default_Action\": \"direct\"\n\t\t\t}",
+      "want_err": false,
+      "policy": {
+        "mode": "upper",
+        "default_action": "direct",
+        "ai": {
+          "apps": null,
+          "domains": [
+            "gemini.google.com",
+            "robinfrontend-pa.googleapis.com",
+            "geller-pa.googleapis.com",
+            "proactivebackend-pa.googleapis.com"
+          ]
+        },
+        "blacklist": {
+          "apps": null,
+          "domains": null
+        },
+        "whitelist": {
+          "apps": null,
+          "domains": null
+        },
+        "services": null,
+        "custom": null
+      },
+      "probe_host": "example.com",
+      "probe_caps": {
+        "awg_enabled": true,
+        "dpi_enabled": true,
+        "doh_enabled": true,
+        "ai_dns_failed": false,
+        "supercell_dns_failed": false,
+        "github_route": ""
+      },
+      "probe_want": {
+        "action": "direct",
+        "reason": "default"
+      }
+    },
+    {
+      "name": "invalid-json",
+      "raw_json": "{not json",
+      "want_err": true,
+      "policy": {
+        "mode": "",
+        "default_action": "",
+        "ai": {
+          "apps": null,
+          "domains": null
+        },
+        "blacklist": {
+          "apps": null,
+          "domains": null
+        },
+        "whitelist": {
+          "apps": null,
+          "domains": null
+        },
+        "services": null,
+        "custom": null
+      },
+      "probe_caps": {
+        "awg_enabled": false,
+        "dpi_enabled": false,
+        "doh_enabled": false,
+        "ai_dns_failed": false,
+        "supercell_dns_failed": false,
+        "github_route": ""
+      },
+      "probe_want": {
+        "action": "",
+        "reason": ""
+      }
+    },
+    {
+      "name": "wrong-type-port-bool",
+      "raw_json": "{\"ai_enabled\": \"yes\"}",
+      "want_err": true,
+      "policy": {
+        "mode": "",
+        "default_action": "",
+        "ai": {
+          "apps": null,
+          "domains": null
+        },
+        "blacklist": {
+          "apps": null,
+          "domains": null
+        },
+        "whitelist": {
+          "apps": null,
+          "domains": null
+        },
+        "services": null,
+        "custom": null
+      },
+      "probe_caps": {
+        "awg_enabled": false,
+        "dpi_enabled": false,
+        "doh_enabled": false,
+        "ai_dns_failed": false,
+        "supercell_dns_failed": false,
+        "github_route": ""
+      },
+      "probe_want": {
+        "action": "",
+        "reason": ""
+      }
+    }
   ]
 }

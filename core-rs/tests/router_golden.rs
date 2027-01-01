@@ -8,6 +8,7 @@ struct Golden {
     default_awg_all: Policy,
     default_dpi_only: Policy,
     cases: Vec<Case>,
+    parse_cases: Vec<ParseCase>,
 }
 
 #[derive(Deserialize)]
@@ -21,6 +22,21 @@ struct Case {
     pkg: String,
     caps: FlowCaps,
     want: Decision,
+}
+
+#[derive(Deserialize)]
+struct ParseCase {
+    name: String,
+    raw_json: String,
+    want_err: bool,
+    #[serde(default)]
+    policy: Option<Policy>,
+    #[serde(default)]
+    probe_host: String,
+    #[serde(default)]
+    probe_caps: FlowCaps,
+    #[serde(default)]
+    probe_want: Decision,
 }
 
 #[test]
@@ -41,5 +57,20 @@ fn router_matches_go() {
     for c in g.cases {
         let got = c.policy.decide_flow(&c.domain, &c.ip, c.port, &c.proto, &c.pkg, c.caps);
         assert_eq!(got, c.want, "case {}", c.name);
+    }
+
+    assert_eq!(g.parse_cases.len(), 8);
+    for pc in g.parse_cases {
+        match parse_policy_json(&pc.raw_json) {
+            Err(e) => assert!(pc.want_err, "parse case {} unexpectedly failed: {e}", pc.name),
+            Ok(got) => {
+                assert!(!pc.want_err, "parse case {} unexpectedly succeeded", pc.name);
+                assert_eq!(got, pc.policy.unwrap(), "parse case {} policy mismatch", pc.name);
+                if !pc.probe_host.is_empty() {
+                    let dec = got.decide_flow(&pc.probe_host, "", 443, "tcp", "", pc.probe_caps);
+                    assert_eq!(dec, pc.probe_want, "parse case {} probe mismatch", pc.name);
+                }
+            }
+        }
     }
 }

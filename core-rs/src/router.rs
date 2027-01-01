@@ -3,21 +3,20 @@
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Action {
     #[default]
-    #[serde(rename = "")]
     Empty,
     Direct,
     Dpi,
     Tgws,
     Awg,
     Block,
+    Other(String),
 }
 
 impl Action {
-    pub fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Action::Empty => "",
             Action::Direct => "direct",
@@ -25,17 +24,46 @@ impl Action {
             Action::Tgws => "tgws",
             Action::Awg => "awg",
             Action::Block => "block",
+            Action::Other(s) => s.as_str(),
         }
+    }
+
+    pub fn from_raw(s: &str) -> Self {
+        match s {
+            "" => Action::Empty,
+            "direct" => Action::Direct,
+            "dpi" => Action::Dpi,
+            "tgws" => Action::Tgws,
+            "awg" => Action::Awg,
+            "block" => Action::Block,
+            other => Action::Other(other.to_string()),
+        }
+    }
+}
+
+impl Serialize for Action {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for Action {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let opt = Option::<String>::deserialize(d)?;
+        Ok(match opt {
+            Some(v) => Action::from_raw(&v),
+            None => Action::Empty,
+        })
     }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServiceRule {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_string")]
     pub id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_string")]
     pub title: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_bool")]
     pub enabled: bool,
     #[serde(default)]
     pub action: Action,
@@ -49,22 +77,69 @@ pub struct ServiceRule {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CustomRule {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_string")]
     pub pattern: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_string")]
     pub kind: String,
     #[serde(default)]
     pub action: Action,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum FilterMode {
     #[default]
-    #[serde(rename = "")]
     Empty,
     Blacklist,
     Whitelist,
+    Other(String),
+}
+
+impl FilterMode {
+    pub fn as_str(&self) -> &str {
+        match self {
+            FilterMode::Empty => "",
+            FilterMode::Blacklist => "blacklist",
+            FilterMode::Whitelist => "whitelist",
+            FilterMode::Other(s) => s.as_str(),
+        }
+    }
+
+    pub fn from_raw(s: &str) -> Self {
+        match s {
+            "" => FilterMode::Empty,
+            "blacklist" => FilterMode::Blacklist,
+            "whitelist" => FilterMode::Whitelist,
+            other => FilterMode::Other(other.to_string()),
+        }
+    }
+}
+
+impl Serialize for FilterMode {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for FilterMode {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let opt = Option::<String>::deserialize(d)?;
+        Ok(match opt {
+            Some(v) => FilterMode::from_raw(&v),
+            None => FilterMode::Empty,
+        })
+    }
+}
+
+fn null_string<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.unwrap_or_default())
+}
+
+fn null_bool<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    Ok(Option::<bool>::deserialize(d)?.unwrap_or(false))
+}
+
+fn null_list_group<'de, D: serde::Deserializer<'de>>(d: D) -> Result<ListGroup, D::Error> {
+    Ok(Option::<ListGroup>::deserialize(d)?.unwrap_or_default())
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,7 +152,7 @@ pub struct ListGroup {
     pub cidrs: Option<Vec<String>>,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FlowCaps {
     #[serde(default)]
     pub awg_enabled: bool,
@@ -103,13 +178,13 @@ pub struct Decision {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Policy {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_string")]
     pub mode: String,
     #[serde(default)]
     pub default_action: Action,
     #[serde(default, skip_serializing_if = "is_empty_filter")]
     pub filter_mode: FilterMode,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_list_group")]
     pub ai: ListGroup,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai_enabled: Option<bool>,
@@ -123,9 +198,9 @@ pub struct Policy {
     pub ai_route_awg: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supercell_enabled: Option<bool>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_list_group")]
     pub blacklist: ListGroup,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_list_group")]
     pub whitelist: ListGroup,
     #[serde(default)]
     pub services: Option<Vec<ServiceRule>>,
@@ -285,8 +360,69 @@ pub fn default_policy(mode: &str) -> Policy {
     p
 }
 
+/// Deserializes arbitrary JSON while lowercasing object keys in document order.
+/// Matching Go `encoding/json`, when duplicate case-insensitive keys target the
+/// same struct field, the last one in the input wins.
+struct NormalizedValue(serde_json::Value);
+
+impl<'de> Deserialize<'de> for NormalizedValue {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = NormalizedValue;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_bool<E>(self, v: bool) -> Result<Self::Value, E> {
+                Ok(NormalizedValue(serde_json::Value::Bool(v)))
+            }
+            fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E> {
+                Ok(NormalizedValue(serde_json::Value::Number(v.into())))
+            }
+            fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(NormalizedValue(serde_json::Value::Number(v.into())))
+            }
+            fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<Self::Value, E> {
+                let n = serde_json::Number::from_f64(v).ok_or_else(|| serde::de::Error::custom("non-finite float"))?;
+                Ok(NormalizedValue(serde_json::Value::Number(n)))
+            }
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(NormalizedValue(serde_json::Value::String(v.to_owned())))
+            }
+            fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
+                Ok(NormalizedValue(serde_json::Value::String(v)))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(NormalizedValue(serde_json::Value::Null))
+            }
+            fn visit_none<E>(self) -> Result<Self::Value, E> {
+                Ok(NormalizedValue(serde_json::Value::Null))
+            }
+            fn visit_some<D: serde::Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
+                NormalizedValue::deserialize(d)
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut out = Vec::new();
+                while let Some(elem) = seq.next_element::<NormalizedValue>()? {
+                    out.push(elem.0);
+                }
+                Ok(NormalizedValue(serde_json::Value::Array(out)))
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = serde_json::Map::new();
+                while let Some((k, v)) = map.next_entry::<String, NormalizedValue>()? {
+                    out.insert(k.to_lowercase(), v.0);
+                }
+                Ok(NormalizedValue(serde_json::Value::Object(out)))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
 pub fn parse_policy_json(raw: &str) -> Result<Policy, String> {
-    let mut p: Policy = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let val: NormalizedValue = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let mut p: Policy = serde_json::from_value(val.0).map_err(|e| e.to_string())?;
     if p.default_action == Action::Empty {
         p.default_action = Action::Direct;
     }
@@ -390,14 +526,14 @@ impl Policy {
             return Decision { action: Action::Direct, reason: "whitelist-miss".into(), use_ai_dns: false };
         }
 
-        let mut target = self.default_action;
+        let mut target = self.default_action.clone();
         let mut reason = "default".to_string();
         let mut matched = false;
 
         if let Some(rules) = &self.custom {
             for rule in rules {
                 if match_custom(rule, &d, ip, pkg) {
-                    target = rule.action;
+                    target = rule.action.clone();
                     reason = "custom".into();
                     matched = true;
                     break;
@@ -414,7 +550,7 @@ impl Policy {
                         || (!d.is_empty() && match_domain_list(slice(&svc.domains), &d))
                         || ip.is_some_and(|a| match_cidr_list(slice(&svc.cidrs), a))
                     {
-                        target = svc.action;
+                        target = svc.action.clone();
                         reason = svc.id.clone();
                         matched = true;
                         break;
@@ -427,7 +563,7 @@ impl Policy {
             && matches!(caps.github_route, Action::Direct | Action::Awg)
             && match_static_domain_list(GITHUB_DOMAINS, &d)
         {
-            target = caps.github_route;
+            target = caps.github_route.clone();
             reason = format!("github-auto->{}", caps.github_route.as_str());
         }
 
@@ -459,7 +595,7 @@ impl Policy {
             Action::Direct | Action::Block | Action::Tgws => {
                 Decision { action: target, reason, use_ai_dns: false }
             }
-            Action::Empty => {
+            Action::Empty | Action::Other(_) => {
                 if caps.awg_enabled {
                     Decision { action: Action::Awg, reason: "default".into(), use_ai_dns: false }
                 } else {
