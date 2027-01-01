@@ -83,13 +83,28 @@ public class RustVpnService extends VpnService {
         try {
             ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(CONNECTIVITY_SERVICE);
             if (cm == null) return "default";
-            Network net = cm.getActiveNetwork();
-            if (net == null) return "default";
-            NetworkCapabilities nc = cm.getNetworkCapabilities(net);
-            if (nc == null) return "default";
-            if (nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return "wifi";
-            if (nc.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) return "cell";
-            if (nc.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) return "eth";
+            Network[] all = cm.getAllNetworks();
+            NetworkCapabilities best = null;
+            for (Network net : all) {
+                NetworkCapabilities nc = cm.getNetworkCapabilities(net);
+                if (nc != null
+                    && nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    && !nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                    best = nc;
+                    break;
+                }
+            }
+            if (best == null) {
+                Network net = cm.getActiveNetwork();
+                NetworkCapabilities nc = net != null ? cm.getNetworkCapabilities(net) : null;
+                if (nc != null && !nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                    best = nc;
+                }
+            }
+            if (best == null) return "default";
+            if (best.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return "wifi";
+            if (best.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) return "cell";
+            if (best.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) return "eth";
         } catch (Throwable ignored) {}
         return "default";
     }
@@ -191,11 +206,23 @@ public class RustVpnService extends VpnService {
         registerNetworkWatcher();
     }
 
+    private Network findPhysicalNetwork(ConnectivityManager cm) {
+        for (Network net : cm.getAllNetworks()) {
+            NetworkCapabilities nc = cm.getNetworkCapabilities(net);
+            if (nc != null
+                && nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                && !nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                return net;
+            }
+        }
+        return null;
+    }
+
     private void registerNetworkWatcher() {
         try {
             ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
             if (cm == null) return;
-            Network cur = cm.getActiveNetwork();
+            Network cur = findPhysicalNetwork(cm);
             lastNetHandle = cur != null ? cur.getNetworkHandle() : -1L;
             lastNetKey = currentNetKey(this);
             netCallback = new ConnectivityManager.NetworkCallback() {
@@ -205,18 +232,38 @@ public class RustVpnService extends VpnService {
                 }
                 @Override
                 public void onCapabilitiesChanged(Network network, NetworkCapabilities nc) {
+                    if (nc != null && nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return;
                     onNetworkChanged(network);
                 }
             };
-            cm.registerDefaultNetworkCallback(netCallback);
+            android.net.NetworkRequest req = new android.net.NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                .build();
+            cm.registerNetworkCallback(req, netCallback);
         } catch (Throwable ignored) {}
     }
 
     private void onNetworkChanged(Network network) {
-        if (!sDesiredOn) return;
-        long h = network != null ? network.getNetworkHandle() : -1L;
+        if (!sDesiredOn || network == null) return;
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            NetworkCapabilities nc = cm != null ? cm.getNetworkCapabilities(network) : null;
+            if (nc == null || nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return;
+        } catch (Throwable ignored) {
+            return;
+        }
+        long h = network.getNetworkHandle();
         String key = currentNetKey(this);
-        if (h == lastNetHandle && key.equals(lastNetKey)) return;
+        if (lastNetHandle == -1L) {
+            lastNetHandle = h;
+            lastNetKey = key;
+            return;
+        }
+        if (h == lastNetHandle || key.equals(lastNetKey)) {
+            lastNetHandle = h;
+            return;
+        }
         lastNetHandle = h;
         lastNetKey = key;
         if (pendingNetReconnect != null) mainHandler.removeCallbacks(pendingNetReconnect);
@@ -228,6 +275,7 @@ public class RustVpnService extends VpnService {
     }
 
     private void triggerReconnect(String notifText, int attempt) {
+        android.util.Log.w("BypassRust", "triggerReconnect: " + notifText);
         if (pendingRetry != null) {
             mainHandler.removeCallbacks(pendingRetry);
             pendingRetry = null;
@@ -238,6 +286,7 @@ public class RustVpnService extends VpnService {
             myGen = sGen.incrementAndGet();
             sRunning = false;
             sConnecting = true;
+            sError = notifText;
         }
         notifyState();
         updateNotif(notifText);
@@ -288,6 +337,8 @@ public class RustVpnService extends VpnService {
 
     @Override
     public void onRevoke() {
+        android.util.Log.w("BypassRust", "onRevoke called by system");
+        sError = "VPN отозван системой";
         stopTunnel();
     }
 
