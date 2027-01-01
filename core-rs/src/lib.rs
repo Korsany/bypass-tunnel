@@ -7,4 +7,5 @@ pub mod http;
 pub mod net;
 pub mod probe;
 pub mod router;
+pub mod tgws;
 pub mod warpgen;
