@@ -218,22 +218,56 @@ public class RustVpnService extends VpnService {
         return null;
     }
 
+    private static String netKeyFor(NetworkCapabilities nc) {
+        if (nc == null) return "default";
+        if (nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return "wifi";
+        if (nc.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) return "cell";
+        if (nc.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) return "eth";
+        return "default";
+    }
+
+    private void cancelPendingCallbacks() {
+        synchronized (sStateLock) {
+            if (pendingNetReconnect != null) {
+                mainHandler.removeCallbacks(pendingNetReconnect);
+                pendingNetReconnect = null;
+            }
+            if (pendingRetry != null) {
+                mainHandler.removeCallbacks(pendingRetry);
+                pendingRetry = null;
+            }
+        }
+    }
+
     private void registerNetworkWatcher() {
         try {
             ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
             if (cm == null) return;
             Network cur = findPhysicalNetwork(cm);
-            lastNetHandle = cur != null ? cur.getNetworkHandle() : -1L;
-            lastNetKey = currentNetKey(this);
+            NetworkCapabilities curNc = cur != null ? cm.getNetworkCapabilities(cur) : null;
+            synchronized (sStateLock) {
+                lastNetHandle = cur != null ? cur.getNetworkHandle() : -1L;
+                lastNetKey = curNc != null ? netKeyFor(curNc) : currentNetKey(this);
+            }
             netCallback = new ConnectivityManager.NetworkCallback() {
                 @Override
                 public void onAvailable(Network network) {
-                    onNetworkChanged(network);
+                    onNetworkChanged(network, null);
                 }
                 @Override
                 public void onCapabilitiesChanged(Network network, NetworkCapabilities nc) {
                     if (nc != null && nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return;
-                    onNetworkChanged(network);
+                    onNetworkChanged(network, nc);
+                }
+                @Override
+                public void onLost(Network network) {
+                    if (!sDesiredOn || network == null) return;
+                    long lostHandle = network.getNetworkHandle();
+                    synchronized (sStateLock) {
+                        if (!sDesiredOn || lostHandle != lastNetHandle) return;
+                        lastNetHandle = -1L;
+                        lastNetKey = "";
+                    }
                 }
             };
             android.net.NetworkRequest req = new android.net.NetworkRequest.Builder()
@@ -244,44 +278,70 @@ public class RustVpnService extends VpnService {
         } catch (Throwable ignored) {}
     }
 
-    private void onNetworkChanged(Network network) {
+    private void onNetworkChanged(Network network, NetworkCapabilities providedNc) {
         if (!sDesiredOn || network == null) return;
+        final NetworkCapabilities nc;
         try {
-            ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
-            NetworkCapabilities nc = cm != null ? cm.getNetworkCapabilities(network) : null;
-            if (nc == null || nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return;
+            if (providedNc != null) {
+                nc = providedNc;
+            } else {
+                ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+                nc = cm != null ? cm.getNetworkCapabilities(network) : null;
+            }
+            if (nc == null
+                || !nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                || nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                return;
+            }
         } catch (Throwable ignored) {
             return;
         }
         long h = network.getNetworkHandle();
-        String key = currentNetKey(this);
-        if (lastNetHandle == -1L) {
+        String key = netKeyFor(nc);
+        synchronized (sStateLock) {
+            if (!sDesiredOn) return;
+            if (lastNetHandle == -1L) {
+                lastNetHandle = h;
+                lastNetKey = key;
+                return;
+            }
+            if (h == lastNetHandle && key.equals(lastNetKey)) {
+                return;
+            }
+            // On dual-network standby (Wi-Fi + LTE), ignore background network events while preferred transport stays up.
+            if (h != lastNetHandle) {
+                try {
+                    ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+                    Network active = cm != null ? findPhysicalNetwork(cm) : null;
+                    if (active != null && active.getNetworkHandle() != h) {
+                        return;
+                    }
+                } catch (Throwable ignored) {}
+            }
             lastNetHandle = h;
             lastNetKey = key;
-            return;
+            if (pendingNetReconnect != null) mainHandler.removeCallbacks(pendingNetReconnect);
+            final String netKey = key;
+            pendingNetReconnect = () -> {
+                if (!sDesiredOn) return;
+                triggerReconnect("Смена сети (" + netKey + ") — трафик напрямую…", 0);
+            };
+            mainHandler.postDelayed(pendingNetReconnect, 1500L);
         }
-        if (h == lastNetHandle || key.equals(lastNetKey)) {
-            lastNetHandle = h;
-            return;
-        }
-        lastNetHandle = h;
-        lastNetKey = key;
-        if (pendingNetReconnect != null) mainHandler.removeCallbacks(pendingNetReconnect);
-        pendingNetReconnect = () -> {
-            if (!sDesiredOn) return;
-            triggerReconnect("Смена сети (" + key + ") — трафик напрямую…", 0);
-        };
-        mainHandler.postDelayed(pendingNetReconnect, 1500L);
     }
 
     private void triggerReconnect(String notifText, int attempt) {
         android.util.Log.w("BypassRust", "triggerReconnect: " + notifText);
-        if (pendingRetry != null) {
-            mainHandler.removeCallbacks(pendingRetry);
-            pendingRetry = null;
-        }
         final int myGen;
         synchronized (sStateLock) {
+            if (pendingRetry != null) {
+                mainHandler.removeCallbacks(pendingRetry);
+                pendingRetry = null;
+            }
+            if (pendingNetReconnect != null) {
+                mainHandler.removeCallbacks(pendingNetReconnect);
+                pendingNetReconnect = null;
+            }
             if (!sDesiredOn) return;
             myGen = sGen.incrementAndGet();
             sRunning = false;
@@ -289,25 +349,25 @@ public class RustVpnService extends VpnService {
             sError = notifText;
         }
         notifyState();
-        updateNotif(notifText);
+        updateNotif(myGen, notifText);
         exec.execute(() -> runConnect(myGen, attempt));
     }
 
     private void scheduleRetry(final int failedGen, final int nextAttempt) {
+        long[] delaysMs = {5000L, 10000L, 20000L, 30000L};
+        long delay = delaysMs[Math.min(nextAttempt, delaysMs.length - 1)];
         synchronized (sStateLock) {
             if (!sDesiredOn || failedGen != sGen.get()) return;
             sRunning = false;
             sConnecting = true;
+            if (pendingRetry != null) mainHandler.removeCallbacks(pendingRetry);
+            pendingRetry = () -> {
+                if (!sDesiredOn || failedGen != sGen.get()) return;
+                triggerReconnect("Повторное подключение (трафик напрямую)…", nextAttempt);
+            };
+            mainHandler.postDelayed(pendingRetry, delay);
         }
-        long[] delaysMs = {5000L, 10000L, 20000L, 30000L};
-        long delay = delaysMs[Math.min(nextAttempt, delaysMs.length - 1)];
-        updateNotif("Повтор через " + (delay / 1000L) + " с (трафик напрямую)…");
-        if (pendingRetry != null) mainHandler.removeCallbacks(pendingRetry);
-        pendingRetry = () -> {
-            if (!sDesiredOn || failedGen != sGen.get()) return;
-            triggerReconnect("Повторное подключение (трафик напрямую)…", nextAttempt);
-        };
-        mainHandler.postDelayed(pendingRetry, delay);
+        updateNotif(failedGen, "Повтор через " + (delay / 1000L) + " с (трафик напрямую)…");
     }
 
     @Override
@@ -318,10 +378,7 @@ public class RustVpnService extends VpnService {
             stopTunnel();
             return START_NOT_STICKY;
         }
-        if (pendingRetry != null) {
-            mainHandler.removeCallbacks(pendingRetry);
-            pendingRetry = null;
-        }
+        cancelPendingCallbacks();
         startForeground(NOTIF_ID, buildNotif("Подключение…"));
         final int myGen;
         synchronized (sStateLock) {
@@ -357,22 +414,31 @@ public class RustVpnService extends VpnService {
         }
         stopTunnel();
         exec.shutdownNow();
-        stopExec.shutdownNow();
+        stopExec.shutdown();
+        try {
+            if (!stopExec.awaitTermination(1500, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                stopExec.shutdownNow();
+            }
+        } catch (InterruptedException ignored) {
+            stopExec.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
         super.onDestroy();
     }
 
     private void stopTunnel() {
-        if (pendingNetReconnect != null) {
-            mainHandler.removeCallbacks(pendingNetReconnect);
-            pendingNetReconnect = null;
-        }
-        if (pendingRetry != null) {
-            mainHandler.removeCallbacks(pendingRetry);
-            pendingRetry = null;
-        }
+        final int stopGen;
         synchronized (sStateLock) {
+            if (pendingNetReconnect != null) {
+                mainHandler.removeCallbacks(pendingNetReconnect);
+                pendingNetReconnect = null;
+            }
+            if (pendingRetry != null) {
+                mainHandler.removeCallbacks(pendingRetry);
+                pendingRetry = null;
+            }
             sDesiredOn = false;
-            sGen.incrementAndGet();
+            stopGen = sGen.incrementAndGet();
             sConnecting = false;
             sRunning = false;
             sLabel = "";
@@ -384,12 +450,22 @@ public class RustVpnService extends VpnService {
         healthThread = null;
         if (ht != null) ht.interrupt();
         notifyState();
-        stopExec.execute(() -> {
+        try {
+            stopExec.execute(() -> {
+                synchronized (sCoreLock) {
+                    if (sGen.get() == stopGen || !sDesiredOn) {
+                        try { Core.stop(); } catch (Throwable ignored) {}
+                    }
+                }
+                notifyState();
+            });
+        } catch (Throwable ignored) {
             synchronized (sCoreLock) {
-                try { Core.stop(); } catch (Throwable ignored) {}
+                if (sGen.get() == stopGen || !sDesiredOn) {
+                    try { Core.stop(); } catch (Throwable ignored2) {}
+                }
             }
-            notifyState();
-        });
+        }
         try { stopForeground(STOP_FOREGROUND_REMOVE); } catch (Throwable ignored) {}
         stopSelf();
     }
@@ -457,10 +533,14 @@ public class RustVpnService extends VpnService {
         }
     }
 
+    private static final class FatalConnectException extends RuntimeException {
+        FatalConnectException(String msg) { super(msg); }
+        FatalConnectException(String msg, Throwable cause) { super(msg, cause); }
+    }
+
     private void setStage(int myGen, String msg) {
         android.util.Log.i("BypassRust", msg);
-        if (myGen != sGen.get() || !sDesiredOn) return;
-        updateNotif(msg);
+        updateNotif(myGen, msg);
     }
 
     private void runConnect(int myGen, int attempt) {
@@ -471,73 +551,85 @@ public class RustVpnService extends VpnService {
             Protector protector = fd -> protect((int) fd);
 
             synchronized (sCoreLock) {
-                if (myGen != sGen.get()) return;
+                if (myGen != sGen.get() || !sDesiredOn) return;
                 try { Core.stop(); } catch (Throwable ignored) {}
             }
-            if (myGen != sGen.get()) return;
+            if (myGen != sGen.get() || !sDesiredOn) return;
 
             String routingMode = s.optString("routing_mode", "smart");
             setStage(myGen, "Политика: " + routingMode);
             String basePolicy = Core.getPolicyJSON(routingMode);
             String finalPolicy = RustCore.nativeBuildPolicyJson(basePolicy);
-            Core.setPolicyJSON(finalPolicy);
-            Core.setExternalSOCKS(s.optString("ext_socks_addr", ""), s.optString("ext_socks_mode", "off"));
-            Core.setFlowLogEnabled(s.optBoolean("flow_log_enabled", true));
+            synchronized (sCoreLock) {
+                if (myGen != sGen.get() || !sDesiredOn) return;
+                Core.setPolicyJSON(finalPolicy);
+                Core.setExternalSOCKS(s.optString("ext_socks_addr", ""), s.optString("ext_socks_mode", "off"));
+                Core.setFlowLogEnabled(s.optBoolean("flow_log_enabled", true));
+            }
 
             String upstreamDns = "1.1.1.1:53";
             if (s.optBoolean("enable_doh", true)) {
                 setStage(myGen, "Запуск DoH…");
-                try {
-                    String eps = s.optString("doh_endpoints", "");
-                    Core.startDoH("127.0.0.1:5335", eps, protector);
-                    if (!Core.isDoHRunning()) warnings.add("DoH не запустился");
-                } catch (Throwable e) {
-                    warnings.add("DoH: " + shortErr(e));
+                synchronized (sCoreLock) {
+                    if (myGen != sGen.get() || !sDesiredOn) return;
+                    try {
+                        String eps = s.optString("doh_endpoints", "");
+                        Core.startDoH("127.0.0.1:5335", eps, protector);
+                        if (!Core.isDoHRunning()) warnings.add("DoH не запустился");
+                    } catch (Throwable e) {
+                        warnings.add("DoH: " + shortErr(e));
+                    }
                 }
             }
-            if (myGen != sGen.get()) { stopCoreIfStaleOrFailed(myGen); return; }
+            if (myGen != sGen.get() || !sDesiredOn) { stopCoreIfStaleOrFailed(myGen); return; }
 
             sTgwsLink = "";
             if (s.optBoolean("enable_tgws", false)) {
-                try {
-                    String link = Core.startTGWS(
-                        s.optString("tgws_addr", "127.0.0.1:1443"),
-                        getOrCreateTgSecret(),
-                        s.optString("tgws_cf_workers", ""),
-                        protector
-                    );
-                    sTgwsLink = link != null ? link : "";
-                    if (sTgwsLink.isEmpty()) warnings.add("TG-прокси не вернул ссылку");
-                } catch (Throwable e) {
-                    warnings.add("TG: " + shortErr(e));
+                synchronized (sCoreLock) {
+                    if (myGen != sGen.get() || !sDesiredOn) return;
+                    try {
+                        String link = Core.startTGWS(
+                            s.optString("tgws_addr", "127.0.0.1:1443"),
+                            getOrCreateTgSecret(),
+                            s.optString("tgws_cf_workers", ""),
+                            protector
+                        );
+                        sTgwsLink = link != null ? link : "";
+                        if (sTgwsLink.isEmpty()) warnings.add("TG-прокси не вернул ссылку");
+                    } catch (Throwable e) {
+                        warnings.add("TG: " + shortErr(e));
+                    }
                 }
             }
-            if (myGen != sGen.get()) { stopCoreIfStaleOrFailed(myGen); return; }
+            if (myGen != sGen.get() || !sDesiredOn) { stopCoreIfStaleOrFailed(myGen); return; }
 
             sDpiPreset = "";
             if (s.optBoolean("enable_dpi", false)) {
-                try {
-                    String dpiArg = s.optString("dpi_preset_or_args", "auto_chain");
-                    if (dpiArg.isEmpty() || "auto_chain".equals(dpiArg)) {
-                        String cached = loadDpiCache(this);
-                        if (!cached.isEmpty()) dpiArg = cached;
+                synchronized (sCoreLock) {
+                    if (myGen != sGen.get() || !sDesiredOn) return;
+                    try {
+                        String dpiArg = s.optString("dpi_preset_or_args", "auto_chain");
+                        if (dpiArg.isEmpty() || "auto_chain".equals(dpiArg)) {
+                            String cached = loadDpiCache(this);
+                            if (!cached.isEmpty()) dpiArg = cached;
+                        }
+                        Core.startDPI(
+                            s.optString("dpi_addr", "127.0.0.1:1080"),
+                            dpiArg,
+                            getCacheDir().getAbsolutePath(),
+                            protector
+                        );
+                        if (!Core.isDPIRunning()) throw new RuntimeException("ciadpi не запустился");
+                        sDpiPreset = Core.dpiActivePreset();
+                    } catch (Throwable e) {
+                        if ("dpi_only".equals(routingMode)) {
+                            throw new RuntimeException("ciadpi: " + shortErr(e), e);
+                        }
+                        warnings.add("DPI: " + shortErr(e));
                     }
-                    Core.startDPI(
-                        s.optString("dpi_addr", "127.0.0.1:1080"),
-                        dpiArg,
-                        getCacheDir().getAbsolutePath(),
-                        null
-                    );
-                    if (!Core.isDPIRunning()) throw new RuntimeException("ciadpi не запустился");
-                    sDpiPreset = Core.dpiActivePreset();
-                } catch (Throwable e) {
-                    if ("dpi_only".equals(routingMode)) {
-                        throw new RuntimeException("ciadpi: " + shortErr(e), e);
-                    }
-                    warnings.add("DPI: " + shortErr(e));
                 }
             }
-            if (myGen != sGen.get()) { stopCoreIfStaleOrFailed(myGen); return; }
+            if (myGen != sGen.get() || !sDesiredOn) { stopCoreIfStaleOrFailed(myGen); return; }
 
             int mtu = 1280;
             String label = routingMode;
@@ -569,12 +661,18 @@ public class RustVpnService extends VpnService {
                 int maxTries = autoSel ? Math.min(candidates.size(), 8) : candidates.size();
                 for (int ci = 0; ci < maxTries; ci++) {
                     String cand = candidates.get(ci);
-                    if (myGen != sGen.get()) { stopCoreIfStaleOrFailed(myGen); return; }
+                    if (myGen != sGen.get() || !sDesiredOn) { stopCoreIfStaleOrFailed(myGen); return; }
                     setStage(myGen, "AWG " + (ci + 1) + "/" + maxTries + ": " + cand.replace(".conf", ""));
                     try {
                         String conf = RustCore.nativeGetProfileConf(cand);
                         if (conf == null || conf.isEmpty()) continue;
-                        JSONObject meta = new JSONObject(Core.parseAwgConfigJSON(cand, conf));
+                        JSONObject meta;
+                        try {
+                            meta = new JSONObject(Core.parseAwgConfigJSON(cand, conf));
+                        } catch (Throwable parseErr) {
+                            if (!autoSel) throw new FatalConnectException("Некорректный конфиг " + cand + ": " + shortErr(parseErr), parseErr);
+                            throw parseErr;
+                        }
                         String rawEp = meta.optString("endpoint", "");
                         int candMtu = meta.optInt("mtu", 1280);
                         if (candMtu < 1200 || candMtu > 1500) candMtu = 1280;
@@ -582,8 +680,11 @@ public class RustVpnService extends VpnService {
                         if (!rawEp.matches("^\\d+\\.\\d+\\.\\d+\\.\\d+:\\d+$")) {
                             try { candEp = Core.resolveEndpoint(rawEp); } catch (Throwable ignored) {}
                         }
-                        Core.startAWGNetstack(cand, conf, candEp, protector);
-                        if (!Core.isRunning()) throw new RuntimeException("AWG не запустился: " + cand);
+                        synchronized (sCoreLock) {
+                            if (myGen != sGen.get() || !sDesiredOn) return;
+                            Core.startAWGNetstack(cand, conf, candEp, protector);
+                            if (!Core.isAWGRunning()) throw new RuntimeException("AWG не запустился: " + cand);
+                        }
                         if (autoSel && candidates.size() > 1) {
                             Core.checkAWGHealth(2500);
                         }
@@ -609,7 +710,7 @@ public class RustVpnService extends VpnService {
                     } catch (Throwable e) {
                         lastErr = e;
                         setStage(myGen, "AWG ошибка " + cand.replace(".conf", "") + ": " + shortErr(e));
-                        if (!autoSel) throw e;
+                        if (!autoSel || e instanceof FatalConnectException) throw e;
                     }
                 }
 
@@ -619,16 +720,24 @@ public class RustVpnService extends VpnService {
                     JSONObject w = new JSONObject(raw);
                     String conf = w.optString("config", w.optString("conf", ""));
                     selName = w.optString("name", "warp_awg2_1111.conf");
-                    if (conf.isEmpty()) throw new RuntimeException("Нет профилей AmneziaWG");
+                    if (conf.isEmpty()) throw new FatalConnectException("Нет профилей AmneziaWG");
                     RustCore.nativeSaveProfile(selName, conf);
-                    JSONObject meta = new JSONObject(Core.parseAwgConfigJSON(selName, conf));
+                    JSONObject meta;
+                    try {
+                        meta = new JSONObject(Core.parseAwgConfigJSON(selName, conf));
+                    } catch (Throwable parseErr) {
+                        throw new FatalConnectException("Некорректный конфиг WARP: " + shortErr(parseErr), parseErr);
+                    }
                     String rawEp = meta.optString("endpoint", "");
                     mtu = meta.optInt("mtu", 1280);
                     if (mtu < 1200 || mtu > 1500) mtu = 1280;
                     ep = rawEp;
                     try { ep = Core.resolveEndpoint(rawEp); } catch (Throwable ignored) {}
-                    Core.startAWGNetstack(selName, conf, ep, protector);
-                    if (!Core.isRunning()) throw new RuntimeException("AWG не запустился");
+                    synchronized (sCoreLock) {
+                        if (myGen != sGen.get() || !sDesiredOn) return;
+                        Core.startAWGNetstack(selName, conf, ep, protector);
+                        if (!Core.isAWGRunning()) throw new RuntimeException("AWG не запустился");
+                    }
                     label = selName.replace(".conf", "");
                     awgOk = true;
                     awgActive = true;
@@ -636,12 +745,19 @@ public class RustVpnService extends VpnService {
                 if (!awgOk) {
                     throw lastErr != null ? lastErr : new RuntimeException("Не удалось подключить AmneziaWG");
                 }
+                if (awgActive && !sScreenOn) {
+                    try { Core.setAWGKeepalivePaused(true); } catch (Throwable ignored) {}
+                }
             }
 
             String prefAi = "manual".equals(s.optString("ai_dns_mode", "auto"))
                 ? s.optString("ai_dns_provider", "") : "";
-            Core.setAIConfig(s.optBoolean("ai_plain_first", true), prefAi);
+            synchronized (sCoreLock) {
+                if (myGen != sGen.get() || !sDesiredOn) return;
+                Core.setAIConfig(s.optBoolean("ai_plain_first", true), prefAi);
+            }
 
+            boolean bypassLan = s.optBoolean("bypass_lan", true);
             setStage(myGen, "Создание TUN…");
             Builder b = new Builder()
                 .setSession("Bypass Tunnel Rust")
@@ -649,7 +765,11 @@ public class RustVpnService extends VpnService {
                 .setBlocking(true)
                 .addAddress("10.0.0.2", 24)
                 .addDnsServer("10.0.0.1");
-            applyRoutes(b, s.optBoolean("bypass_lan", true));
+            applyRoutes(b, bypassLan);
+            try {
+                b.addAddress("fd00::2", 64);
+                b.addRoute(bypassLan ? "2000::" : "::", bypassLan ? 3 : 0);
+            } catch (Throwable ignored) {}
             try { b.addDisallowedApplication(getPackageName()); } catch (Throwable ignored) {}
             if (!"whitelist".equals(s.optString("filter_mode", "blacklist"))) {
                 java.util.Set<String> aiSet = new java.util.HashSet<>();
@@ -666,14 +786,27 @@ public class RustVpnService extends VpnService {
             // Atomic check + establish + startRouter so stopTunnel() cannot race with TUN creation.
             synchronized (sCoreLock) {
                 if (myGen != sGen.get() || !sDesiredOn) {
-                    try { Core.stop(); } catch (Throwable ignored) {}
+                    if (!sDesiredOn) {
+                        try { Core.stop(); } catch (Throwable ignored) {}
+                    }
                     return;
                 }
+                AppResolver appResolver = buildAppResolver();
                 ParcelFileDescriptor pfd = b.establish();
-                if (pfd == null) throw new RuntimeException("Не удалось создать TUN-интерфейс (нет разрешения VPN?)");
+                if (pfd == null) {
+                    throw new FatalConnectException("Не удалось создать TUN-интерфейс (нет разрешения VPN?)");
+                }
+                if (myGen != sGen.get() || !sDesiredOn) {
+                    try { pfd.close(); } catch (Throwable ignored) {}
+                    if (!sDesiredOn) {
+                        try { Core.stop(); } catch (Throwable ignored) {}
+                    }
+                    return;
+                }
                 setStage(myGen, "Запуск роутера…");
+                int tunFd = pfd.detachFd();
                 try {
-                    Core.startRouter(pfd.detachFd(), mtu, upstreamDns, protector, buildAppResolver());
+                    Core.startRouter(tunFd, mtu, upstreamDns, protector, appResolver);
                 } catch (Throwable e) {
                     try { Core.stop(); } catch (Throwable ignored) {}
                     throw e;
@@ -693,28 +826,35 @@ public class RustVpnService extends VpnService {
                 sConnecting = false;
             }
             notifyState();
-            updateNotif(warnText.isEmpty() ? ("Подключено: " + label) : ("Подключено (⚠ " + warnText + ")"));
+            updateNotif(myGen, warnText.isEmpty() ? ("Подключено: " + label) : ("Подключено (⚠ " + warnText + ")"));
             startHealthLoop(myGen, awgActive);
         } catch (Throwable e) {
             stopCoreIfStaleOrFailed(myGen);
+            boolean fatal = e instanceof FatalConnectException;
             boolean doRetry = false;
             String errText = shortErr(e);
             synchronized (sStateLock) {
                 if (myGen != sGen.get()) return;
                 sError = errText;
                 sRunning = false;
-                if (sDesiredOn) {
+                if (sDesiredOn && !fatal) {
                     sConnecting = true;
                     doRetry = true;
                 } else {
                     sConnecting = false;
+                    if (fatal) {
+                        sDesiredOn = false;
+                    }
                 }
             }
             notifyState();
             if (doRetry) {
                 scheduleRetry(myGen, attempt + 1);
+            } else if (fatal) {
+                try { stopForeground(STOP_FOREGROUND_REMOVE); } catch (Throwable ignored) {}
+                stopSelf();
             } else {
-                updateNotif("Ошибка: " + errText);
+                updateNotif(myGen, "Ошибка: " + errText);
             }
         }
     }
@@ -795,9 +935,17 @@ public class RustVpnService extends VpnService {
             .build();
     }
 
-    private void updateNotif(String text) {
+    private void updateNotif(int expectedGen, String text) {
+        synchronized (sStateLock) {
+            if (expectedGen != sGen.get() || !sDesiredOn) return;
+        }
         NotificationManager nm = getSystemService(NotificationManager.class);
-        if (nm != null) nm.notify(NOTIF_ID, buildNotif(text));
+        if (nm == null) return;
+        Notification n = buildNotif(text);
+        synchronized (sStateLock) {
+            if (expectedGen != sGen.get() || !sDesiredOn) return;
+            nm.notify(NOTIF_ID, n);
+        }
     }
 
     private String getOrCreateTgSecret() {

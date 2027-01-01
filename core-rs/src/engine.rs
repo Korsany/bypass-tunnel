@@ -31,6 +31,7 @@ struct CoreState {
     policy: Policy,
     awg: Option<Arc<AwgTunnel>>,
     doh: Option<Arc<Resolver>>,
+    supercell_doh: Option<Arc<Resolver>>,
     ai_switcher: Option<Arc<AiSwitcher>>,
     dpi: Arc<DpiEngine>,
     tgws: Option<Arc<TgwsProxy>>,
@@ -46,6 +47,7 @@ struct CoreState {
     github_route: Action,
     github_gen: u64,
     current_mode: String,
+    speed_test_active: bool,
 }
 
 impl CoreState {
@@ -54,6 +56,7 @@ impl CoreState {
             policy: default_policy("smart"),
             awg: None,
             doh: None,
+            supercell_doh: None,
             ai_switcher: None,
             dpi: Arc::new(DpiEngine::new()),
             tgws: None,
@@ -69,8 +72,18 @@ impl CoreState {
             github_route: Action::Empty,
             github_gen: 0,
             current_mode: String::new(),
+            speed_test_active: false,
         }
     }
+}
+
+fn is_running_locked(st: &CoreState) -> bool {
+    st.awg.as_ref().is_some_and(|a| a.is_running()) || st.netstack.is_some()
+}
+
+fn lifecycle() -> &'static Mutex<()> {
+    static LC: OnceLock<Mutex<()>> = OnceLock::new();
+    LC.get_or_init(|| Mutex::new(()))
 }
 
 fn state() -> &'static Mutex<CoreState> {
@@ -130,6 +143,18 @@ pub fn resolve_ep(endpoint: &str) -> Result<String, String> {
 }
 
 pub fn start_doh(listen_addr: &str, endpoints_csv: &str, protect: Option<ProtectFn>) -> Result<String, String> {
+    let _lc = lifecycle().lock().unwrap_or_else(|e| e.into_inner());
+    let (old_doh, old_ai) = {
+        let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+        (st.doh.take(), st.ai_switcher.take())
+    };
+    if let Some(r) = old_doh {
+        r.stop();
+    }
+    if let Some(sw) = old_ai {
+        sw.stop();
+    }
+
     let endpoints: Vec<String> = endpoints_csv
         .split(',')
         .map(|s| s.trim().to_string())
@@ -141,26 +166,21 @@ pub fn start_doh(listen_addr: &str, endpoints_csv: &str, protect: Option<Protect
         ..Default::default()
     })?;
     let bound = res.start_server(listen_addr)?;
-    let old = {
+    {
         let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
-        let old = st.doh.replace(res);
-        if st.ai_switcher.is_none() {
-            let sw = Arc::new(AiSwitcher::new(protect));
-            if !st.ai_preferred.is_empty() {
-                sw.set_preferred_provider(&st.ai_preferred);
-            }
-            st.ai_switcher = Some(sw);
+        st.doh = Some(res);
+        let sw = Arc::new(AiSwitcher::new(protect));
+        if !st.ai_preferred.is_empty() {
+            sw.set_preferred_provider(&st.ai_preferred);
         }
+        st.ai_switcher = Some(sw);
         st.logger.add("sys", "core", "doh", &bound, "ok", "start_doh");
-        old
-    };
-    if let Some(r) = old {
-        r.stop();
     }
     Ok(bound)
 }
 
 pub fn stop_doh() {
+    let _lc = lifecycle().lock().unwrap_or_else(|e| e.into_inner());
     let old = state().lock().unwrap_or_else(|e| e.into_inner()).doh.take();
     if let Some(r) = old {
         r.stop();
@@ -177,6 +197,12 @@ pub fn is_doh_running() -> bool {
 }
 
 pub fn start_tgws(listen_addr: &str, secret_hex: &str, cf_workers_csv: &str, protect: Option<ProtectFn>) -> Result<String, String> {
+    let _lc = lifecycle().lock().unwrap_or_else(|e| e.into_inner());
+    let old = state().lock().unwrap_or_else(|e| e.into_inner()).tgws.take();
+    if let Some(p) = old {
+        p.stop();
+    }
+
     let cf_worker_domains: Vec<String> = cf_workers_csv
         .split(',')
         .map(|s| s.trim().to_string())
@@ -190,18 +216,16 @@ pub fn start_tgws(listen_addr: &str, secret_hex: &str, cf_workers_csv: &str, pro
         protect,
     })?);
     let link = proxy.start()?;
-    let old = {
+    {
         let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
         st.logger.add("sys", "core", "tgws", listen_addr, "ok", "start_tgws");
-        st.tgws.replace(proxy)
-    };
-    if let Some(p) = old {
-        p.stop();
+        st.tgws = Some(proxy);
     }
     Ok(link)
 }
 
 pub fn stop_tgws() {
+    let _lc = lifecycle().lock().unwrap_or_else(|e| e.into_inner());
     let old = state().lock().unwrap_or_else(|e| e.into_inner()).tgws.take();
     if let Some(p) = old {
         p.stop();
@@ -281,6 +305,10 @@ pub fn generate_warp_config_json(profile_type: &str, dns_preset: &str, include_i
 }
 
 pub fn start_awg_netstack(name: &str, config_text: &str, resolved_endpoint: &str, protect: Option<ProtectFn>) -> Result<(), String> {
+    let _lc = lifecycle().lock().unwrap_or_else(|e| e.into_inner());
+    if state().lock().unwrap_or_else(|e| e.into_inner()).speed_test_active {
+        return Err("идёт тест скорости AWG".into());
+    }
     let cfg = parse_conf(name, config_text.as_bytes())?;
     let ep_str = if !resolved_endpoint.trim().is_empty() {
         resolved_endpoint.trim().to_string()
@@ -303,6 +331,11 @@ pub fn start_awg_netstack(name: &str, config_text: &str, resolved_endpoint: &str
 
     let old = {
         let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+        if st.speed_test_active {
+            drop(st);
+            tunnel.stop();
+            return Err("идёт тест скорости AWG".into());
+        }
         st.current_mode = "awg".into();
         st.logger.add("sys", "core", name, &ep_str, "awg", "start_awg");
         st.awg.replace(tunnel)
@@ -320,25 +353,71 @@ pub fn start_router(
     protect: Option<ProtectFn>,
     app_resolver: Option<AppResolverFn>,
 ) -> Result<(), String> {
-    let (logger, dns_cache, traffic) = {
-        let st = state().lock().unwrap_or_else(|e| e.into_inner());
-        (st.logger.clone(), st.dns_cache.clone(), st.traffic.clone())
-    };
-    let upstream = if upstream_dns.trim().is_empty() {
+    let _lc = lifecycle().lock().unwrap_or_else(|e| e.into_inner());
+    if state().lock().unwrap_or_else(|e| e.into_inner()).speed_test_active {
+        return Err("идёт тест скорости AWG".into());
+    }
+
+    let raw_dns = upstream_dns.trim();
+    let upstream = if raw_dns.is_empty() {
         "1.1.1.1:53".to_string()
-    } else if upstream_dns.contains(':') {
-        upstream_dns.trim().to_string()
+    } else if raw_dns.parse::<SocketAddr>().is_ok() {
+        raw_dns.to_string()
+    } else if let Ok(ip) = raw_dns.parse::<IpAddr>() {
+        match ip {
+            IpAddr::V4(v4) => format!("{v4}:53"),
+            IpAddr::V6(v6) => format!("[{v6}]:53"),
+        }
+    } else if raw_dns.contains(':') {
+        raw_dns.to_string()
     } else {
-        format!("{}:53", upstream_dns.trim())
+        format!("{raw_dns}:53")
     };
+
+    let new_sc = Resolver::new(ResolverConfig {
+        endpoints: vec!["https://dns.nullsproxy.com/dns-query".into()],
+        timeout: Duration::from_secs(3),
+        protect: protect.clone(),
+        ..Default::default()
+    })
+    .ok();
+    let new_ai = Arc::new(AiSwitcher::new(protect.clone()));
+    let dns_cache = Arc::new(ReverseDnsCache::new());
+    let traffic = Arc::new(Traffic::new());
+
+    let (logger, old_sc, old_ai, old_ns) = {
+        let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+        if !st.ai_preferred.is_empty() {
+            new_ai.set_preferred_provider(&st.ai_preferred);
+        }
+        st.dns_cache = dns_cache.clone();
+        st.traffic = traffic.clone();
+        let old_sc = match new_sc {
+            Some(sc) => st.supercell_doh.replace(sc),
+            None => st.supercell_doh.take(),
+        };
+        let old_ai = st.ai_switcher.replace(new_ai);
+        let old_ns = st.netstack.take();
+        (st.logger.clone(), old_sc, old_ai, old_ns)
+    };
+    if let Some(o) = old_ns {
+        o.stop();
+    }
+    if let Some(o) = old_sc {
+        o.stop();
+    }
+    if let Some(o) = old_ai {
+        o.stop();
+    }
 
     let protect_dns = protect.clone();
     let upstream_dns_c = upstream.clone();
     let resolve_dns: crate::netstack::DnsResolveFn = Arc::new(move |query, is_ai, is_sc| {
-        let (doh_opt, ai_opt, plain_first, pref_id, awg_opt, ns_opt, logger_c) = {
+        let (doh_opt, sc_opt, ai_opt, plain_first, pref_id, awg_opt, ns_opt, logger_c) = {
             let st = state().lock().unwrap_or_else(|e| e.into_inner());
             (
                 st.doh.clone(),
+                st.supercell_doh.clone(),
                 st.ai_switcher.clone(),
                 st.ai_plain_first,
                 st.ai_preferred.clone(),
@@ -348,6 +427,9 @@ pub fn start_router(
             )
         };
         if is_sc {
+            if let Some(sc) = sc_opt {
+                return sc.resolve(query);
+            }
             let sc = Resolver::new(ResolverConfig {
                 endpoints: vec!["https://dns.nullsproxy.com/dns-query".into()],
                 timeout: Duration::from_secs(3),
@@ -357,6 +439,7 @@ pub fn start_router(
             return sc.resolve(query);
         }
         if is_ai {
+            let is_temp_ai = ai_opt.is_none();
             let sw = ai_opt.unwrap_or_else(|| Arc::new(AiSwitcher::new(protect_dns.clone())));
             let fallback = |q: &[u8]| -> Result<Vec<u8>, String> {
                 let res = sw.resolve(q);
@@ -368,9 +451,9 @@ pub fn start_router(
                 }
                 res
             };
-            if plain_first && pref_id.is_empty() {
+            let res = if plain_first && pref_id.is_empty() {
                 if let (Some(awg), Some(ns)) = (awg_opt.as_ref(), ns_opt.as_ref()) {
-                    return plain_then_doh(
+                    plain_then_doh(
                         query,
                         GEOHIDE_PLAIN_SERVERS,
                         |addr, q| ns.udp_exchange_awg(awg, addr, q, Duration::from_millis(1500)),
@@ -389,10 +472,17 @@ pub fn start_router(
                                 state().lock().unwrap_or_else(|e| e.into_inner()).last_ai_dns = label;
                             }
                         },
-                    );
+                    )
+                } else {
+                    fallback(query)
                 }
+            } else {
+                fallback(query)
+            };
+            if is_temp_ai {
+                sw.stop();
             }
-            return fallback(query);
+            return res;
         }
         if let Some(doh) = doh_opt {
             return doh.resolve(query);
@@ -416,7 +506,8 @@ pub fn start_router(
         caps: Arc::new(|| {
             let st = state().lock().unwrap_or_else(|e| e.into_inner());
             FlowCaps {
-                awg_enabled: st.awg.as_ref().is_some_and(|a| a.is_running()),
+                awg_enabled: st.awg.as_ref().is_some_and(|a| a.is_running())
+                    || (!st.ext_socks_addr.is_empty() && st.ext_socks_mode == "awg"),
                 dpi_enabled: st.dpi.is_running(),
                 doh_enabled: st.doh.as_ref().is_some_and(|d| d.is_running()),
                 ai_dns_failed: false,
@@ -436,31 +527,48 @@ pub fn start_router(
         traffic,
     };
 
-    let engine = NetstackEngine::start(cfg)?;
-    let old = {
+    let engine = match NetstackEngine::start(cfg) {
+        Ok(e) => e,
+        Err(err) => {
+            let (sc_drop, ai_drop) = {
+                let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+                (st.supercell_doh.take(), st.ai_switcher.take())
+            };
+            if let Some(o) = sc_drop {
+                o.stop();
+            }
+            if let Some(o) = ai_drop {
+                o.stop();
+            }
+            return Err(err);
+        }
+    };
+    {
         let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
         st.logger.add("sys", "core", "router", &format!("fd={tun_fd} mtu={mtu}"), "ok", "start_router");
-        st.netstack.replace(engine)
-    };
-    if let Some(o) = old {
-        o.stop();
+        st.netstack = Some(engine);
     }
+    drop(_lc);
 
     start_github_probe(protect);
     Ok(())
 }
 
 pub fn stop_all() {
-    let (ns, awg, doh, ai, dpi, tgws) = {
+    let _lc = lifecycle().lock().unwrap_or_else(|e| e.into_inner());
+    let (ns, awg, doh, sc, ai, dpi, tgws) = {
         let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
         st.github_gen += 1;
         st.github_route = Action::Empty;
         st.last_ai_dns.clear();
         st.current_mode.clear();
+        st.dns_cache = Arc::new(ReverseDnsCache::new());
+        st.traffic = Arc::new(Traffic::new());
         (
             st.netstack.take(),
             st.awg.take(),
             st.doh.take(),
+            st.supercell_doh.take(),
             st.ai_switcher.take(),
             st.dpi.clone(),
             st.tgws.take(),
@@ -469,6 +577,7 @@ pub fn stop_all() {
     if let Some(x) = ns { x.stop(); }
     if let Some(x) = awg { x.stop(); }
     if let Some(x) = doh { x.stop(); }
+    if let Some(x) = sc { x.stop(); }
     if let Some(x) = ai { x.stop(); }
     dpi.stop();
     if let Some(x) = tgws { x.stop(); }
@@ -476,9 +585,7 @@ pub fn stop_all() {
 
 pub fn is_running() -> bool {
     let st = state().lock().unwrap_or_else(|e| e.into_inner());
-    st.awg.as_ref().is_some_and(|a| a.is_running())
-        || st.dpi.is_running()
-        || st.netstack.is_some()
+    is_running_locked(&st)
 }
 
 pub fn is_awg_running() -> bool {
@@ -512,14 +619,37 @@ pub fn check_awg_health(timeout_ms: i64) -> Result<(), String> {
         .awg
         .clone()
         .ok_or("AWG tunnel not running")?;
+    let init_age = awg.last_handshake_age_sec();
+    if (0..=120).contains(&init_age) {
+        state().lock().unwrap_or_else(|e| e.into_inner()).logger.add(
+            "sys",
+            "core",
+            awg.profile(),
+            "",
+            "awg",
+            &format!("handshake-ok age={init_age}s {}", awg.diag()),
+        );
+        return Ok(());
+    }
+    let need_refresh = init_age > 120;
     let timeout = Duration::from_millis(timeout_ms.max(1000) as u64);
-    if awg.last_handshake_age_sec() < 0 {
+    if need_refresh {
+        let _ = awg.initiate_handshake(true);
+    } else {
         let _ = awg.initiate_handshake(false);
     }
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
+        if !awg.is_running() {
+            return Err("AWG tunnel stopped".into());
+        }
         let age = awg.last_handshake_age_sec();
-        if age >= 0 {
+        let ok = if need_refresh {
+            age >= 0 && age < init_age
+        } else {
+            age >= 0
+        };
+        if ok {
             state().lock().unwrap_or_else(|e| e.into_inner()).logger.add(
                 "sys",
                 "core",
@@ -572,14 +702,21 @@ pub fn clear_ai_dns_cache() {
 }
 
 pub fn select_best_ai_dns_json(test_domain: &str, protect: Option<ProtectFn>) -> String {
-    let sw = {
-        let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
-        if st.ai_switcher.is_none() {
-            st.ai_switcher = Some(Arc::new(AiSwitcher::new(protect)));
-        }
-        st.ai_switcher.clone().unwrap()
+    let (existing, pref) = {
+        let st = state().lock().unwrap_or_else(|e| e.into_inner());
+        (st.ai_switcher.clone(), st.ai_preferred.clone())
     };
-    sw.select_best_provider_json(test_domain)
+    if let Some(sw) = existing {
+        sw.select_best_provider_json(test_domain)
+    } else {
+        let sw = AiSwitcher::new(protect);
+        if !pref.is_empty() {
+            sw.set_preferred_provider(&pref);
+        }
+        let out = sw.select_best_provider_json(test_domain);
+        sw.stop();
+        out
+    }
 }
 
 pub fn probe_ai_hosts_json(hosts_csv: &str, _timeout_ms: i64, protect: Option<ProtectFn>) -> String {
@@ -588,20 +725,28 @@ pub fn probe_ai_hosts_json(hosts_csv: &str, _timeout_ms: i64, protect: Option<Pr
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect();
-    let sw = {
-        let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
-        if st.ai_switcher.is_none() {
-            st.ai_switcher = Some(Arc::new(AiSwitcher::new(protect)));
-        }
-        st.ai_switcher.clone().unwrap()
+    let (existing, pref) = {
+        let st = state().lock().unwrap_or_else(|e| e.into_inner());
+        (st.ai_switcher.clone(), st.ai_preferred.clone())
     };
-    sw.probe_ai_hosts_json(&hosts)
+    if let Some(sw) = existing {
+        sw.probe_ai_hosts_json(&hosts)
+    } else {
+        let sw = AiSwitcher::new(protect);
+        if !pref.is_empty() {
+            sw.set_preferred_provider(&pref);
+        }
+        let out = sw.probe_ai_hosts_json(&hosts);
+        sw.stop();
+        out
+    }
 }
 
 pub fn set_external_socks(addr: &str, mode: &str) {
     let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
     st.ext_socks_addr = addr.trim().to_string();
-    st.ext_socks_mode = mode.trim().to_ascii_lowercase();
+    let m = mode.trim().to_ascii_lowercase();
+    st.ext_socks_mode = if m == "ai" || m == "awg" { m } else { "off".into() };
 }
 
 pub fn set_flow_log_enabled(enabled: bool) {
@@ -620,29 +765,46 @@ pub fn traffic_json() -> String {
     state().lock().unwrap_or_else(|e| e.into_inner()).traffic.json()
 }
 
-pub fn probe_awg_trace_json(timeout_ms: i64) -> String {
-    let timeout = Duration::from_millis(timeout_ms.max(2000) as u64);
-    let headers = [("User-Agent", "bypass-tunnel-trace")];
-    match crate::http::request("GET", "https://www.cloudflare.com/cdn-cgi/trace", None, &headers, &[], timeout, 4096, None) {
-        Ok(resp) if resp.status == 200 => {
-            let text = String::from_utf8_lossy(&resp.body);
-            let mut ip = "";
-            let mut loc = "";
-            for line in text.lines() {
-                if let Some(v) = line.strip_prefix("ip=") { ip = v.trim(); }
-                if let Some(v) = line.strip_prefix("loc=") { loc = v.trim(); }
-            }
-            serde_json::json!({ "ok": !ip.is_empty() || !loc.is_empty(), "ip": ip, "loc": loc.to_uppercase() }).to_string()
+pub fn probe_awg_trace_json(_timeout_ms: i64) -> String {
+    let (has_awg, has_ns) = {
+        let st = state().lock().unwrap_or_else(|e| e.into_inner());
+        (st.awg.as_ref().is_some_and(|a| a.is_running()), st.netstack.is_some())
+    };
+    let err = if has_awg && !has_ns {
+        "trace unavailable without active router"
+    } else if !has_awg {
+        "AWG tunnel not running"
+    } else {
+        "trace probe through active AWG tunnel is unavailable"
+    };
+    serde_json::json!({ "ok": false, "error": err }).to_string()
+}
+
+struct SpeedTestGuard;
+impl SpeedTestGuard {
+    fn acquire() -> Result<Self, String> {
+        let _lc = lifecycle()
+            .try_lock()
+            .map_err(|_| "ядро занято запуском/остановкой".to_string())?;
+        let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+        if is_running_locked(&st) {
+            return Err("сначала выключи туннель".into());
         }
-        Ok(r) => serde_json::json!({ "ok": false, "error": format!("HTTP {}", r.status) }).to_string(),
-        Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        if st.speed_test_active {
+            return Err("тест скорости уже выполняется".into());
+        }
+        st.speed_test_active = true;
+        Ok(Self)
+    }
+}
+impl Drop for SpeedTestGuard {
+    fn drop(&mut self) {
+        state().lock().unwrap_or_else(|e| e.into_inner()).speed_test_active = false;
     }
 }
 
 pub fn speed_test_awg(name: &str, config_text: &str, resolved_endpoint: &str, protect: Option<ProtectFn>) -> Result<f64, String> {
-    if is_running() {
-        return Err("сначала выключи туннель".into());
-    }
+    let _guard = SpeedTestGuard::acquire()?;
     let cfg = parse_conf(name, config_text.as_bytes())?;
     let ep_str = if !resolved_endpoint.trim().is_empty() {
         resolved_endpoint.trim().to_string()
@@ -664,10 +826,29 @@ pub fn speed_test_awg(name: &str, config_text: &str, resolved_endpoint: &str, pr
     let tunnel = AwgTunnel::start(&cfg, endpoint, protect, Arc::new(move |pkt| {
         let _ = rx_tx.send(pkt);
     }))?;
-    let local_v4 = tunnel.local_ipv4().ok_or("AWG missing IPv4 address")?;
+    let local_v4 = match tunnel.local_ipv4() {
+        Some(ip) => ip,
+        None => {
+            tunnel.stop();
+            return Err("AWG missing IPv4 address".into());
+        }
+    };
     let mtu = tunnel.mtu() as usize;
 
-    let res = oneshot_https_download(&tunnel, local_v4, mtu, speed_ip, "speed.cloudflare.com", "/__down?bytes=3000000", Duration::from_secs(12), rx_rx);
+    let res = tunnel
+        .initiate_handshake(false)
+        .and_then(|()| {
+            oneshot_https_download(
+                &tunnel,
+                local_v4,
+                mtu,
+                speed_ip,
+                "speed.cloudflare.com",
+                "/__down?bytes=3000000",
+                Duration::from_secs(12),
+                rx_rx,
+            )
+        });
     tunnel.stop();
     res
 }
@@ -748,6 +929,9 @@ fn oneshot_https_download(
     let mut got_bytes = 0usize;
     let mut started_rx: Option<Instant> = None;
     let mut buf = vec![0u8; 16 * 1024];
+    let mut pending_tx: Vec<u8> = Vec::new();
+    let mut pending_tx_off = 0usize;
+    let mut tls_eof = false;
 
     while t0.elapsed() < timeout {
         if let Ok(p) = rx_rx.recv_timeout(Duration::from_millis(2)) {
@@ -764,39 +948,71 @@ fn oneshot_https_download(
         let s = sockets.get_mut::<tcp::Socket>(h);
         if s.state() == tcp::State::Established && !req_sent {
             req_sent = true;
-            let _ = tls.writer().write_all(req.as_bytes());
+            tls.writer().write_all(req.as_bytes()).map_err(|e| format!("tls write req: {e}"))?;
         }
-        while tls.wants_write() && s.can_send() {
-            let mut out = Vec::new();
-            if tls.write_tls(&mut out).is_ok() && !out.is_empty() {
-                let _ = s.send_slice(&out);
-            } else {
+        while pending_tx_off >= pending_tx.len() && tls.wants_write() {
+            pending_tx.clear();
+            pending_tx_off = 0;
+            tls.write_tls(&mut pending_tx).map_err(|e| format!("tls write: {e}"))?;
+            if pending_tx.is_empty() {
                 break;
             }
         }
+        while pending_tx_off < pending_tx.len() && s.can_send() {
+            match s.send_slice(&pending_tx[pending_tx_off..]) {
+                Ok(n) if n > 0 => pending_tx_off += n,
+                _ => break,
+            }
+            if pending_tx_off >= pending_tx.len() {
+                pending_tx.clear();
+                pending_tx_off = 0;
+                if tls.wants_write() {
+                    tls.write_tls(&mut pending_tx).map_err(|e| format!("tls write: {e}"))?;
+                }
+            }
+        }
         while s.can_recv() {
-            if let Ok(n) = s.recv_slice(&mut buf) {
-                if n == 0 { break; }
-                let mut slice = &buf[..n];
-                let _ = tls.read_tls(&mut slice);
-                let _ = tls.process_new_packets();
-            } else {
-                break;
+            match s.recv_slice(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    let mut slice = &buf[..n];
+                    while !slice.is_empty() {
+                        match tls.read_tls(&mut slice) {
+                            Ok(0) => break,
+                            Ok(_) => {}
+                            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                            Err(e) => return Err(format!("tls read: {e}")),
+                        }
+                    }
+                    tls.process_new_packets().map_err(|e| format!("tls error: {e}"))?;
+                }
+                Err(_) => break,
             }
         }
         loop {
             match tls.reader().read(&mut buf) {
-                Ok(0) => break,
+                Ok(0) => {
+                    tls_eof = true;
+                    break;
+                }
                 Ok(n) => {
                     if started_rx.is_none() {
                         started_rx = Some(Instant::now());
                     }
                     got_bytes += n;
                 }
-                Err(_) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                    tls_eof = true;
+                    break;
+                }
+                Err(e) => return Err(format!("tls body read: {e}")),
             }
         }
-        if matches!(s.state(), tcp::State::Closed | tcp::State::CloseWait | tcp::State::TimeWait) {
+        if matches!(s.state(), tcp::State::Closed | tcp::State::TimeWait) {
+            break;
+        }
+        if s.state() == tcp::State::CloseWait && !s.can_recv() && tls_eof {
             break;
         }
     }
@@ -815,6 +1031,9 @@ fn start_github_probe(protect: Option<ProtectFn>) {
         st.github_gen
     };
     thread::spawn(move || {
+        if state().lock().unwrap_or_else(|e| e.into_inner()).github_gen != my_gen {
+            return;
+        }
         let res = crate::http::request(
             "HEAD",
             "https://github.com/robots.txt",

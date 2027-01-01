@@ -62,6 +62,9 @@ impl DnsCache {
             return;
         }
         let now = Instant::now();
+        let Some(expires) = now.checked_add(ttl) else {
+            return;
+        };
         let mut map = self.items.lock().unwrap_or_else(|e| e.into_inner());
         if map.len() >= self.max_items {
             map.retain(|_, v| v.expires > now);
@@ -74,7 +77,7 @@ impl DnsCache {
         map.insert(
             k,
             CacheEntry {
-                expires: now + ttl,
+                expires,
                 payload: payload.to_vec(),
             },
         );
@@ -86,12 +89,14 @@ impl DnsCache {
 }
 
 fn u16_be(data: &[u8], off: usize) -> Option<u16> {
-    let b = data.get(off..off + 2)?;
+    let end = off.checked_add(2)?;
+    let b = data.get(off..end)?;
     Some(u16::from_be_bytes([b[0], b[1]]))
 }
 
 fn u32_be(data: &[u8], off: usize) -> Option<u32> {
-    let b = data.get(off..off + 4)?;
+    let end = off.checked_add(4)?;
+    let b = data.get(off..end)?;
     Some(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
 }
 
@@ -106,7 +111,7 @@ pub fn read_name(data: &[u8], mut off: usize) -> Result<(String, usize), &'stati
         };
         let l = l_byte as usize;
         if l == 0 {
-            off += 1;
+            off = off.checked_add(1).ok_or("DNS name offset overflow")?;
             if !jumped {
                 end = off;
             }
@@ -117,8 +122,14 @@ pub fn read_name(data: &[u8], mut off: usize) -> Result<(String, usize), &'stati
                 return Err("truncated DNS pointer");
             };
             let ptr = (word & 0x3FFF) as usize;
+            if ptr == off {
+                return Err("DNS pointer loop");
+            }
+            if ptr > off {
+                return Err("invalid forward DNS pointer");
+            }
             if !jumped {
-                end = off + 2;
+                end = off.checked_add(2).ok_or("DNS name offset overflow")?;
                 jumped = true;
             }
             off = ptr;
@@ -128,12 +139,16 @@ pub fn read_name(data: &[u8], mut off: usize) -> Result<(String, usize), &'stati
             }
             continue;
         }
-        off += 1;
-        let Some(slice) = data.get(off..off + l) else {
+        if l & 0xC0 != 0 {
+            return Err("invalid DNS label flags");
+        }
+        off = off.checked_add(1).ok_or("DNS name offset overflow")?;
+        let label_end = off.checked_add(l).ok_or("DNS name offset overflow")?;
+        let Some(slice) = data.get(off..label_end) else {
             return Err("truncated DNS label");
         };
         labels.push(String::from_utf8_lossy(slice).to_lowercase());
-        off += l;
+        off = label_end;
         if !jumped {
             end = off;
         }
@@ -146,14 +161,21 @@ pub fn parse_question(query: &[u8]) -> Result<Question, &'static str> {
         return Err("short DNS query");
     }
     let (name, off) = read_name(query, 12)?;
-    let (Some(qtype), Some(qcls)) = (u16_be(query, off), u16_be(query, off + 2)) else {
+    let (Some(qtype), Some(qcls)) = (
+        u16_be(query, off),
+        off.checked_add(2).and_then(|o| u16_be(query, o)),
+    ) else {
         return Err("short DNS question");
     };
+    let end = off.checked_add(4).ok_or("DNS question overflow")?;
+    if u16_be(query, 4).unwrap_or(0) < 1 {
+        return Err("DNS query has no question");
+    }
     Ok(Question {
         name,
         qtype,
         qcls,
-        end: off + 4,
+        end,
     })
 }
 
@@ -165,28 +187,52 @@ pub fn rcode(resp: &[u8]) -> i32 {
 }
 
 pub fn min_ttl(resp: &[u8]) -> u32 {
+    min_ttl_inner(resp, false).unwrap_or(0)
+}
+
+pub(crate) fn min_ttl_opt(resp: &[u8]) -> Option<u32> {
+    min_ttl_inner(resp, true)
+}
+
+fn min_ttl_inner(resp: &[u8], keep_zero: bool) -> Option<u32> {
     if resp.len() < 12 {
-        return 0;
+        return None;
     }
     let qdcount = u16_be(resp, 4).unwrap_or(0) as usize;
     let ancount = u16_be(resp, 6).unwrap_or(0) as usize;
-    let mut off = 12;
+    let mut off = 12usize;
     for _ in 0..qdcount {
-        let Ok((_, next)) = read_name(resp, off) else { return 0 };
-        if next + 4 > resp.len() {
-            return 0;
+        let Ok((_, next)) = read_name(resp, off) else { return None };
+        let Some(qend) = next.checked_add(4) else { return None };
+        if qend > resp.len() {
+            return None;
         }
-        off = next + 4;
+        off = qend;
     }
-    let mut best = 0u32;
+    let mut best: Option<u32> = None;
     for _ in 0..ancount {
         let Ok((_, next)) = read_name(resp, off) else { break };
-        let (Some(ttl), Some(rdlen)) = (u32_be(resp, next + 4), u16_be(resp, next + 8)) else {
+        let (Some(ttl), Some(rdlen)) = (
+            next.checked_add(4).and_then(|o| u32_be(resp, o)),
+            next.checked_add(8).and_then(|o| u16_be(resp, o)),
+        ) else {
             break;
         };
-        off = next + 10 + rdlen as usize;
-        if best == 0 || ttl < best {
-            best = ttl;
+        let Some(rr_end) = next
+            .checked_add(10)
+            .and_then(|o| o.checked_add(rdlen as usize))
+        else {
+            break;
+        };
+        if rr_end > resp.len() {
+            break;
+        }
+        off = rr_end;
+        if keep_zero || ttl > 0 {
+            best = Some(match best {
+                Some(cur) => cur.min(ttl),
+                None => ttl,
+            });
         }
     }
     best
@@ -198,22 +244,35 @@ pub fn cname_only_miss(resp: &[u8], qtype: u16) -> bool {
     }
     let qdcount = u16_be(resp, 4).unwrap_or(0) as usize;
     let ancount = u16_be(resp, 6).unwrap_or(0) as usize;
-    let mut off = 12;
+    let mut off = 12usize;
     for _ in 0..qdcount {
         let Ok((_, next)) = read_name(resp, off) else { return false };
-        if next + 4 > resp.len() {
+        let Some(qend) = next.checked_add(4) else { return false };
+        if qend > resp.len() {
             return false;
         }
-        off = next + 4;
+        off = qend;
     }
     let mut has_cname = false;
     let mut has_target = false;
     for _ in 0..ancount {
         let Ok((_, next)) = read_name(resp, off) else { break };
-        let (Some(rtype), Some(rdlen)) = (u16_be(resp, next), u16_be(resp, next + 8)) else {
+        let (Some(rtype), Some(rdlen)) = (
+            u16_be(resp, next),
+            next.checked_add(8).and_then(|o| u16_be(resp, o)),
+        ) else {
             break;
         };
-        off = next + 10 + rdlen as usize;
+        let Some(rr_end) = next
+            .checked_add(10)
+            .and_then(|o| o.checked_add(rdlen as usize))
+        else {
+            break;
+        };
+        if rr_end > resp.len() {
+            break;
+        }
+        off = rr_end;
         if rtype == TYPE_CNAME {
             has_cname = true;
         } else if rtype == qtype {
@@ -225,29 +284,35 @@ pub fn cname_only_miss(resp: &[u8], qtype: u16) -> bool {
 
 pub fn extract_ipv4_answers(resp: &[u8]) -> Vec<Ipv4Addr> {
     let mut out = Vec::new();
-    if resp.len() < 12 || rcode(resp) != 0 {
+    if resp.len() < 12 || (resp[2] & 0x80) == 0 || (resp[2] & 0x02) != 0 || rcode(resp) != 0 {
         return out;
     }
     let qdcount = u16_be(resp, 4).unwrap_or(0) as usize;
     let ancount = u16_be(resp, 6).unwrap_or(0) as usize;
-    let mut off = 12;
+    let mut off = 12usize;
     for _ in 0..qdcount {
         let Ok((_, next)) = read_name(resp, off) else { return out };
-        if next + 4 > resp.len() {
+        let Some(qend) = next.checked_add(4) else { return out };
+        if qend > resp.len() {
             return out;
         }
-        off = next + 4;
+        off = qend;
     }
     for _ in 0..ancount {
         let Ok((_, next)) = read_name(resp, off) else { break };
-        let (Some(rtype), Some(rdlen)) = (u16_be(resp, next), u16_be(resp, next + 8)) else {
+        let (Some(rtype), Some(rclass), Some(rdlen)) = (
+            u16_be(resp, next),
+            next.checked_add(2).and_then(|o| u16_be(resp, o)),
+            next.checked_add(8).and_then(|o| u16_be(resp, o)),
+        ) else {
             break;
         };
-        let rdata_off = next + 10;
-        if rdata_off + rdlen as usize > resp.len() {
+        let Some(rdata_off) = next.checked_add(10) else { break };
+        let Some(end) = rdata_off.checked_add(rdlen as usize) else { break };
+        if end > resp.len() {
             break;
         }
-        if rtype == TYPE_A && rdlen == 4 {
+        if rtype == TYPE_A && rclass == CLASS_IN && rdlen == 4 {
             out.push(Ipv4Addr::new(
                 resp[rdata_off],
                 resp[rdata_off + 1],
@@ -255,7 +320,7 @@ pub fn extract_ipv4_answers(resp: &[u8]) -> Vec<Ipv4Addr> {
                 resp[rdata_off + 3],
             ));
         }
-        off = rdata_off + rdlen as usize;
+        off = end;
     }
     out
 }
@@ -268,7 +333,15 @@ pub fn servfail(query: &[u8]) -> Option<Vec<u8>> {
     if query.len() < 12 {
         return None;
     }
-    let mut out = query.to_vec();
+    let mut out = if let Ok(q) = parse_question(query) {
+        let mut v = query[..q.end].to_vec();
+        v[4..6].copy_from_slice(&1u16.to_be_bytes());
+        v
+    } else {
+        let mut v = query[..12].to_vec();
+        v[4..6].fill(0);
+        v
+    };
     let flags = (0x8000u16 | 0x0080 | 2).to_be_bytes();
     out[2..4].copy_from_slice(&flags);
     out[6..12].fill(0);
@@ -276,7 +349,7 @@ pub fn servfail(query: &[u8]) -> Option<Vec<u8>> {
 }
 
 pub fn empty_answer(query: &[u8], qend: usize) -> Option<Vec<u8>> {
-    if query.len() < 12 || qend > query.len() {
+    if query.len() < 12 || qend < 12 || qend > query.len() {
         return None;
     }
     let mut out = vec![0u8; qend];
@@ -288,12 +361,21 @@ pub fn empty_answer(query: &[u8], qend: usize) -> Option<Vec<u8>> {
 }
 
 pub fn build_a_query(id: u16, host: &str) -> Vec<u8> {
-    let mut out = Vec::with_capacity(12 + host.len() + 6);
+    let trimmed = host.trim_end_matches('.');
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(12 + trimmed.len() + 6);
     out.extend_from_slice(&id.to_be_bytes());
     out.extend_from_slice(&[0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
-    for label in host.trim_end_matches('.').split('.') {
+    let mut wire_len = 0usize;
+    for label in trimmed.split('.') {
         if label.is_empty() || label.len() > 63 {
-            continue;
+            return Vec::new();
+        }
+        wire_len += 1 + label.len();
+        if wire_len + 1 > 255 {
+            return Vec::new();
         }
         out.push(label.len() as u8);
         out.extend_from_slice(label.as_bytes());

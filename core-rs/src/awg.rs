@@ -15,7 +15,11 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 fn decode_key32(b64: &str) -> Result<[u8; 32], String> {
-    let bytes = base64::engine::general_purpose::STANDARD
+    let engine = base64::engine::GeneralPurpose::new(
+        &base64::alphabet::STANDARD,
+        base64::engine::GeneralPurposeConfig::new().with_decode_allow_trailing_bits(true),
+    );
+    let bytes = engine
         .decode(b64.trim())
         .map_err(|e| format!("bad base64 key: {e}"))?;
     bytes
@@ -29,20 +33,28 @@ fn parse_header_range(raw: &str, fallback: &str) -> Result<HeaderRange, String> 
     HeaderRange::parse(val).map_err(|e| format!("bad header range {val:?}: {e}"))
 }
 
+fn to_u16_field(name: &str, val: i64) -> Result<u16, String> {
+    u16::try_from(val).map_err(|_| format!("bad {name}: {val} out of range 0..=65535"))
+}
+
 pub fn build_amnezia2_config(iface: &Interface) -> Result<Amnezia2Config, String> {
     let mut cfg = Amnezia2Config::default();
+    if iface.jc < 0 {
+        return Err(format!("bad jc: {} out of range 0..=65535", iface.jc));
+    }
     if iface.jc > 0 {
-        let jmin = iface.jmin.max(0) as u16;
-        let jmax = iface.jmax.max(iface.jmin) as u16;
-        cfg.junk = JunkConfig::new(iface.jc as u16, jmin, jmax)
+        let jc = to_u16_field("jc", iface.jc)?;
+        let jmin = to_u16_field("jmin", iface.jmin)?;
+        let jmax = to_u16_field("jmax", iface.jmax)?;
+        cfg.junk = JunkConfig::new(jc, jmin, jmax)
             .map_err(|e| format!("bad junk config: {e}"))?;
     }
-    if iface.s.iter().any(|&v| v > 0) {
+    if iface.s.iter().any(|&v| v != 0) {
         cfg.paddings = PaddingConfig::new(
-            iface.s[0].max(0) as u16,
-            iface.s[1].max(0) as u16,
-            iface.s[2].max(0) as u16,
-            iface.s[3].max(0) as u16,
+            to_u16_field("s1", iface.s[0])?,
+            to_u16_field("s2", iface.s[1])?,
+            to_u16_field("s3", iface.s[2])?,
+            to_u16_field("s4", iface.s[3])?,
         )
         .map_err(|e| format!("bad padding config: {e}"))?;
     }
@@ -76,19 +88,37 @@ pub fn build_amnezia2_config(iface: &Interface) -> Result<Amnezia2Config, String
 pub type InboundIpCallback = Arc<dyn Fn(Vec<u8>) + Send + Sync>;
 
 /// Collects queued pre-handshake packets (`I1..I5` + junk via `poll_outgoing_packet()`)
-/// BEFORE `primary`, matching `awgtun`'s contract and `amneziawg-go`.
-fn drain_pre_then_primary(t: &mut Tunn, out: &mut [u8], primary: Option<Vec<u8>>) -> Vec<Vec<u8>> {
+/// BEFORE `primary` and BEFORE every drained packet, matching `awgtun`'s contract and `amneziawg-go`.
+fn drain_pre_then_primary(
+    t: &mut Tunn,
+    out: &mut [u8],
+    primary: Option<Vec<u8>>,
+) -> (Vec<Vec<u8>>, Option<String>) {
     let mut pkts = Vec::new();
+    let mut err = None;
     while let Some(pre) = t.poll_outgoing_packet() {
         pkts.push(pre);
     }
     if let Some(p) = primary {
         pkts.push(p);
     }
-    while let TunnResult::WriteToNetwork(d) = t.decapsulate(None, &[], out) {
-        pkts.push(d.to_vec());
+    loop {
+        match t.decapsulate(None, &[], out) {
+            TunnResult::WriteToNetwork(d) => {
+                let p = d.to_vec();
+                while let Some(pre) = t.poll_outgoing_packet() {
+                    pkts.push(pre);
+                }
+                pkts.push(p);
+            }
+            TunnResult::Err(e) => {
+                err = Some(format!("drain:{e:?}"));
+                break;
+            }
+            _ => break,
+        }
     }
-    pkts
+    (pkts, err)
 }
 
 pub struct AwgTunnel {
@@ -181,12 +211,15 @@ impl AwgTunnel {
                         rx_cnt.fetch_add(1, Ordering::Relaxed);
                         let mut to_send = Vec::new();
                         let mut inbound_ip = None;
+                        let mut drain_err = None;
                         {
                             let mut t = rx_tunn.lock().unwrap_or_else(|e| e.into_inner());
                             match t.decapsulate(None, &in_buf[..n], &mut out_buf) {
                                 TunnResult::WriteToNetwork(d) => {
                                     let p = d.to_vec();
-                                    to_send = drain_pre_then_primary(&mut t, &mut out_buf, Some(p));
+                                    let (pkts, err) = drain_pre_then_primary(&mut t, &mut out_buf, Some(p));
+                                    to_send = pkts;
+                                    drain_err = err;
                                 }
                                 TunnResult::WriteToTunnelV4(d, _)
                                 | TunnResult::WriteToTunnelV6(d, _) => {
@@ -197,6 +230,9 @@ impl AwgTunnel {
                                 }
                                 _ => {}
                             }
+                        }
+                        if let Some(e) = drain_err {
+                            *rx_err.lock().unwrap_or_else(|e| e.into_inner()) = e;
                         }
                         for pkt in to_send {
                             match rx_sock.send(&pkt) {
@@ -231,30 +267,51 @@ impl AwgTunnel {
         let tm_tx = udp_tx.clone();
         let tm_err = last_err.clone();
         let timer_thread = thread::spawn(move || {
-            let mut out_buf = vec![0u8; 4096];
+            let mut out_buf = vec![0u8; 8192];
             let (lock, cv) = &*tm_paused;
             while tm_run.load(Ordering::Acquire) {
-                let mut paused = lock.lock().unwrap_or_else(|e| e.into_inner());
-                if *paused {
-                    paused = cv.wait_while(paused, |p| *p && tm_run.load(Ordering::Acquire))
+                let is_paused = {
+                    let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    let wait_dur = if *guard {
+                        Duration::from_secs(1)
+                    } else {
+                        Duration::from_millis(250)
+                    };
+                    let (guard, _) = cv
+                        .wait_timeout(guard, wait_dur)
                         .unwrap_or_else(|e| e.into_inner());
-                    drop(paused);
-                    continue;
-                }
-                let (_g, _) = cv
-                    .wait_timeout(paused, Duration::from_millis(250))
-                    .unwrap_or_else(|e| e.into_inner());
+                    *guard
+                };
                 if !tm_run.load(Ordering::Acquire) {
                     break;
                 }
-                let to_send = {
+                if is_paused {
+                    let should_tick = {
+                        let t = tm_tunn.lock().unwrap_or_else(|e| e.into_inner());
+                        let (since, _, _, _, _) = t.stats();
+                        since.map(|d| d.as_secs() > 120).unwrap_or(true)
+                    };
+                    if !should_tick {
+                        continue;
+                    }
+                }
+                let (to_send, timer_err) = {
                     let mut t = tm_tunn.lock().unwrap_or_else(|e| e.into_inner());
+                    let mut err = None;
                     let primary = match t.update_timers(&mut out_buf) {
                         TunnResult::WriteToNetwork(d) => Some(d.to_vec()),
+                        TunnResult::Err(e) => {
+                            err = Some(format!("timer:{e:?}"));
+                            None
+                        }
                         _ => None,
                     };
-                    drain_pre_then_primary(&mut t, &mut out_buf, primary)
+                    let (pkts, drain_err) = drain_pre_then_primary(&mut t, &mut out_buf, primary);
+                    (pkts, err.or(drain_err))
                 };
+                if let Some(e) = timer_err {
+                    *tm_err.lock().unwrap_or_else(|e| e.into_inner()) = e;
+                }
                 for pkt in to_send {
                     match tm_sock.send(&pkt) {
                         Ok(_) => { tm_tx.fetch_add(1, Ordering::Relaxed); }
@@ -321,8 +378,8 @@ impl AwgTunnel {
     }
 
     pub fn initiate_handshake(&self, force: bool) -> Result<(), String> {
-        let mut out = vec![0u8; 4096];
-        let pkts = {
+        let mut out = vec![0u8; 8192];
+        let (pkts, drain_err) = {
             let mut t = self.tunn.lock().unwrap_or_else(|e| e.into_inner());
             let primary = match t.format_handshake_initiation(&mut out, force) {
                 TunnResult::WriteToNetwork(d) => Some(d.to_vec()),
@@ -331,6 +388,9 @@ impl AwgTunnel {
             };
             drain_pre_then_primary(&mut t, &mut out, primary)
         };
+        if let Some(e) = drain_err {
+            *self.last_err.lock().unwrap_or_else(|e| e.into_inner()) = e;
+        }
         for p in pkts {
             self.udp.send(&p).map_err(|e| {
                 *self.last_err.lock().unwrap_or_else(|e| e.into_inner()) = format!("hssend:{e}");
@@ -345,8 +405,8 @@ impl AwgTunnel {
         if !self.is_running() {
             return Err("AWG tunnel is stopped".into());
         }
-        let mut out = vec![0u8; (ip_packet.len() + 1024).max(4096)];
-        let pkts = {
+        let mut out = vec![0u8; (ip_packet.len() + 1024).max(8192)];
+        let (pkts, drain_err) = {
             let mut t = self.tunn.lock().unwrap_or_else(|e| e.into_inner());
             let primary = match t.encapsulate(ip_packet, &mut out) {
                 TunnResult::WriteToNetwork(d) => Some(d.to_vec()),
@@ -355,6 +415,9 @@ impl AwgTunnel {
             };
             drain_pre_then_primary(&mut t, &mut out, primary)
         };
+        if let Some(e) = drain_err {
+            *self.last_err.lock().unwrap_or_else(|e| e.into_inner()) = e;
+        }
         for p in pkts {
             self.udp.send(&p).map_err(|e| format!("awg send: {e}"))?;
             self.udp_tx.fetch_add(1, Ordering::Relaxed);

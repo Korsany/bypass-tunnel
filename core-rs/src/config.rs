@@ -45,7 +45,8 @@ pub fn parse_conf(name: &str, data: &[u8]) -> Result<AwgConfig, String> {
     let mut cfg = AwgConfig { name: name.into(), ..Default::default() };
     let mut section = String::new();
     for (n, raw) in String::from_utf8_lossy(data).split('\n').enumerate() {
-        if raw.len() >= MAX_LINE {
+        let raw = raw.strip_suffix('\r').unwrap_or(raw);
+        if raw.len() > MAX_LINE {
             return Err(format!("{name}: scan error: bufio.Scanner: token too long"));
         }
         let line = raw.trim();
@@ -84,7 +85,7 @@ pub fn parse_zip(path: &Path) -> Result<Vec<AwgConfig>, String> {
         }
         let mut data = Vec::new();
         f.read_to_end(&mut data).map_err(|e| format!("read {full}: {e}"))?;
-        let base = full.rsplit('/').next().unwrap_or(&full);
+        let base = full.rsplit(['/', '\\']).next().unwrap_or(&full);
         out.push(parse_conf(base, &data)?);
     }
     if out.is_empty() {
@@ -164,10 +165,10 @@ fn interface_field(c: &mut Interface, key: &str, val: &str) -> Result<(), String
         "address" => c.address = csv(val),
         "dns" => c.dns = csv(val),
         "mtu" => c.mtu = int(key, val)?,
-        "jc" => c.jc = int(key, val)?,
-        "jmin" => c.jmin = int(key, val)?,
-        "jmax" => c.jmax = int(key, val)?,
-        "s1" | "s2" | "s3" | "s4" => c.s[slot(key)] = int(key, val)?,
+        "jc" => c.jc = u16_int(key, val)?,
+        "jmin" => c.jmin = u16_int(key, val)?,
+        "jmax" => c.jmax = u16_int(key, val)?,
+        "s1" | "s2" | "s3" | "s4" => c.s[slot(key)] = u16_int(key, val)?,
         "h1" | "h2" | "h3" | "h4" => c.h[slot(key)] = val.into(),
         "i1" | "i2" | "i3" | "i4" | "i5" => c.i[slot(key)] = val.into(),
         _ => {}
@@ -196,6 +197,14 @@ fn int(key: &str, val: &str) -> Result<i64, String> {
     val.parse().map_err(|_| format!("invalid integer for {key}: {val:?}"))
 }
 
+fn u16_int(key: &str, val: &str) -> Result<i64, String> {
+    let v = int(key, val)?;
+    if !(0..=u16::MAX as i64).contains(&v) {
+        return Err(format!("{key} out of range (0..={}): {v}", u16::MAX));
+    }
+    Ok(v)
+}
+
 fn csv(val: &str) -> Vec<String> {
     val.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()
 }
@@ -217,10 +226,13 @@ pub fn resolve_endpoint(endpoint: &str) -> Result<String, String> {
         Some(rest) => rest.split_once("]:").ok_or_else(bad)?,
         None => endpoint.rsplit_once(':').filter(|(h, _)| !h.contains(':')).ok_or_else(bad)?,
     };
+    if host.is_empty() {
+        return Err(bad());
+    }
+    let port: u16 = port.parse().map_err(|_| bad())?;
     if host.parse::<IpAddr>().is_ok() {
         return Ok(endpoint.to_string());
     }
-    let port: u16 = port.parse().map_err(|_| bad())?;
     let all: Vec<_> = (host, port).to_socket_addrs().map_err(|e| e.to_string())?.collect();
     all.iter().find(|a| a.is_ipv4()).or(all.first()).map(ToString::to_string).ok_or_else(bad)
 }

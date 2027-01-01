@@ -4,7 +4,9 @@
 //! - `xray-smoltcp 0.14.4` (Reno + IW10 + ABC + NewReno/SACK loss recovery) for `direct`/`dpi`/`ext_socks`
 
 use crate::awg::AwgTunnel;
-use crate::doh::{extract_ipv4_answers, min_ttl, parse_question, rcode, servfail};
+use crate::doh::{
+    extract_ipv4_answers, min_ttl, parse_question, rcode, read_name, servfail, TYPE_AAAA,
+};
 use crate::net::{connect_tcp_protected, connect_udp_protected, ProtectFn};
 use crate::netstack_helpers::{
     is_voice_handshake, sniff_host, FlowLogger, ReverseDnsCache, Traffic, TrafficCounter,
@@ -14,7 +16,7 @@ use crate::probe::dial_socks5;
 use crate::router::{Action, FlowCaps, Policy};
 use smoltcp::iface::{Config as IfaceConfig, Interface, SocketHandle, SocketSet};
 use smoltcp::phy::{Device, DeviceCapabilities, Medium, RxToken, TxToken};
-use smoltcp::socket::{tcp, udp};
+use smoltcp::socket::tcp;
 use smoltcp::time::Instant as SmolInstant;
 use smoltcp::wire::{
     HardwareAddress, IpAddress, IpCidr, IpEndpoint, Ipv4Address, Ipv4Packet,
@@ -23,14 +25,23 @@ use smoltcp::wire::{
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 const TCP_BUF: usize = 64 * 1024;
-const UDP_BUF: usize = 16 * 1024;
-const UDP_META: usize = 16;
+const MAX_NAT_ENTRIES: usize = 4096;
+const MAX_DNS_INFLIGHT: usize = 32;
+const MAX_TCP_FLOWS: usize = 256;
+const MAX_UDP_FLOWS: usize = 256;
+const PKT_CHAN_CAP: usize = 2048;
+const FLOW_CHAN_CAP: usize = 256;
+const MAX_TLS_SNIFF: usize = 16 * 1024;
+const MAX_SNIFF_OTHER: usize = 1024;
+const APP_CACHE_MAX: usize = 512;
+const APP_CACHE_TTL: Duration = Duration::from_secs(30);
+const APP_CACHE_EMPTY_TTL: Duration = Duration::from_secs(10);
 
 pub type AppResolverFn = Arc<dyn Fn(i32, &str, u16, &str, u16) -> String + Send + Sync>;
 pub type PolicyFn = Arc<dyn Fn() -> Policy + Send + Sync>;
@@ -78,18 +89,29 @@ struct FlowKey {
 }
 
 struct TunWriter {
-    fd: i32,
-    mu: Mutex<()>,
+    fd: Mutex<i32>,
 }
 
 impl TunWriter {
-    fn write_pkt(&self, pkt: &[u8]) {
-        if pkt.is_empty() || self.fd < 0 {
-            return;
+    fn write_pkt(&self, pkt: &[u8]) -> bool {
+        if pkt.is_empty() {
+            return false;
         }
-        let _g = self.mu.lock().unwrap_or_else(|e| e.into_inner());
-        unsafe {
-            let _ = libc::write(self.fd, pkt.as_ptr() as *const libc::c_void, pkt.len());
+        let fd = self.fd.lock().unwrap_or_else(|e| e.into_inner());
+        if *fd < 0 {
+            return false;
+        }
+        let n = unsafe {
+            libc::write(*fd, pkt.as_ptr() as *const libc::c_void, pkt.len())
+        };
+        n == pkt.len() as isize
+    }
+
+    fn close(&self) {
+        let mut fd = self.fd.lock().unwrap_or_else(|e| e.into_inner());
+        if *fd >= 0 {
+            unsafe { libc::close(*fd) };
+            *fd = -1;
         }
     }
 }
@@ -140,8 +162,9 @@ struct SharedRouter {
     cfg: NetstackConfig,
     tun_writer: Arc<TunWriter>,
     nat: Mutex<HashMap<NatKey, NatEntry>>,
-    pending_udp: Mutex<HashMap<u16, mpsc::SyncSender<Vec<u8>>>>,
+    pending_udp: Mutex<HashMap<(SocketAddr, u16), mpsc::SyncSender<Vec<u8>>>>,
     next_ephemeral: AtomicU16,
+    dns_inflight: AtomicUsize,
     running: AtomicBool,
 }
 
@@ -153,6 +176,19 @@ impl SharedRouter {
         r(proto, &src_ip.to_string(), src_port, &dst_ip.to_string(), dst_port)
     }
 
+    fn caps_for_domain(&self, domain: &str) -> FlowCaps {
+        let mut caps = (self.cfg.caps)();
+        if !domain.is_empty() {
+            if self.cfg.dns_cache.is_ai_failed(domain) {
+                caps.ai_dns_failed = true;
+            }
+            if self.cfg.dns_cache.is_supercell_failed(domain) {
+                caps.supercell_dns_failed = true;
+            }
+        }
+        caps
+    }
+
     fn handle_awg_inbound(&self, mut pkt: Vec<u8>) {
         if !self.running.load(Ordering::Acquire) {
             return;
@@ -161,12 +197,12 @@ impl SharedRouter {
             return;
         };
         if proto == 17 {
+            let pkey = (SocketAddr::new(src_ip, src_port), dst_port);
             let waiter = self
                 .pending_udp
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .get(&dst_port)
-                .cloned();
+                .remove(&pkey);
             if let Some(tx) = waiter {
                 if let Some(payload) = extract_udp_payload(&pkt) {
                     let _ = tx.try_send(payload);
@@ -190,9 +226,8 @@ impl SharedRouter {
         let Some((tun_dst_ip, counter)) = target else {
             return;
         };
-        if rewrite_ip_addr(&mut pkt, false, tun_dst_ip) {
+        if rewrite_ip_addr(&mut pkt, false, tun_dst_ip) && self.tun_writer.write_pkt(&pkt) {
             counter.add_down(pkt.len());
-            self.tun_writer.write_pkt(&pkt);
         }
     }
 
@@ -224,12 +259,23 @@ impl SharedRouter {
         };
         let (is_new, counter) = {
             let mut nat = self.nat.lock().unwrap_or_else(|e| e.into_inner());
-            if nat.len() > 2048 {
-                let now = Instant::now();
+            let now = Instant::now();
+            if nat.len() >= MAX_NAT_ENTRIES && !nat.contains_key(&key) {
                 nat.retain(|_, v| now.duration_since(v.last_seen) < Duration::from_secs(180));
+                while nat.len() >= MAX_NAT_ENTRIES {
+                    if let Some(oldest) = nat
+                        .iter()
+                        .min_by_key(|(_, v)| v.last_seen)
+                        .map(|(k, _)| *k)
+                    {
+                        nat.remove(&oldest);
+                    } else {
+                        break;
+                    }
+                }
             }
             if let Some(e) = nat.get_mut(&key) {
-                e.last_seen = Instant::now();
+                e.last_seen = now;
                 e.tun_src_ip = src_ip;
                 (false, e.counter.clone())
             } else {
@@ -239,7 +285,7 @@ impl SharedRouter {
                     NatEntry {
                         tun_src_ip: src_ip,
                         counter: c.clone(),
-                        last_seen: Instant::now(),
+                        last_seen: now,
                     },
                 );
                 (true, c)
@@ -278,47 +324,81 @@ impl SharedRouter {
         if payload.len() < 12 {
             return;
         }
-        let app = self.resolve_app(17, src_ip, src_port, dst_ip, dst_port);
+        let acquired = self
+            .dns_inflight
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                (n < MAX_DNS_INFLIGHT).then_some(n + 1)
+            })
+            .is_ok();
+        if !acquired {
+            if let Some(sf) = servfail(&payload) {
+                if let Some(pkt) = build_udp_packet(dst_ip, dst_port, src_ip, src_port, &sf) {
+                    let _ = self.tun_writer.write_pkt(&pkt);
+                }
+            }
+            return;
+        }
+
         let me = self.clone();
-        thread::spawn(move || {
+        let spawn_res = thread::Builder::new().spawn(move || {
+            struct DnsSlotGuard<'a>(&'a AtomicUsize);
+            impl Drop for DnsSlotGuard<'_> {
+                fn drop(&mut self) {
+                    self.0.fetch_sub(1, Ordering::AcqRel);
+                }
+            }
+            let _slot = DnsSlotGuard(&me.dns_inflight);
+            let app = me.resolve_app(17, src_ip, src_port, dst_ip, dst_port);
             let q = parse_question(&payload).ok();
             let domain = q.as_ref().map(|x| x.name.clone()).unwrap_or_default();
             let policy = (me.cfg.policy)();
             let is_ai = policy.is_ai_domain(&domain);
             let is_sc = policy.is_supercell_domain(&domain);
 
-            let resp = if !is_ai && !is_sc {
+            let (resp, route) = if !is_ai && !is_sc {
                 if let Some(cached) = me.cfg.dns_cache.get_response(&payload) {
-                    cached
+                    (cached, "doh-cache")
                 } else {
                     match (me.cfg.resolve_dns)(&payload, false, false) {
                         Ok(r) if r.len() >= 12 => {
-                            let ttl = min_ttl(&r).max(15);
-                            me.cfg.dns_cache.put_response(&payload, &r, Duration::from_secs(ttl as u64));
-                            r
+                            if rcode(&r) == 0 {
+                                let ttl = min_ttl(&r).max(15);
+                                me.cfg.dns_cache.put_response(
+                                    &payload,
+                                    &r,
+                                    Duration::from_secs(ttl as u64),
+                                );
+                            }
+                            (r, "doh")
                         }
-                        _ => servfail(&payload).unwrap_or_default(),
+                        _ => (servfail(&payload).unwrap_or_default(), "doh-fail"),
+                    }
+                }
+            } else if is_ai {
+                match (me.cfg.resolve_dns)(&payload, true, false) {
+                    Ok(r) if r.len() >= 12 && rcode(&r) != 2 => {
+                        me.cfg.dns_cache.clear_ai_failed(&domain);
+                        (r, "ai-dns")
+                    }
+                    _ => {
+                        me.cfg.dns_cache.mark_ai_failed(&domain, Duration::from_secs(60));
+                        (servfail(&payload).unwrap_or_default(), "ai-dns-fail")
                     }
                 }
             } else {
-                match (me.cfg.resolve_dns)(&payload, is_ai, is_sc) {
-                    Ok(r) if r.len() >= 12 => {
-                        if is_ai {
-                            me.cfg.dns_cache.clear_ai_failed(&domain);
-                        }
-                        r
+                match (me.cfg.resolve_dns)(&payload, false, true) {
+                    Ok(r) if r.len() >= 12 && rcode(&r) != 2 => {
+                        me.cfg.dns_cache.clear_supercell_failed(&domain);
+                        (r, "sc-dns")
                     }
                     _ => {
-                        if is_ai {
-                            me.cfg.dns_cache.mark_ai_failed(&domain, Duration::from_secs(60));
-                        } else if is_sc {
-                            me.cfg.dns_cache.mark_supercell_failed(&domain, Duration::from_secs(60));
+                        me.cfg
+                            .dns_cache
+                            .mark_supercell_failed(&domain, Duration::from_secs(60));
+                        match (me.cfg.resolve_dns)(&payload, false, false) {
+                            Ok(r) if r.len() >= 12 => (r, "sc-dns-fb"),
+                            _ => (servfail(&payload).unwrap_or_default(), "sc-dns-fail"),
                         }
-                        (me.cfg.resolve_dns)(&payload, false, false)
-                            .ok()
-                            .filter(|r| r.len() >= 12)
-                            .or_else(|| servfail(&payload))
-                            .unwrap_or_default()
                     }
                 }
             };
@@ -328,15 +408,22 @@ impl SharedRouter {
                 for ip in extract_ipv4_answers(&resp) {
                     me.cfg.dns_cache.record_ip(IpAddr::V4(ip), &domain, ttl);
                 }
+                for ip in extract_ipv6_answers(&resp) {
+                    me.cfg.dns_cache.record_ip(IpAddr::V6(ip), &domain, ttl);
+                }
             }
             if !resp.is_empty() {
-                let route = if is_ai { "ai-dns" } else if is_sc { "sc-dns" } else { "doh" };
-                me.cfg.logger.add("dns", &app, &domain, &format!("{dst_ip}:{dst_port}"), route, "dns");
+                me.cfg
+                    .logger
+                    .add("dns", &app, &domain, &format!("{dst_ip}:{dst_port}"), route, "dns");
                 if let Some(pkt) = build_udp_packet(dst_ip, dst_port, src_ip, src_port, &resp) {
-                    me.tun_writer.write_pkt(&pkt);
+                    let _ = me.tun_writer.write_pkt(&pkt);
                 }
             }
         });
+        if spawn_res.is_err() {
+            self.dns_inflight.fetch_sub(1, Ordering::AcqRel);
+        }
     }
 }
 
@@ -349,8 +436,9 @@ struct TcpBridgeState {
     upstream_started: bool,
     sniff_buf: Vec<u8>,
     sniff_deadline: Instant,
-    to_upstream: Option<mpsc::Sender<Vec<u8>>>,
+    to_upstream: Option<mpsc::SyncSender<Vec<u8>>>,
     from_upstream: Option<mpsc::Receiver<Vec<u8>>>,
+    pending_up: Option<Vec<u8>>,
     pending_tx: Vec<u8>,
     pending_off: usize,
     upstream_eof: bool,
@@ -358,17 +446,29 @@ struct TcpBridgeState {
 }
 
 struct UdpBridgeState {
-    handle: SocketHandle,
-    src: IpEndpoint,
-    to_upstream: mpsc::Sender<Vec<u8>>,
+    src: SocketAddr,
+    dst: SocketAddr,
+    to_upstream: mpsc::SyncSender<Vec<u8>>,
     from_upstream: mpsc::Receiver<Vec<u8>>,
     counter: Arc<TrafficCounter>,
     last_seen: Instant,
+    stop: Arc<AtomicBool>,
+}
+
+struct FdCloser(i32);
+impl Drop for FdCloser {
+    fn drop(&mut self) {
+        if self.0 >= 0 {
+            unsafe { libc::close(self.0) };
+        }
+    }
 }
 
 pub struct NetstackEngine {
     shared: Arc<SharedRouter>,
+    #[allow(dead_code)]
     tun_fd: i32,
+    wake_write_fd: Mutex<i32>,
     threads: Mutex<Vec<JoinHandle<()>>>,
 }
 
@@ -378,36 +478,88 @@ impl NetstackEngine {
         if fd < 0 {
             return Err("invalid TUN fd".into());
         }
+        let mut wake_fds = [0i32; 2];
+        if unsafe { libc::pipe2(wake_fds.as_mut_ptr(), libc::O_NONBLOCK | libc::O_CLOEXEC) } != 0 {
+            unsafe { libc::close(fd) };
+            return Err(format!("pipe2 failed: {}", io::Error::last_os_error()));
+        }
+        let wake_read_fd = wake_fds[0];
+        let wake_write_fd = wake_fds[1];
+
         let mtu = if (576..=9000).contains(&cfg.mtu) { cfg.mtu } else { 1400 };
+        let tun_writer = Arc::new(TunWriter { fd: Mutex::new(fd) });
         let shared = Arc::new(SharedRouter {
             cfg,
-            tun_writer: Arc::new(TunWriter { fd, mu: Mutex::new(()) }),
+            tun_writer: tun_writer.clone(),
             nat: Mutex::new(HashMap::new()),
             pending_udp: Mutex::new(HashMap::new()),
             next_ephemeral: AtomicU16::new(49152),
+            dns_inflight: AtomicUsize::new(0),
             running: AtomicBool::new(true),
         });
 
-        let (pkt_tx, pkt_rx) = mpsc::channel::<Vec<u8>>();
+        let (pkt_tx, pkt_rx) = mpsc::sync_channel::<Vec<u8>>(PKT_CHAN_CAP);
 
-        // Reader thread: TUN fd -> classify DNS:53 / AWG L3 NAT / smoltcp stack
+        // Reader thread: poll(tun_fd, wake_fd) -> classify DNS:53 / AWG L3 NAT / smoltcp stack
         let sh_r = shared.clone();
-        let rx_thread = thread::spawn(move || {
+        let rx_thread = match thread::Builder::new().spawn(move || {
+            let _wake_guard = FdCloser(wake_read_fd);
             let mut buf = vec![0u8; mtu + 128];
             let mut backoff = Duration::from_millis(5);
+            let mut app_cache: HashMap<(u8, IpAddr, u16, IpAddr, u16), (String, Instant)> =
+                HashMap::new();
+            let mut pfds = [
+                libc::pollfd {
+                    fd,
+                    events: libc::POLLIN,
+                    revents: 0,
+                },
+                libc::pollfd {
+                    fd: wake_read_fd,
+                    events: libc::POLLIN,
+                    revents: 0,
+                },
+            ];
             while sh_r.running.load(Ordering::Acquire) {
+                pfds[0].revents = 0;
+                pfds[1].revents = 0;
+                let pr = unsafe { libc::poll(pfds.as_mut_ptr(), 2, -1) };
+                if pr < 0 {
+                    let errno = io::Error::last_os_error().raw_os_error();
+                    if errno == Some(libc::EINTR) {
+                        continue;
+                    }
+                    break;
+                }
+                if !sh_r.running.load(Ordering::Acquire) || pfds[1].revents != 0 {
+                    break;
+                }
+                if (pfds[0].revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL)) != 0 {
+                    break;
+                }
+                if (pfds[0].revents & libc::POLLIN) == 0 {
+                    continue;
+                }
                 let n = unsafe {
                     libc::read(fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len())
                 };
+                if n == 0 {
+                    break;
+                }
                 if n < 0 {
                     if !sh_r.running.load(Ordering::Acquire) {
                         break;
                     }
+                    let err = io::Error::last_os_error();
+                    let errno = err.raw_os_error();
+                    if matches!(errno, Some(libc::EBADF | libc::ENODEV | libc::ESHUTDOWN)) {
+                        break;
+                    }
+                    if matches!(err.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) {
+                        continue;
+                    }
                     thread::sleep(backoff);
                     backoff = (backoff * 2).min(Duration::from_millis(100));
-                    continue;
-                }
-                if n == 0 {
                     continue;
                 }
                 backoff = Duration::from_millis(5);
@@ -426,18 +578,41 @@ impl NetstackEngine {
                 if proto == 6 && dst_port == 853 && dst_ip == IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)) {
                     continue;
                 }
-                // 3. Check if this flow routes straight into AWG (fast zero-extra-stack L3 NAT)
-                let app = sh_r.resolve_app(proto as i32, src_ip, src_port, dst_ip, dst_port);
+                // 3. Cached app lookup per 5-tuple to avoid hammering app_resolver per packet
+                let now = Instant::now();
+                let cache_key = (proto, src_ip, src_port, dst_ip, dst_port);
+                let app = if let Some((cached, exp)) = app_cache.get(&cache_key) {
+                    if now < *exp {
+                        cached.clone()
+                    } else {
+                        let resolved = sh_r.resolve_app(proto as i32, src_ip, src_port, dst_ip, dst_port);
+                        let ttl = if resolved.is_empty() { APP_CACHE_EMPTY_TTL } else { APP_CACHE_TTL };
+                        app_cache.insert(cache_key, (resolved.clone(), now + ttl));
+                        resolved
+                    }
+                } else {
+                    if app_cache.len() >= APP_CACHE_MAX {
+                        app_cache.retain(|_, (_, exp)| *exp > now);
+                        while app_cache.len() >= APP_CACHE_MAX {
+                            if let Some(evict) = app_cache
+                                .iter()
+                                .min_by_key(|(_, (_, exp))| *exp)
+                                .map(|(k, _)| *k)
+                            {
+                                app_cache.remove(&evict);
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                    let resolved = sh_r.resolve_app(proto as i32, src_ip, src_port, dst_ip, dst_port);
+                    let ttl = if resolved.is_empty() { APP_CACHE_EMPTY_TTL } else { APP_CACHE_TTL };
+                    app_cache.insert(cache_key, (resolved.clone(), now + ttl));
+                    resolved
+                };
+                // 4. Check if this flow routes straight into AWG (fast zero-extra-stack L3 NAT)
                 let domain = sh_r.cfg.dns_cache.lookup_ip(dst_ip);
-                let mut caps = (sh_r.cfg.caps)();
-                if !domain.is_empty() {
-                    if sh_r.cfg.dns_cache.is_ai_failed(&domain) {
-                        caps.ai_dns_failed = true;
-                    }
-                    if sh_r.cfg.dns_cache.is_supercell_failed(&domain) {
-                        caps.supercell_dns_failed = true;
-                    }
-                }
+                let caps = sh_r.caps_for_domain(&domain);
                 let policy = (sh_r.cfg.policy)();
                 let proto_s = if proto == 6 { "tcp" } else { "udp" };
                 let dec = policy.decide_flow(&domain, &dst_ip.to_string(), dst_port, proto_s, &app, caps);
@@ -453,20 +628,44 @@ impl NetstackEngine {
                         }
                     }
                 }
-                // 4. Everything else (direct, dpi, ext_socks, or awg fallback) goes into xray-smoltcp
-                let _ = pkt_tx.send(pkt);
+                // 5. Everything else (direct, dpi, ext_socks, or awg fallback) goes into xray-smoltcp / UDP bridge
+                let _ = pkt_tx.try_send(pkt);
             }
-        });
+        }) {
+            Ok(h) => h,
+            Err(e) => {
+                unsafe {
+                    libc::close(wake_read_fd);
+                    libc::close(wake_write_fd);
+                }
+                tun_writer.close();
+                return Err(format!("spawn rx thread: {e}"));
+            }
+        };
 
         // smoltcp worker thread (owns Interface & SocketSet, zero locking on packet path)
         let sh_s = shared.clone();
-        let stack_thread = thread::spawn(move || {
+        let stack_thread = match thread::Builder::new().spawn(move || {
             run_smoltcp_loop(sh_s, mtu, pkt_rx);
-        });
+        }) {
+            Ok(h) => h,
+            Err(e) => {
+                shared.running.store(false, Ordering::Release);
+                let b = [1u8; 1];
+                unsafe {
+                    let _ = libc::write(wake_write_fd, b.as_ptr() as *const libc::c_void, 1);
+                }
+                let _ = rx_thread.join();
+                unsafe { libc::close(wake_write_fd) };
+                tun_writer.close();
+                return Err(format!("spawn stack thread: {e}"));
+            }
+        };
 
         Ok(Arc::new(Self {
             shared,
             tun_fd: fd,
+            wake_write_fd: Mutex::new(wake_write_fd),
             threads: Mutex::new(vec![rx_thread, stack_thread]),
         }))
     }
@@ -490,13 +689,20 @@ impl NetstackEngine {
 
         let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(1);
         let port = {
+            let nat = self.shared.nat.lock().unwrap_or_else(|e| e.into_inner());
             let mut map = self.shared.pending_udp.lock().unwrap_or_else(|e| e.into_inner());
             let mut chosen = 0u16;
             for _ in 0..256 {
                 let raw = self.shared.next_ephemeral.fetch_add(1, Ordering::Relaxed);
                 let p = 49152 + (raw % 11847);
-                if !map.contains_key(&p) {
-                    map.insert(p, tx);
+                let nkey = NatKey {
+                    proto: 17,
+                    remote_ip: dst.ip(),
+                    remote_port: dst.port(),
+                    local_port: p,
+                };
+                if !map.contains_key(&(dst, p)) && !nat.contains_key(&nkey) {
+                    map.insert((dst, p), tx);
                     chosen = p;
                     break;
                 }
@@ -508,15 +714,18 @@ impl NetstackEngine {
         };
 
         struct PortGuard<'a> {
-            map: &'a Mutex<HashMap<u16, mpsc::SyncSender<Vec<u8>>>>,
-            port: u16,
+            map: &'a Mutex<HashMap<(SocketAddr, u16), mpsc::SyncSender<Vec<u8>>>>,
+            key: (SocketAddr, u16),
         }
         impl Drop for PortGuard<'_> {
             fn drop(&mut self) {
-                self.map.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.port);
+                self.map.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.key);
             }
         }
-        let _guard = PortGuard { map: &self.shared.pending_udp, port };
+        let _guard = PortGuard {
+            map: &self.shared.pending_udp,
+            key: (dst, port),
+        };
 
         let pkt = build_udp_packet(local_ip, port, dst.ip(), dst.port(), payload)
             .ok_or_else(|| "failed to build AWG UDP packet".to_string())?;
@@ -540,8 +749,14 @@ impl NetstackEngine {
         if !self.shared.running.swap(false, Ordering::AcqRel) {
             return;
         }
-        unsafe {
-            libc::close(self.tun_fd);
+        {
+            let wfd = self.wake_write_fd.lock().unwrap_or_else(|e| e.into_inner());
+            if *wfd >= 0 {
+                let b = [1u8; 1];
+                unsafe {
+                    let _ = libc::write(*wfd, b.as_ptr() as *const libc::c_void, 1);
+                }
+            }
         }
         let handles: Vec<_> = self
             .threads
@@ -552,6 +767,14 @@ impl NetstackEngine {
         for h in handles {
             let _ = h.join();
         }
+        {
+            let mut wfd = self.wake_write_fd.lock().unwrap_or_else(|e| e.into_inner());
+            if *wfd >= 0 {
+                unsafe { libc::close(*wfd) };
+                *wfd = -1;
+            }
+        }
+        self.shared.tun_writer.close();
     }
 }
 
@@ -576,15 +799,6 @@ fn make_smoltcp_tcp(dst: IpEndpoint) -> tcp::Socket<'static> {
     s
 }
 
-fn make_smoltcp_udp(dst: IpEndpoint) -> udp::Socket<'static> {
-    let mut s = udp::Socket::new(
-        udp::PacketBuffer::new(vec![udp::PacketMetadata::EMPTY; UDP_META], vec![0u8; UDP_BUF]),
-        udp::PacketBuffer::new(vec![udp::PacketMetadata::EMPTY; UDP_META], vec![0u8; UDP_BUF]),
-    );
-    let _ = s.bind(dst);
-    s
-}
-
 fn run_smoltcp_loop(shared: Arc<SharedRouter>, mtu: usize, pkt_rx: mpsc::Receiver<Vec<u8>>) {
     let t0 = Instant::now();
     let mut dev = MemDev { mtu, rx: VecDeque::new(), tx: VecDeque::new() };
@@ -605,118 +819,260 @@ fn run_smoltcp_loop(shared: Arc<SharedRouter>, mtu: usize, pkt_rx: mpsc::Receive
     let mut tmp = vec![0u8; 32 * 1024];
 
     while shared.running.load(Ordering::Acquire) {
-        let now_s = SmolInstant::from_micros(t0.elapsed().as_micros() as i64);
-
         // Drain incoming packets with short wait when idle so CPU stays low
-        if let Ok(pkt) = pkt_rx.recv_timeout(Duration::from_millis(4)) {
-            let mut batch = vec![pkt];
+        let batch = if let Ok(pkt) = pkt_rx.recv_timeout(Duration::from_millis(4)) {
+            let mut b = vec![pkt];
             while let Ok(p) = pkt_rx.try_recv() {
-                batch.push(p);
-                if batch.len() >= 128 {
+                b.push(p);
+                if b.len() >= 128 {
                     break;
                 }
             }
-            for p in batch {
-                if let Some((proto, src_ip, src_port, dst_ip, dst_port)) = parse_l3_l4(&p) {
-                    let key = FlowKey {
-                        src: IpEndpoint::new(to_smol_ip(src_ip), src_port),
-                        dst: IpEndpoint::new(to_smol_ip(dst_ip), dst_port),
+            b
+        } else {
+            Vec::new()
+        };
+
+        // Update now_s AFTER recv_timeout so timers and poll use fresh timestamp.
+        let now_s = SmolInstant::from_micros(t0.elapsed().as_micros() as i64);
+
+        for p in batch {
+            if let Some((proto, src_ip, src_port, dst_ip, dst_port)) = parse_l3_l4(&p) {
+                let key = FlowKey {
+                    src: IpEndpoint::new(to_smol_ip(src_ip), src_port),
+                    dst: IpEndpoint::new(to_smol_ip(dst_ip), dst_port),
+                };
+                if proto == 17 {
+                    // Direct UDP bridge keyed by full 4-tuple (avoids smoltcp udp::Socket demux bug).
+                    let Some(payload) = extract_udp_payload(&p) else {
+                        continue;
                     };
-                    if proto == 6 {
-                        if let Some(is_syn) = is_tcp_syn(&p) {
-                            if is_syn && !tcp_flows.contains_key(&key) {
-                                let app = shared.resolve_app(6, src_ip, src_port, dst_ip, dst_port);
-                                let domain = shared.cfg.dns_cache.lookup_ip(dst_ip);
-                                let caps = (shared.cfg.caps)();
-                                let policy = (shared.cfg.policy)();
-                                let dec = policy.decide_flow(&domain, &dst_ip.to_string(), dst_port, "tcp", &app, caps);
-                                let handle = sockets.add(make_smoltcp_tcp(key.dst));
-                                let route_label = dec.action.as_str().to_string();
-                                let counter = shared.cfg.traffic.counter(&app, if route_label.is_empty() { "direct" } else { &route_label });
-                                tcp_flows.insert(
-                                    key,
-                                    TcpBridgeState {
-                                        handle,
-                                        dst: key.dst,
-                                        app,
-                                        initial_action: dec.action,
-                                        initial_reason: dec.reason,
-                                        upstream_started: false,
-                                        sniff_buf: Vec::new(),
-                                        sniff_deadline: Instant::now() + Duration::from_millis(120),
-                                        to_upstream: None,
-                                        from_upstream: None,
-                                        pending_tx: Vec::new(),
-                                        pending_off: 0,
-                                        upstream_eof: false,
-                                        counter,
-                                    },
-                                );
-                            }
+                    let now_i = Instant::now();
+                    if let Some(flow) = udp_flows.get_mut(&key) {
+                        let plen = payload.len();
+                        if flow.to_upstream.try_send(payload).is_ok() {
+                            flow.last_seen = now_i;
+                            flow.counter.add_up(plen);
                         }
-                    } else if proto == 17 && !udp_flows.contains_key(&key) {
+                    } else if udp_flows.len() < MAX_UDP_FLOWS {
                         let app = shared.resolve_app(17, src_ip, src_port, dst_ip, dst_port);
-                        let handle = sockets.add(make_smoltcp_udp(key.dst));
-                        let (tx_out, rx_out) = mpsc::channel::<Vec<u8>>();
-                        let (tx_in, rx_in) = mpsc::channel::<Vec<u8>>();
+                        let domain = shared.cfg.dns_cache.lookup_ip(dst_ip);
+                        let caps = shared.caps_for_domain(&domain);
+                        let (tx_out, rx_out) = mpsc::sync_channel::<Vec<u8>>(FLOW_CHAN_CAP);
+                        let (tx_in, rx_in) = mpsc::sync_channel::<Vec<u8>>(FLOW_CHAN_CAP);
                         let counter = shared.cfg.traffic.counter(&app, "direct");
+                        let stop = Arc::new(AtomicBool::new(false));
+                        let src_sa = SocketAddr::new(src_ip, src_port);
+                        let dst_sa = SocketAddr::new(dst_ip, dst_port);
                         spawn_udp_upstream(
                             shared.clone(),
-                            SocketAddr::new(dst_ip, dst_port),
+                            dst_sa,
                             app,
-                            counter.clone(),
+                            caps.dpi_enabled,
+                            stop.clone(),
                             rx_out,
                             tx_in,
                         );
+                        counter.add_up(payload.len());
+                        let _ = tx_out.try_send(payload);
                         udp_flows.insert(
                             key,
                             UdpBridgeState {
-                                handle,
-                                src: key.src,
+                                src: src_sa,
+                                dst: dst_sa,
                                 to_upstream: tx_out,
                                 from_upstream: rx_in,
                                 counter,
-                                last_seen: Instant::now(),
+                                last_seen: now_i,
+                                stop,
                             },
                         );
                     }
+                    continue;
                 }
-                dev.rx.push_back(p);
+                if proto == 6 {
+                    if let Some(true) = is_tcp_syn(&p) {
+                        if !tcp_flows.contains_key(&key) {
+                            if tcp_flows.len() >= MAX_TCP_FLOWS {
+                                continue;
+                            }
+                            let app = shared.resolve_app(6, src_ip, src_port, dst_ip, dst_port);
+                            let domain = shared.cfg.dns_cache.lookup_ip(dst_ip);
+                            let caps = shared.caps_for_domain(&domain);
+                            let policy = (shared.cfg.policy)();
+                            let dec = policy.decide_flow(
+                                &domain,
+                                &dst_ip.to_string(),
+                                dst_port,
+                                "tcp",
+                                &app,
+                                caps,
+                            );
+                            if dec.action == Action::Block {
+                                shared.cfg.logger.add(
+                                    "tcp",
+                                    &app,
+                                    &domain,
+                                    &format!("{dst_ip}:{dst_port}"),
+                                    "block",
+                                    &dec.reason,
+                                );
+                                continue;
+                            }
+                            let handle = sockets.add(make_smoltcp_tcp(key.dst));
+                            let route_label = dec.action.as_str().to_string();
+                            let counter = shared.cfg.traffic.counter(
+                                &app,
+                                if route_label.is_empty() { "direct" } else { &route_label },
+                            );
+                            tcp_flows.insert(
+                                key,
+                                TcpBridgeState {
+                                    handle,
+                                    dst: key.dst,
+                                    app,
+                                    initial_action: dec.action,
+                                    initial_reason: dec.reason,
+                                    upstream_started: false,
+                                    sniff_buf: Vec::new(),
+                                    sniff_deadline: Instant::now() + Duration::from_millis(120),
+                                    to_upstream: None,
+                                    from_upstream: None,
+                                    pending_up: None,
+                                    pending_tx: Vec::new(),
+                                    pending_off: 0,
+                                    upstream_eof: false,
+                                    counter,
+                                },
+                            );
+                            // Poll immediately so the newly added Listen socket binds this exact 4-tuple
+                            // before any subsequent SYN in the batch can be added.
+                            dev.rx.push_back(p);
+                            iface.poll(now_s, &mut dev, &mut sockets);
+                            while let Some(out) = dev.tx.pop_front() {
+                                let _ = shared.tun_writer.write_pkt(&out);
+                            }
+                            continue;
+                        }
+                    }
+                }
             }
+            dev.rx.push_back(p);
         }
 
         iface.poll(now_s, &mut dev, &mut sockets);
         while let Some(out) = dev.tx.pop_front() {
-            shared.tun_writer.write_pkt(&out);
+            let _ = shared.tun_writer.write_pkt(&out);
         }
 
         // Pump TCP sockets
         let mut dead_tcp = Vec::new();
         for (&key, flow) in tcp_flows.iter_mut() {
             let sock = sockets.get_mut::<tcp::Socket>(flow.handle);
-            while sock.can_recv() {
+            let mut aborted = false;
+
+            // Flush any backpressured upstream chunk before pulling more bytes from smoltcp.
+            if let Some(chunk) = flow.pending_up.take() {
+                if let Some(ref tx) = flow.to_upstream {
+                    match tx.try_send(chunk) {
+                        Ok(()) => {}
+                        Err(mpsc::TrySendError::Full(c)) => {
+                            flow.pending_up = Some(c);
+                        }
+                        Err(mpsc::TrySendError::Disconnected(_)) => {
+                            flow.to_upstream = None;
+                        }
+                    }
+                }
+            }
+
+            while flow.pending_up.is_none() && sock.can_recv() {
                 match sock.recv_slice(&mut tmp) {
                     Ok(n) if n > 0 => {
                         flow.counter.add_up(n);
                         if !flow.upstream_started {
                             flow.sniff_buf.extend_from_slice(&tmp[..n]);
                             let sniffed = sniff_host(&flow.sniff_buf);
-                            if !sniffed.is_empty() || flow.sniff_buf.len() >= 1024 || Instant::now() >= flow.sniff_deadline {
-                                start_tcp_upstream(&shared, flow, sniffed);
+                            let target = tls_sniff_target(&flow.sniff_buf);
+                            if !sniffed.is_empty()
+                                || flow.sniff_buf.len() >= target
+                                || Instant::now() >= flow.sniff_deadline
+                            {
+                                if start_tcp_upstream(&shared, flow, sniffed) {
+                                    sock.abort();
+                                    aborted = true;
+                                    break;
+                                }
                             }
                         } else if let Some(ref tx) = flow.to_upstream {
-                            let _ = tx.send(tmp[..n].to_vec());
+                            match tx.try_send(tmp[..n].to_vec()) {
+                                Ok(()) => {}
+                                Err(mpsc::TrySendError::Full(c)) => {
+                                    flow.pending_up = Some(c);
+                                    break;
+                                }
+                                Err(mpsc::TrySendError::Disconnected(_)) => {
+                                    flow.to_upstream = None;
+                                    break;
+                                }
+                            }
                         }
                     }
                     _ => break,
                 }
             }
-            if !flow.upstream_started && !flow.sniff_buf.is_empty() && Instant::now() >= flow.sniff_deadline {
-                let sniffed = sniff_host(&flow.sniff_buf);
-                start_tcp_upstream(&shared, flow, sniffed);
-            } else if !flow.upstream_started && sock.state() == tcp::State::Established && Instant::now() >= flow.sniff_deadline {
-                start_tcp_upstream(&shared, flow, String::new());
+
+            if aborted {
+                dead_tcp.push(key);
+                continue;
             }
+
+            let peer_closed_rx = !sock.may_recv()
+                && !sock.can_recv()
+                && !matches!(sock.state(), tcp::State::Listen | tcp::State::SynReceived);
+
+            if !flow.upstream_started && peer_closed_rx {
+                if !flow.sniff_buf.is_empty() {
+                    let sniffed = sniff_host(&flow.sniff_buf);
+                    if start_tcp_upstream(&shared, flow, sniffed) {
+                        sock.abort();
+                        dead_tcp.push(key);
+                        continue;
+                    }
+                    flow.to_upstream = None;
+                } else {
+                    sock.close();
+                }
+            } else if !flow.upstream_started
+                && !flow.sniff_buf.is_empty()
+                && Instant::now() >= flow.sniff_deadline
+            {
+                let sniffed = sniff_host(&flow.sniff_buf);
+                if start_tcp_upstream(&shared, flow, sniffed) {
+                    sock.abort();
+                    dead_tcp.push(key);
+                    continue;
+                }
+            } else if !flow.upstream_started
+                && sock.state() == tcp::State::Established
+                && Instant::now() >= flow.sniff_deadline
+            {
+                if start_tcp_upstream(&shared, flow, String::new()) {
+                    sock.abort();
+                    dead_tcp.push(key);
+                    continue;
+                }
+            }
+
+            // Propagate client half-close (CloseWait) to upstream writer so it sends FIN.
+            if flow.upstream_started
+                && flow.pending_up.is_none()
+                && flow.to_upstream.is_some()
+                && peer_closed_rx
+            {
+                flow.to_upstream = None;
+            }
+
             if let Some(ref rx) = flow.from_upstream {
                 while sock.can_send() {
                     if flow.pending_off < flow.pending_tx.len() {
@@ -734,27 +1090,26 @@ fn run_smoltcp_loop(shared: Arc<SharedRouter>, mtu: usize, pkt_rx: mpsc::Receive
                         continue;
                     }
                     match rx.try_recv() {
-                        Ok(data) if !data.is_empty() => {
-                            match sock.send_slice(&data) {
-                                Ok(n) => {
-                                    flow.counter.add_down(n);
-                                    if n < data.len() {
-                                        flow.pending_tx = data;
-                                        flow.pending_off = n;
-                                        break;
-                                    }
-                                }
-                                Err(_) => {
+                        Ok(data) if !data.is_empty() => match sock.send_slice(&data) {
+                            Ok(n) => {
+                                flow.counter.add_down(n);
+                                if n < data.len() {
                                     flow.pending_tx = data;
-                                    flow.pending_off = 0;
+                                    flow.pending_off = n;
                                     break;
                                 }
                             }
-                        }
+                            Err(_) => {
+                                flow.pending_tx = data;
+                                flow.pending_off = 0;
+                                break;
+                            }
+                        },
                         Ok(_) => {}
                         Err(mpsc::TryRecvError::Empty) => break,
                         Err(mpsc::TryRecvError::Disconnected) => {
                             flow.upstream_eof = true;
+                            flow.from_upstream = None;
                             sock.close();
                             break;
                         }
@@ -771,39 +1126,58 @@ fn run_smoltcp_loop(shared: Arc<SharedRouter>, mtu: usize, pkt_rx: mpsc::Receive
             }
         }
 
-        // Pump UDP sockets
+        // Pump direct UDP bridge flows
         let mut dead_udp = Vec::new();
         let now_i = Instant::now();
         for (&key, flow) in udp_flows.iter_mut() {
-            let sock = sockets.get_mut::<udp::Socket>(flow.handle);
-            while let Ok((data, _)) = sock.recv() {
-                flow.last_seen = now_i;
-                flow.counter.add_up(data.len());
-                let _ = flow.to_upstream.send(data.to_vec());
+            let mut disconnected = false;
+            loop {
+                match flow.from_upstream.try_recv() {
+                    Ok(reply) => {
+                        flow.last_seen = now_i;
+                        if let Some(pkt) = build_udp_packet(
+                            flow.dst.ip(),
+                            flow.dst.port(),
+                            flow.src.ip(),
+                            flow.src.port(),
+                            &reply,
+                        ) {
+                            if shared.tun_writer.write_pkt(&pkt) {
+                                flow.counter.add_down(reply.len());
+                            }
+                        }
+                    }
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
             }
-            while let Ok(reply) = flow.from_upstream.try_recv() {
-                flow.last_seen = now_i;
-                flow.counter.add_down(reply.len());
-                let _ = sock.send_slice(&reply, flow.src);
-            }
-            if now_i.duration_since(flow.last_seen) > Duration::from_secs(60) {
+            if disconnected || now_i.duration_since(flow.last_seen) > Duration::from_secs(60) {
                 dead_udp.push(key);
             }
         }
         for k in dead_udp {
             if let Some(f) = udp_flows.remove(&k) {
-                sockets.remove(f.handle);
+                f.stop.store(true, Ordering::Release);
             }
         }
 
-        iface.poll(now_s, &mut dev, &mut sockets);
+        let now_end = SmolInstant::from_micros(t0.elapsed().as_micros() as i64);
+        iface.poll(now_end, &mut dev, &mut sockets);
         while let Some(out) = dev.tx.pop_front() {
-            shared.tun_writer.write_pkt(&out);
+            let _ = shared.tun_writer.write_pkt(&out);
         }
+    }
+
+    for (_, f) in udp_flows {
+        f.stop.store(true, Ordering::Release);
     }
 }
 
-fn start_tcp_upstream(shared: &Arc<SharedRouter>, flow: &mut TcpBridgeState, sniffed: String) {
+/// Returns `true` if the caller must immediately abort the smoltcp socket (e.g. `Action::Block`).
+fn start_tcp_upstream(shared: &Arc<SharedRouter>, flow: &mut TcpBridgeState, sniffed: String) -> bool {
     flow.upstream_started = true;
     let dst_ip = from_smol_ip(flow.dst.addr);
     let dst_port = flow.dst.port;
@@ -813,7 +1187,7 @@ fn start_tcp_upstream(shared: &Arc<SharedRouter>, flow: &mut TcpBridgeState, sni
         shared.cfg.dns_cache.lookup_ip(dst_ip)
     };
     let policy = (shared.cfg.policy)();
-    let caps = (shared.cfg.caps)();
+    let caps = shared.caps_for_domain(&domain);
     let dec = if !domain.is_empty() {
         policy.decide_flow(&domain, &dst_ip.to_string(), dst_port, "tcp", &flow.app, caps)
     } else {
@@ -824,8 +1198,20 @@ fn start_tcp_upstream(shared: &Arc<SharedRouter>, flow: &mut TcpBridgeState, sni
         }
     };
 
-    let (tx_out, rx_out) = mpsc::channel::<Vec<u8>>();
-    let (tx_in, rx_in) = mpsc::channel::<Vec<u8>>();
+    if dec.action == Action::Block {
+        shared.cfg.logger.add(
+            "tcp",
+            &flow.app,
+            &domain,
+            &format!("{dst_ip}:{dst_port}"),
+            "block",
+            &dec.reason,
+        );
+        return true;
+    }
+
+    let (tx_out, rx_out) = mpsc::sync_channel::<Vec<u8>>(FLOW_CHAN_CAP);
+    let (tx_in, rx_in) = mpsc::sync_channel::<Vec<u8>>(FLOW_CHAN_CAP);
     let first = std::mem::take(&mut flow.sniff_buf);
     flow.to_upstream = Some(tx_out);
     flow.from_upstream = Some(rx_in);
@@ -835,48 +1221,115 @@ fn start_tcp_upstream(shared: &Arc<SharedRouter>, flow: &mut TcpBridgeState, sni
     let dpi_addr = (shared.cfg.dpi_addr)();
     let (ext_addr, ext_mode) = (shared.cfg.ext_socks)();
     let is_ai = policy.is_ai_domain(&domain) || policy.is_ai_app(&app);
-    let route_name = dec.action.as_str().to_string();
     let reason = dec.reason.clone();
+    let action = dec.action.clone();
     let use_ext = !ext_addr.is_empty()
-        && ((ext_mode == "ai" && is_ai) || (ext_mode == "awg" && dec.action == Action::Awg));
+        && ((ext_mode == "ai" && is_ai) || (ext_mode == "awg" && action == Action::Awg));
 
-    shared.cfg.logger.add(
-        "tcp",
-        &app,
-        &domain,
-        &format!("{dst_ip}:{dst_port}"),
-        if use_ext { "ext-socks" } else if route_name.is_empty() { "direct" } else { &route_name },
-        &reason,
-    );
-
-    thread::spawn(move || {
+    let _ = thread::Builder::new().spawn(move || {
         let host_s = if !domain.is_empty() { domain.clone() } else { dst_ip.to_string() };
-        let conn: Result<TcpStream, String> = if use_ext {
-            dial_socks5(&ext_addr, &host_s, dst_port, Duration::from_secs(8))
-        } else if dec.action == Action::Dpi && !dpi_addr.is_empty() {
-            dial_socks5(&dpi_addr, &host_s, dst_port, Duration::from_secs(8))
-        } else {
-            connect_tcp_protected(
-                SocketAddr::new(dst_ip, dst_port),
-                Duration::from_secs(10),
-                sh.cfg.protect.as_ref(),
-            )
-            .map_err(|e| e.to_string())
+        let dst_str = format!("{dst_ip}:{dst_port}");
+        let mut ext_failed = false;
+
+        let conn_and_route: Option<(TcpStream, &'static str, String)> = (|| {
+            if use_ext {
+                match dial_socks5(&ext_addr, &host_s, dst_port, Duration::from_secs(8)) {
+                    Ok(s) => return Some((s, "ext-socks", reason.clone())),
+                    Err(_) => {
+                        ext_failed = true;
+                    }
+                }
+            }
+            let suffix = if ext_failed { " (ext-socks-fallback)" } else { "" };
+            match action {
+                Action::Block => None,
+                Action::Dpi => {
+                    if !dpi_addr.is_empty() {
+                        if let Ok(s) = dial_socks5(&dpi_addr, &host_s, dst_port, Duration::from_secs(8)) {
+                            return Some((s, "dpi", format!("{reason}{suffix}")));
+                        }
+                        let fb_reason = format!("{reason}{suffix} (dpi-fallback)");
+                        connect_tcp_protected(
+                            SocketAddr::new(dst_ip, dst_port),
+                            Duration::from_secs(10),
+                            sh.cfg.protect.as_ref(),
+                        )
+                        .ok()
+                        .map(|s| (s, "direct", fb_reason))
+                    } else {
+                        let fb_reason = format!("{reason}{suffix} (dpi-empty-fallback)");
+                        connect_tcp_protected(
+                            SocketAddr::new(dst_ip, dst_port),
+                            Duration::from_secs(10),
+                            sh.cfg.protect.as_ref(),
+                        )
+                        .ok()
+                        .map(|s| (s, "direct", fb_reason))
+                    }
+                }
+                Action::Awg => {
+                    let fb_reason = format!("{reason}{suffix} (awg-sni-fallback)");
+                    connect_tcp_protected(
+                        SocketAddr::new(dst_ip, dst_port),
+                        Duration::from_secs(10),
+                        sh.cfg.protect.as_ref(),
+                    )
+                    .ok()
+                    .map(|s| (s, "direct", fb_reason))
+                }
+                Action::Tgws => {
+                    let fb_reason = format!("{reason}{suffix} (tgws-not-wired)");
+                    connect_tcp_protected(
+                        SocketAddr::new(dst_ip, dst_port),
+                        Duration::from_secs(10),
+                        sh.cfg.protect.as_ref(),
+                    )
+                    .ok()
+                    .map(|s| (s, "direct", fb_reason))
+                }
+                _ => {
+                    let fb_reason = format!("{reason}{suffix}");
+                    connect_tcp_protected(
+                        SocketAddr::new(dst_ip, dst_port),
+                        Duration::from_secs(10),
+                        sh.cfg.protect.as_ref(),
+                    )
+                    .ok()
+                    .map(|s| (s, "direct", fb_reason))
+                }
+            }
+        })();
+
+        let Some((mut stream, actual_route, actual_reason)) = conn_and_route else {
+            sh.cfg.logger.add("tcp", &app, &domain, &dst_str, "fail", &reason);
+            return;
         };
-        let Ok(mut stream) = conn else { return };
+        sh.cfg.logger.add("tcp", &app, &domain, &dst_str, actual_route, &actual_reason);
+
+        // Clear connect/handshake timeouts so idle long-lived TCP connections are not killed after 10s.
+        let _ = stream.set_read_timeout(None);
+        let _ = stream.set_write_timeout(None);
         let _ = stream.set_nodelay(true);
         if !first.is_empty() && stream.write_all(&first).is_err() {
             return;
         }
         let Ok(mut reader) = stream.try_clone() else { return };
-        let writer_handle = thread::spawn(move || {
+        let Ok(writer_handle) = thread::Builder::new().spawn(move || {
+            let mut write_err = false;
             while let Ok(data) = rx_out.recv() {
                 if stream.write_all(&data).is_err() {
+                    write_err = true;
                     break;
                 }
             }
-            let _ = stream.shutdown(Shutdown::Write);
-        });
+            if write_err {
+                let _ = stream.shutdown(Shutdown::Both);
+            } else {
+                let _ = stream.shutdown(Shutdown::Write);
+            }
+        }) else {
+            return;
+        };
         let mut buf = vec![0u8; 32 * 1024];
         loop {
             match reader.read(&mut buf) {
@@ -890,48 +1343,69 @@ fn start_tcp_upstream(shared: &Arc<SharedRouter>, flow: &mut TcpBridgeState, sni
                 Err(_) => break,
             }
         }
+        // Drop tx_in BEFORE joining writer_handle so smoltcp sees EOF and drops rx_out (prevents server-first FIN deadlock).
+        drop(tx_in);
         let _ = writer_handle.join();
     });
+    false
 }
 
 fn spawn_udp_upstream(
     shared: Arc<SharedRouter>,
     dst: SocketAddr,
     app: String,
-    _counter: Arc<TrafficCounter>,
+    dpi_enabled: bool,
+    stop: Arc<AtomicBool>,
     rx_out: mpsc::Receiver<Vec<u8>>,
-    tx_in: mpsc::Sender<Vec<u8>>,
+    tx_in: mpsc::SyncSender<Vec<u8>>,
 ) {
-    thread::spawn(move || {
+    let _ = thread::Builder::new().spawn(move || {
         let Ok(sock) = connect_udp_protected(dst, Duration::from_millis(500), shared.cfg.protect.as_ref()) else {
             return;
         };
         let domain = shared.cfg.dns_cache.lookup_ip(dst.ip());
         shared.cfg.logger.add("udp", &app, &domain, &dst.to_string(), "direct", "default");
         let Ok(rx_sock) = sock.try_clone() else { return };
-        let rx_thread = thread::spawn(move || {
-            let mut buf = vec![0u8; 2048];
+        let rx_stop = stop.clone();
+        let rx_shared = shared.clone();
+        let Ok(rx_thread) = thread::Builder::new().spawn(move || {
+            let mut buf = vec![0u8; 32 * 1024];
             let mut idle = 0u32;
-            while idle < 120 {
+            while idle < 120
+                && !rx_stop.load(Ordering::Acquire)
+                && rx_shared.running.load(Ordering::Acquire)
+            {
                 match rx_sock.recv(&mut buf) {
                     Ok(n) if n > 0 => {
                         idle = 0;
-                        if tx_in.send(buf[..n].to_vec()).is_err() {
+                        if matches!(
+                            tx_in.try_send(buf[..n].to_vec()),
+                            Err(mpsc::TrySendError::Disconnected(_))
+                        ) {
                             break;
                         }
                     }
-                    Err(e) if e.kind() == io::ErrorKind::WouldBlock || e.kind() == io::ErrorKind::TimedOut => {
+                    Err(e)
+                        if e.kind() == io::ErrorKind::WouldBlock
+                            || e.kind() == io::ErrorKind::TimedOut =>
+                    {
                         idle += 1;
                     }
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                     _ => break,
                 }
             }
-        });
+        }) else {
+            return;
+        };
         let mut seen = false;
         while let Ok(pkt) = rx_out.recv() {
+            if stop.load(Ordering::Acquire) || !shared.running.load(Ordering::Acquire) {
+                break;
+            }
             if !seen {
                 seen = true;
-                if is_voice_handshake(&pkt) {
+                if dpi_enabled && is_voice_handshake(&pkt) {
                     for _ in 0..DECOY_REPEATS {
                         let _ = sock.send(DECOY_QUIC);
                     }
@@ -941,8 +1415,59 @@ fn spawn_udp_upstream(
                 break;
             }
         }
+        stop.store(true, Ordering::Release);
         let _ = rx_thread.join();
     });
+}
+
+fn tls_sniff_target(buf: &[u8]) -> usize {
+    if buf.first() == Some(&0x16) {
+        if buf.len() < 5 {
+            return MAX_SNIFF_OTHER;
+        }
+        if buf[1] == 0x03 {
+            let rec_len = u16::from_be_bytes([buf[3], buf[4]]) as usize;
+            return (5 + rec_len).clamp(MAX_SNIFF_OTHER, MAX_TLS_SNIFF);
+        }
+    }
+    MAX_SNIFF_OTHER
+}
+
+fn extract_ipv6_answers(resp: &[u8]) -> Vec<Ipv6Addr> {
+    let mut out = Vec::new();
+    if resp.len() < 12 || rcode(resp) != 0 {
+        return out;
+    }
+    let qdcount = u16::from_be_bytes([resp[4], resp[5]]) as usize;
+    let ancount = u16::from_be_bytes([resp[6], resp[7]]) as usize;
+    let mut off = 12;
+    for _ in 0..qdcount {
+        let Ok((_, next)) = read_name(resp, off) else { return out };
+        if next.checked_add(4).is_none_or(|e| e > resp.len()) {
+            return out;
+        }
+        off = next + 4;
+    }
+    for _ in 0..ancount {
+        let Ok((_, next)) = read_name(resp, off) else { break };
+        if next.checked_add(10).is_none_or(|e| e > resp.len()) {
+            break;
+        }
+        let rtype = u16::from_be_bytes([resp[next], resp[next + 1]]);
+        let rdlen = u16::from_be_bytes([resp[next + 8], resp[next + 9]]) as usize;
+        let rdata_off = next + 10;
+        let Some(rdata_end) = rdata_off.checked_add(rdlen) else { break };
+        if rdata_end > resp.len() {
+            break;
+        }
+        if rtype == TYPE_AAAA && rdlen == 16 {
+            if let Ok(octets) = <[u8; 16]>::try_from(&resp[rdata_off..rdata_end]) {
+                out.push(Ipv6Addr::from(octets));
+            }
+        }
+        off = rdata_end;
+    }
+    out
 }
 
 fn to_smol_ip(ip: IpAddr) -> IpAddress {
@@ -963,6 +1488,13 @@ fn parse_l3_l4(pkt: &[u8]) -> Option<(u8, IpAddr, u16, IpAddr, u16)> {
     let ver = pkt.first()? >> 4;
     match ver {
         4 => {
+            if pkt.len() < 20 {
+                return None;
+            }
+            let frag_offset = u16::from_be_bytes([pkt[6], pkt[7]]) & 0x1FFF;
+            if frag_offset != 0 {
+                return None;
+            }
             let ip = Ipv4Packet::new_checked(pkt).ok()?;
             let proto = u8::from(ip.next_header());
             let src_ip = IpAddr::V4(Ipv4Addr::from(ip.src_addr()));
@@ -1036,6 +1568,7 @@ fn rewrite_ip_addr(pkt: &mut [u8], is_src: bool, new_ip: IpAddr) -> bool {
                 return false;
             }
             let proto = pkt[9];
+            let frag_flags_off = u16::from_be_bytes([pkt[6], pkt[7]]) & 0x3FFF;
             let oct = v4.octets();
             if is_src {
                 pkt[12..16].copy_from_slice(&oct);
@@ -1046,7 +1579,9 @@ fn rewrite_ip_addr(pkt: &mut [u8], is_src: bool, new_ip: IpAddr) -> bool {
             pkt[11] = 0;
             let hcs = internet_checksum(&pkt[..ihl]);
             pkt[10..12].copy_from_slice(&hcs.to_be_bytes());
-            recalc_l4_checksum_v4(pkt, ihl, proto);
+            if frag_flags_off == 0 {
+                recalc_l4_checksum_v4(pkt, ihl, proto);
+            }
             true
         }
         (6, IpAddr::V6(v6)) => {
@@ -1083,7 +1618,14 @@ fn internet_checksum(data: &[u8]) -> u16 {
 }
 
 fn recalc_l4_checksum_v4(pkt: &mut [u8], ihl: usize, proto: u8) {
-    let l4_len = pkt.len() - ihl;
+    if pkt.len() < 20 || ihl < 20 {
+        return;
+    }
+    let total_len = u16::from_be_bytes([pkt[2], pkt[3]]) as usize;
+    if total_len < ihl || total_len > pkt.len() {
+        return;
+    }
+    let l4_len = total_len - ihl;
     let csum_off = match proto {
         6 if l4_len >= 20 => ihl + 16,
         17 if l4_len >= 8 => ihl + 6,
@@ -1096,7 +1638,7 @@ fn recalc_l4_checksum_v4(pkt: &mut [u8], ihl: usize, proto: u8) {
     pseudo.push(0);
     pseudo.push(proto);
     pseudo.extend_from_slice(&(l4_len as u16).to_be_bytes());
-    pseudo.extend_from_slice(&pkt[ihl..]);
+    pseudo.extend_from_slice(&pkt[ihl..total_len]);
     let mut c = internet_checksum(&pseudo);
     if proto == 17 && c == 0 {
         c = 0xFFFF;
@@ -1105,7 +1647,17 @@ fn recalc_l4_checksum_v4(pkt: &mut [u8], ihl: usize, proto: u8) {
 }
 
 fn recalc_l4_checksum_v6(pkt: &mut [u8], proto: u8) {
-    let l4_len = pkt.len() - 40;
+    if pkt.len() < 40 {
+        return;
+    }
+    let payload_len = u16::from_be_bytes([pkt[4], pkt[5]]) as usize;
+    let Some(total_len) = 40usize.checked_add(payload_len) else {
+        return;
+    };
+    if total_len > pkt.len() {
+        return;
+    }
+    let l4_len = payload_len;
     let csum_off = match proto {
         6 if l4_len >= 20 => 40 + 16,
         17 if l4_len >= 8 => 40 + 6,
@@ -1117,7 +1669,7 @@ fn recalc_l4_checksum_v6(pkt: &mut [u8], proto: u8) {
     pseudo.extend_from_slice(&pkt[8..40]);
     pseudo.extend_from_slice(&(l4_len as u32).to_be_bytes());
     pseudo.extend_from_slice(&[0, 0, 0, proto]);
-    pseudo.extend_from_slice(&pkt[40..]);
+    pseudo.extend_from_slice(&pkt[40..total_len]);
     let mut c = internet_checksum(&pseudo);
     if proto == 17 && c == 0 {
         c = 0xFFFF;

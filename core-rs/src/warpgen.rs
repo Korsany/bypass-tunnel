@@ -45,19 +45,52 @@ fn dns_preset(key: &str) -> (&'static str, &'static str, &'static str) {
 }
 
 fn fill_random(buf: &mut [u8]) -> Result<(), String> {
-    let mut f = std::fs::File::open("/dev/urandom").map_err(|e| format!("open urandom: {e}"))?;
-    f.read_exact(buf).map_err(|e| format!("read urandom: {e}"))
+    let mut off = 0;
+    while off < buf.len() {
+        let n = unsafe {
+            libc::getrandom(
+                buf[off..].as_mut_ptr() as *mut libc::c_void,
+                buf.len() - off,
+                0,
+            )
+        };
+        if n > 0 {
+            off += n as usize;
+            continue;
+        }
+        if n < 0 {
+            let err = std::io::Error::last_os_error();
+            if err.kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            if err.raw_os_error() == Some(libc::ENOSYS) {
+                let mut f = std::fs::File::open("/dev/urandom")
+                    .map_err(|e| format!("open urandom: {e}"))?;
+                return f
+                    .read_exact(&mut buf[off..])
+                    .map_err(|e| format!("read urandom: {e}"));
+            }
+            return Err(format!("getrandom: {err}"));
+        }
+    }
+    Ok(())
 }
 
-fn rand_range(lo: u32, hi: u32) -> u32 {
+fn rand_range(lo: u32, hi: u32) -> Result<u32, String> {
     if hi <= lo {
-        return lo;
+        return Ok(lo);
     }
+    let span = (hi - lo) as u64 + 1;
+    let total = u32::MAX as u64 + 1;
+    let limit = total - (total % span);
     let mut b = [0u8; 4];
-    if fill_random(&mut b).is_err() {
-        return lo;
+    loop {
+        fill_random(&mut b)?;
+        let v = u32::from_ne_bytes(b) as u64;
+        if v < limit {
+            return Ok(lo + (v % span) as u32);
+        }
     }
-    lo + (u32::from_ne_bytes(b) % (hi - lo + 1))
 }
 
 fn iso8601_utc_now() -> String {
@@ -166,9 +199,12 @@ pub fn generate(opts: &Options) -> Result<(String, String), String> {
     let v6 = reg.config.interface.addresses.v6.trim();
 
     let (dns_key, dns_v4, dns_v6) = dns_preset(&opts.dns_preset.trim().to_ascii_lowercase());
-    let profile_type = {
-        let s = opts.profile_type.trim().to_ascii_lowercase();
-        if s.is_empty() { "awg2".to_string() } else { s }
+    let profile_type = match opts.profile_type.trim().to_ascii_lowercase().as_str() {
+        "awg2" => "awg2",
+        "awg3" => "awg3",
+        "awg31" => "awg31",
+        "wg" => "wg",
+        _ => "awg2",
     };
 
     let (addr, dns, allowed_ips) = if opts.include_ipv6 {
@@ -179,7 +215,7 @@ pub fn generate(opts: &Options) -> Result<(String, String), String> {
         (v4.to_string(), dns_v4.to_string(), "0.0.0.0/0")
     };
 
-    let endpoint = WARP_ENDPOINTS[rand_range(0, (WARP_ENDPOINTS.len() - 1) as u32) as usize];
+    let endpoint = WARP_ENDPOINTS[rand_range(0, (WARP_ENDPOINTS.len() - 1) as u32)? as usize];
     let mut out = format!(
         "[Interface]\nPrivateKey = {priv_b64}\nAddress = {addr}\nDNS = {dns}\nMTU = 1280\n"
     );
@@ -192,11 +228,11 @@ pub fn generate(opts: &Options) -> Result<(String, String), String> {
     if profile_type == "awg3" || profile_type == "awg31" {
         out.push_str(&format!(
             "ContentPaddingAddition = {}\nRekeyAfterTime = {}\nRekeyTimeout = 8\nRejectAfterTime = {}\nKeepaliveTimeout = {}\nMaxHandshakeAttempts = {}\n",
-            rand_range(36, 84),
-            rand_range(120, 140),
-            rand_range(172, 185),
-            rand_range(10, 18),
-            rand_range(20, 26),
+            rand_range(36, 84)?,
+            rand_range(120, 140)?,
+            rand_range(172, 185)?,
+            rand_range(10, 18)?,
+            rand_range(20, 26)?,
         ));
     }
     if profile_type == "awg31" {

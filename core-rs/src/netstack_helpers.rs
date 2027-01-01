@@ -102,9 +102,11 @@ fn sniff_http(data: &[u8]) -> Option<String> {
     let header_end = data.windows(4).position(|w| w == b"\r\n\r\n").unwrap_or(data.len());
     let text = String::from_utf8_lossy(&data[..header_end]);
     for line in text.split("\r\n").skip(1) {
-        if line.len() > 5 && line[..5].eq_ignore_ascii_case("host:") {
+        if line.len() > 5 && line.as_bytes()[..5].eq_ignore_ascii_case(b"host:") {
             let mut host = line[5..].trim();
-            if let Some((h, _)) = host.split_once(':') {
+            if let Some(rest) = host.strip_prefix('[') {
+                host = rest.split_once(']').map(|(h, _)| h).unwrap_or(rest);
+            } else if let Some((h, _)) = host.split_once(':') {
                 host = h;
             }
             let s = host.trim().to_ascii_lowercase();
@@ -137,8 +139,10 @@ impl ReverseDnsCache {
             return None;
         }
         let (name, next) = read_name(pkt, 12).ok()?;
-        let qt = pkt.get(next..next + 2)?;
-        let qtype = u16::from_be_bytes([qt[0], qt[1]]);
+        if next.checked_add(4).is_none_or(|e| e > pkt.len()) {
+            return None;
+        }
+        let qtype = u16::from_be_bytes([pkt[next], pkt[next + 1]]);
         Some((name.trim_end_matches('.').to_ascii_lowercase(), qtype))
     }
 
@@ -164,8 +168,20 @@ impl ReverseDnsCache {
         let ttl = ttl.clamp(Duration::from_secs(15), Duration::from_secs(120));
         let now = Instant::now();
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if inner.resp_cache.len() > 1024 {
+        if inner.resp_cache.len() >= 1024 && !inner.resp_cache.contains_key(&key) {
             inner.resp_cache.retain(|_, (_, exp)| *exp > now);
+            while inner.resp_cache.len() >= 1024 {
+                if let Some(evict) = inner
+                    .resp_cache
+                    .iter()
+                    .min_by_key(|(_, (_, exp))| *exp)
+                    .map(|(k, _)| k.clone())
+                {
+                    inner.resp_cache.remove(&evict);
+                } else {
+                    break;
+                }
+            }
         }
         inner.resp_cache.insert(key, (resp.to_vec(), now + ttl));
     }
@@ -175,11 +191,23 @@ impl ReverseDnsCache {
         if d.is_empty() {
             return;
         }
-        let ttl = ttl.clamp(Duration::from_secs(60), Duration::from_secs(3600));
+        let ttl = ttl.clamp(Duration::from_secs(60), Duration::from_secs(600));
         let now = Instant::now();
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if inner.entries.len() > 4096 {
+        if inner.entries.len() >= 4096 && !inner.entries.contains_key(&ip) {
             inner.entries.retain(|_, (_, exp)| *exp > now);
+            while inner.entries.len() >= 4096 {
+                if let Some(evict) = inner
+                    .entries
+                    .iter()
+                    .min_by_key(|(_, (_, exp))| *exp)
+                    .map(|(k, _)| *k)
+                {
+                    inner.entries.remove(&evict);
+                } else {
+                    break;
+                }
+            }
         }
         inner.entries.insert(ip, (d, now + ttl));
     }
@@ -201,7 +229,24 @@ impl ReverseDnsCache {
             return;
         }
         let ttl = if ttl.is_zero() { Duration::from_secs(60) } else { ttl };
-        self.inner.lock().unwrap_or_else(|e| e.into_inner()).ai_failed.insert(d, Instant::now() + ttl);
+        let now = Instant::now();
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if inner.ai_failed.len() >= 256 {
+            inner.ai_failed.retain(|_, exp| *exp > now);
+            while inner.ai_failed.len() >= 1024 && !inner.ai_failed.contains_key(&d) {
+                if let Some(evict) = inner
+                    .ai_failed
+                    .iter()
+                    .min_by_key(|(_, exp)| *exp)
+                    .map(|(k, _)| k.clone())
+                {
+                    inner.ai_failed.remove(&evict);
+                } else {
+                    break;
+                }
+            }
+        }
+        inner.ai_failed.insert(d, now + ttl);
     }
 
     pub fn clear_ai_failed(&self, domain: &str) {
@@ -226,7 +271,29 @@ impl ReverseDnsCache {
             return;
         }
         let ttl = if ttl.is_zero() { Duration::from_secs(60) } else { ttl };
-        self.inner.lock().unwrap_or_else(|e| e.into_inner()).supercell_failed.insert(d, Instant::now() + ttl);
+        let now = Instant::now();
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if inner.supercell_failed.len() >= 256 {
+            inner.supercell_failed.retain(|_, exp| *exp > now);
+            while inner.supercell_failed.len() >= 1024 && !inner.supercell_failed.contains_key(&d) {
+                if let Some(evict) = inner
+                    .supercell_failed
+                    .iter()
+                    .min_by_key(|(_, exp)| *exp)
+                    .map(|(k, _)| k.clone())
+                {
+                    inner.supercell_failed.remove(&evict);
+                } else {
+                    break;
+                }
+            }
+        }
+        inner.supercell_failed.insert(d, now + ttl);
+    }
+
+    pub fn clear_supercell_failed(&self, domain: &str) {
+        let d = domain.trim().trim_end_matches('.').to_ascii_lowercase();
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).supercell_failed.remove(&d);
     }
 
     pub fn is_supercell_failed(&self, domain: &str) -> bool {

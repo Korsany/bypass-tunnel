@@ -3,7 +3,7 @@
 
 use crate::doh::{
     build_a_query, cname_only_miss, empty_answer, extract_first_ipv4, extract_ipv4_answers,
-    min_ttl, parse_question, rcode, servfail, CacheKey, DnsCache, TYPE_A, TYPE_AAAA,
+    parse_question, rcode, servfail, CacheKey, DnsCache, TYPE_A, TYPE_AAAA,
 };
 use crate::http::{parse_url, request};
 use crate::net::{connect_udp_protected, ProtectFn};
@@ -11,10 +11,59 @@ use serde::Serialize;
 use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+
+const MAX_DNS_WORKERS: usize = 32;
+const MAX_PROBE_CONCURRENCY: usize = 4;
+
+struct WorkerSlot {
+    counter: Arc<AtomicUsize>,
+}
+
+impl WorkerSlot {
+    fn try_acquire(counter: &Arc<AtomicUsize>, max: usize) -> Option<Self> {
+        let mut cur = counter.load(Ordering::Relaxed);
+        loop {
+            if cur >= max {
+                return None;
+            }
+            match counter.compare_exchange_weak(cur, cur + 1, Ordering::AcqRel, Ordering::Relaxed) {
+                Ok(_) => {
+                    return Some(Self {
+                        counter: Arc::clone(counter),
+                    });
+                }
+                Err(actual) => cur = actual,
+            }
+        }
+    }
+}
+
+impl Drop for WorkerSlot {
+    fn drop(&mut self) {
+        self.counter.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn random_txid() -> u16 {
+    let mut b = [0u8; 2];
+    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+        if f.read_exact(&mut b).is_ok() {
+            return u16::from_ne_bytes(b);
+        }
+    }
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let c = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let t = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let mixed = t.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ c.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    (mixed ^ (mixed >> 32)) as u16
+}
 
 pub const DEFAULT_ENDPOINTS: &[&str] = &[
     "https://1.1.1.1/dns-query",
@@ -119,19 +168,14 @@ struct Endpoint {
 }
 
 impl Endpoint {
-    fn penalty(&self, now: Instant) -> f64 {
+    fn penalty_and_blocked(&self, now: Instant) -> (f64, bool) {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(until) = st.blocked_until {
             if now < until {
-                return 1e9 + (until - now).as_secs_f64();
+                return (1e9 + (until - now).as_secs_f64(), true);
             }
         }
-        (st.failures as f64) * 100.0 + st.latency.as_secs_f64()
-    }
-
-    fn is_blocked(&self, now: Instant) -> bool {
-        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        st.blocked_until.is_some_and(|until| now < until)
+        ((st.failures as f64) * 100.0 + st.latency.as_secs_f64(), false)
     }
 
     fn record_success(&self, latency: Duration) {
@@ -144,7 +188,7 @@ impl Endpoint {
     fn record_failure(&self) {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.failures = st.failures.saturating_add(1);
-        let shift = st.failures.min(6);
+        let shift = st.failures.saturating_sub(1).min(6);
         let backoff = Duration::from_secs((5u64 << shift).min(300));
         st.blocked_until = Some(Instant::now() + backoff);
     }
@@ -180,15 +224,22 @@ impl Endpoint {
             self.record_failure();
             return Err("short DoH reply".into());
         }
+        let rc = rcode(&resp.body);
+        if rc == 2 || rc == 5 {
+            self.record_failure();
+            return Err(format!("DNS rcode {rc} from {}", self.raw_url));
+        }
         self.record_success(started.elapsed());
         Ok(resp.body)
     }
 }
 
 struct ServerState {
+    lifecycle: Mutex<()>,
     running: AtomicBool,
     listen: Mutex<String>,
     threads: Mutex<Vec<JoinHandle<()>>>,
+    active_workers: Arc<AtomicUsize>,
 }
 
 pub struct Resolver {
@@ -216,6 +267,9 @@ impl Resolver {
         }
         if cfg.max_ttl.is_zero() {
             cfg.max_ttl = Duration::from_secs(600);
+        }
+        if cfg.min_ttl > cfg.max_ttl {
+            std::mem::swap(&mut cfg.min_ttl, &mut cfg.max_ttl);
         }
         if cfg.cache_size == 0 {
             cfg.cache_size = 8192;
@@ -252,9 +306,11 @@ impl Resolver {
             endpoints: eps,
             cfg,
             server: ServerState {
+                lifecycle: Mutex::new(()),
                 running: AtomicBool::new(false),
                 listen: Mutex::new(String::new()),
                 threads: Mutex::new(Vec::new()),
+                active_workers: Arc::new(AtomicUsize::new(0)),
             },
         }))
     }
@@ -296,16 +352,34 @@ impl Resolver {
         }
 
         let now = Instant::now();
-        let mut ordered = self.endpoints.clone();
-        ordered.sort_by(|a, b| a.penalty(now).total_cmp(&b.penalty(now)));
+        let mut ordered: Vec<(Arc<Endpoint>, f64, bool)> = self
+            .endpoints
+            .iter()
+            .map(|ep| {
+                let (pen, blocked) = ep.penalty_and_blocked(now);
+                (Arc::clone(ep), pen, blocked)
+            })
+            .collect();
+        ordered.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let all_blocked = !ordered.is_empty() && ordered.iter().all(|(_, _, blocked)| *blocked);
+        let mut tried_half_open = false;
 
         let mut incomplete: Option<Vec<u8>> = None;
-        for ep in ordered {
-            if ep.is_blocked(now) {
-                continue;
+        for (ep, _, blocked) in ordered {
+            if blocked {
+                if all_blocked && !tried_half_open {
+                    tried_half_open = true;
+                } else {
+                    continue;
+                }
             }
             let Ok(resp) = ep.query(query) else { continue };
-            if resp[0] != query[0] || resp[1] != query[1] {
+            if resp.len() < 12 || resp[0] != query[0] || resp[1] != query[1] {
+                continue;
+            }
+            let is_qr = (resp[2] & 0x80) != 0;
+            let is_tc = (resp[2] & 0x02) != 0;
+            if !is_qr {
                 continue;
             }
             let rc = rcode(&resp);
@@ -321,24 +395,45 @@ impl Resolver {
                 }
             }
             if let Some(k) = key {
-                let raw_ttl = min_ttl(&resp);
-                let ttl_s = if raw_ttl == 0 { 60 } else { raw_ttl as u64 };
-                let ttl = Duration::from_secs(ttl_s).clamp(self.cfg.min_ttl, self.cfg.max_ttl);
-                self.cache.put(k, &resp, ttl);
+                if is_qr && !is_tc {
+                    let raw_ttl = crate::doh::min_ttl_opt(&resp);
+                    if raw_ttl != Some(0) {
+                        let ttl = if rc == 3 || rc == 1 || rc == 4 {
+                            let neg_cap = self.cfg.max_ttl.min(Duration::from_secs(30));
+                            let neg_min = self.cfg.min_ttl.min(neg_cap);
+                            let ttl_s = raw_ttl.unwrap_or(15) as u64;
+                            Duration::from_secs(ttl_s).max(neg_min).min(neg_cap)
+                        } else {
+                            let ttl_s = raw_ttl.unwrap_or(60) as u64;
+                            Duration::from_secs(ttl_s)
+                                .max(self.cfg.min_ttl)
+                                .min(self.cfg.max_ttl)
+                        };
+                        self.cache.put(k, &resp, ttl);
+                    }
+                }
             }
             return Ok(resp);
         }
 
         if let Some(inc) = incomplete {
             if let Some(k) = key {
-                self.cache.put(k, &inc, self.cfg.min_ttl);
+                let is_qr = (inc[2] & 0x80) != 0;
+                let is_tc = (inc[2] & 0x02) != 0;
+                if is_qr && !is_tc {
+                    self.cache.put(k, &inc, self.cfg.min_ttl);
+                }
             }
             return Ok(inc);
         }
 
         for server in &self.cfg.fallbacks {
             if let Ok(resp) = self.plain_udp_query(server, query) {
-                if resp.len() >= 12 && resp[0] == query[0] && resp[1] == query[1] {
+                if resp.len() >= 12
+                    && resp[0] == query[0]
+                    && resp[1] == query[1]
+                    && (resp[2] & 0x80) != 0
+                {
                     return Ok(resp);
                 }
             }
@@ -346,20 +441,40 @@ impl Resolver {
         Err("all DoH and fallback upstreams failed".into())
     }
 
-    pub fn lookup_ipv4(&self, host: &str) -> Result<String, String> {
+    fn lookup_ipv4s(&self, host: &str) -> Result<Vec<String>, String> {
         if let Ok(ip) = host.parse::<IpAddr>() {
-            return Ok(ip.to_string());
+            return Ok(vec![ip.to_string()]);
         }
-        let resp = self.resolve(&build_a_query(0x1234, host))?;
-        extract_first_ipv4(&resp)
+        let query = build_a_query(random_txid(), host);
+        if query.is_empty() {
+            return Err(format!("invalid domain name: {host}"));
+        }
+        let resp = self.resolve(&query)?;
+        let ips: Vec<String> = extract_ipv4_answers(&resp)
+            .into_iter()
             .map(|ip| ip.to_string())
+            .collect();
+        if ips.is_empty() {
+            return Err(format!("no A record for {host}"));
+        }
+        Ok(ips)
+    }
+
+    pub fn lookup_ipv4(&self, host: &str) -> Result<String, String> {
+        self.lookup_ipv4s(host)?
+            .into_iter()
+            .next()
             .ok_or_else(|| format!("no A record for {host}"))
     }
 
     fn plain_udp_query(&self, server: &str, query: &[u8]) -> Result<Vec<u8>, String> {
-        let addr: SocketAddr = format!("{server}:53")
-            .parse()
-            .map_err(|e| format!("bad fallback DNS {server}: {e}"))?;
+        let addr: SocketAddr = if let Ok(ip) = server.parse::<IpAddr>() {
+            SocketAddr::new(ip, 53)
+        } else {
+            server
+                .parse::<SocketAddr>()
+                .map_err(|e| format!("bad fallback DNS {server}: {e}"))?
+        };
         let sock = connect_udp_protected(addr, Duration::from_secs(2), self.cfg.protect.as_ref())
             .map_err(|e| e.to_string())?;
         sock.send(query).map_err(|e| e.to_string())?;
@@ -369,6 +484,7 @@ impl Resolver {
     }
 
     pub fn start_server(self: &Arc<Self>, listen_addr: &str) -> Result<String, String> {
+        let _guard = self.server.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
         let addr = if listen_addr.is_empty() {
             "127.0.0.1:5335"
         } else {
@@ -382,6 +498,7 @@ impl Resolver {
         let actual = udp.local_addr().map_err(|e| e.to_string())?;
         udp.set_read_timeout(Some(Duration::from_millis(250)))
             .map_err(|e| e.to_string())?;
+        let udp = Arc::new(udp);
         let tcp = TcpListener::bind(actual).map_err(|e| format!("bind tcp {actual}: {e}"))?;
         tcp.set_nonblocking(true).map_err(|e| e.to_string())?;
 
@@ -395,13 +512,16 @@ impl Resolver {
             while me_udp.server.running.load(Ordering::Acquire) {
                 match udp.recv_from(&mut buf) {
                     Ok((n, src)) => {
+                        let Some(slot) =
+                            WorkerSlot::try_acquire(&me_udp.server.active_workers, MAX_DNS_WORKERS)
+                        else {
+                            continue;
+                        };
                         let q = buf[..n].to_vec();
                         let r = me_udp.clone();
-                        let sock = match udp.try_clone() {
-                            Ok(s) => s,
-                            Err(_) => continue,
-                        };
+                        let sock = Arc::clone(&udp);
                         thread::spawn(move || {
+                            let _slot = slot;
                             let resp = r
                                 .resolve(&q)
                                 .ok()
@@ -414,7 +534,8 @@ impl Resolver {
                     }
                     Err(e)
                         if e.kind() == std::io::ErrorKind::WouldBlock
-                            || e.kind() == std::io::ErrorKind::TimedOut =>
+                            || e.kind() == std::io::ErrorKind::TimedOut
+                            || e.kind() == std::io::ErrorKind::Interrupted =>
                     {
                         continue;
                     }
@@ -428,8 +549,20 @@ impl Resolver {
             while me_tcp.server.running.load(Ordering::Acquire) {
                 match tcp.accept() {
                     Ok((stream, _)) => {
+                        let Some(slot) =
+                            WorkerSlot::try_acquire(&me_tcp.server.active_workers, MAX_DNS_WORKERS)
+                        else {
+                            drop(stream);
+                            continue;
+                        };
                         let r = me_tcp.clone();
-                        thread::spawn(move || handle_tcp_dns(&r, stream));
+                        thread::spawn(move || {
+                            let _slot = slot;
+                            handle_tcp_dns(&r, stream);
+                        });
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {
+                        continue;
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                         thread::sleep(Duration::from_millis(50));
@@ -446,6 +579,7 @@ impl Resolver {
     }
 
     pub fn stop(&self) {
+        let _guard = self.server.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
         if !self.server.running.swap(false, Ordering::AcqRel) {
             return;
         }
@@ -482,15 +616,22 @@ fn handle_tcp_dns(resolver: &Resolver, mut stream: TcpStream) {
     if stream.read_exact(&mut query).is_err() {
         return;
     }
-    let resp = resolver
+    let mut resp = resolver
         .resolve(&query)
         .ok()
         .filter(|b| !b.is_empty())
         .or_else(|| servfail(&query));
+    if let Some(ref bytes) = resp {
+        if bytes.len() > u16::MAX as usize {
+            resp = servfail(&query);
+        }
+    }
     if let Some(bytes) = resp {
-        let len_out = (bytes.len() as u16).to_be_bytes();
-        let _ = stream.write_all(&len_out);
-        let _ = stream.write_all(&bytes);
+        if let Ok(len) = u16::try_from(bytes.len()) {
+            let len_out = len.to_be_bytes();
+            let _ = stream.write_all(&len_out);
+            let _ = stream.write_all(&bytes);
+        }
     }
 }
 
@@ -519,7 +660,7 @@ fn check_region_block(host: &str, ip: &str, protect: Option<&ProtectFn>) -> Resu
         &headers,
         &[],
         Duration::from_secs(5),
-        8192,
+        64 * 1024,
         protect,
     )?;
     let body = String::from_utf8_lossy(&resp.body);
@@ -531,14 +672,14 @@ fn same_ip_set(a: &[String], b: &[String]) -> bool {
         return false;
     }
     let set: HashSet<&str> = b.iter().map(String::as_str).collect();
-    a.iter().all(|ip| set.contains(ip.as_str()))
+    a.iter().any(|ip| set.contains(ip.as_str()))
 }
 
 pub struct AiSwitcher {
     providers: &'static [AiDnsProvider],
     resolvers: Vec<Option<Arc<Resolver>>>,
     ref_resolver: Option<Arc<Resolver>>,
-    active_idx: Mutex<usize>,
+    active_idx: Mutex<(usize, u64)>,
     protect: Option<ProtectFn>,
 }
 
@@ -546,6 +687,7 @@ impl AiSwitcher {
     pub fn new(protect: Option<ProtectFn>) -> Self {
         let ref_resolver = Resolver::new(ResolverConfig {
             endpoints: vec!["https://1.1.1.1/dns-query".into()],
+            timeout: Duration::from_millis(1200),
             no_fallback: true,
             protect: protect.clone(),
             ..Default::default()
@@ -567,13 +709,13 @@ impl AiSwitcher {
             providers: DEFAULT_AI_PROVIDERS,
             resolvers,
             ref_resolver,
-            active_idx: Mutex::new(0),
+            active_idx: Mutex::new((0, 0)),
             protect,
         }
     }
 
     pub fn active_provider_id(&self) -> &'static str {
-        let idx = *self.active_idx.lock().unwrap_or_else(|e| e.into_inner());
+        let idx = self.active_idx.lock().unwrap_or_else(|e| e.into_inner()).0;
         self.providers.get(idx).map(|p| p.id).unwrap_or("")
     }
 
@@ -581,11 +723,13 @@ impl AiSwitcher {
         let id = id.trim();
         let mut active = self.active_idx.lock().unwrap_or_else(|e| e.into_inner());
         if id.is_empty() {
-            *active = 0;
+            active.0 = 0;
+            active.1 = active.1.wrapping_add(1);
             return;
         }
         if let Some((i, _)) = self.providers.iter().enumerate().find(|(_, p)| p.id == id) {
-            *active = i;
+            active.0 = i;
+            active.1 = active.1.wrapping_add(1);
         }
     }
 
@@ -605,19 +749,21 @@ impl AiSwitcher {
         if host.is_empty() {
             return Vec::new();
         }
-        r.lookup_ipv4(host).map(|ip| vec![ip]).unwrap_or_default()
+        r.lookup_ipv4s(host).unwrap_or_default()
     }
 
     pub fn resolve(&self, query: &[u8]) -> Result<Vec<u8>, String> {
-        let start = *self.active_idx.lock().unwrap_or_else(|e| e.into_inner());
+        let (start, start_gen) = *self.active_idx.lock().unwrap_or_else(|e| e.into_inner());
         let n = self.providers.len();
         let q = parse_question(query).ok();
+        let is_a = q.as_ref().is_some_and(|q| q.qtype == TYPE_A);
         let ref_ips = match q.as_ref() {
             Some(q) if q.qtype == TYPE_A => self.reference_ipv4s(&q.name),
             _ => Vec::new(),
         };
 
         let mut passthrough: Option<(usize, Vec<u8>)> = None;
+        let mut fallback_resp: Option<Vec<u8>> = None;
         let mut last_err = String::from("all AI DNS providers failed");
 
         for offset in 0..n {
@@ -627,12 +773,28 @@ impl AiSwitcher {
             };
             match r.resolve(query) {
                 Ok(resp) if resp.len() >= 12 => {
-                    if !ref_ips.is_empty() {
+                    if (resp[2] & 0x80) == 0 {
+                        continue;
+                    }
+                    let rc = rcode(&resp);
+                    if rc != 0 {
+                        if rc != 2 && rc != 5 && fallback_resp.is_none() {
+                            fallback_resp = Some(resp);
+                        }
+                        continue;
+                    }
+                    if is_a {
                         let got: Vec<String> = extract_ipv4_answers(&resp)
                             .into_iter()
                             .map(|ip| ip.to_string())
                             .collect();
-                        if same_ip_set(&got, &ref_ips) {
+                        if got.is_empty() {
+                            if fallback_resp.is_none() {
+                                fallback_resp = Some(resp);
+                            }
+                            continue;
+                        }
+                        if !ref_ips.is_empty() && same_ip_set(&got, &ref_ips) {
                             if passthrough.is_none() {
                                 passthrough = Some((idx, resp));
                             }
@@ -640,7 +802,10 @@ impl AiSwitcher {
                         }
                     }
                     if offset != 0 {
-                        *self.active_idx.lock().unwrap_or_else(|e| e.into_inner()) = idx;
+                        let mut active = self.active_idx.lock().unwrap_or_else(|e| e.into_inner());
+                        if active.1 == start_gen {
+                            active.0 = idx;
+                        }
                     }
                     return Ok(resp);
                 }
@@ -650,8 +815,14 @@ impl AiSwitcher {
         }
         if let Some((idx, resp)) = passthrough {
             if idx != start {
-                *self.active_idx.lock().unwrap_or_else(|e| e.into_inner()) = idx;
+                let mut active = self.active_idx.lock().unwrap_or_else(|e| e.into_inner());
+                if active.1 == start_gen {
+                    active.0 = idx;
+                }
             }
+            return Ok(resp);
+        }
+        if let Some(resp) = fallback_resp {
             return Ok(resp);
         }
         Err(last_err)
@@ -691,6 +862,7 @@ impl AiSwitcher {
             results: Vec<Res>,
         }
 
+        let start_gen = self.active_idx.lock().unwrap_or_else(|e| e.into_inner()).1;
         let ref_ips = self.reference_ipv4s(domain);
         let mut results = Vec::with_capacity(self.providers.len());
         let mut selected: Option<(usize, &'static str)> = None;
@@ -712,8 +884,8 @@ impl AiSwitcher {
                 continue;
             };
             let t0 = Instant::now();
-            let ip = match r.lookup_ipv4(domain) {
-                Ok(ip) => ip,
+            let ips = match r.lookup_ipv4s(domain) {
+                Ok(ips) => ips,
                 Err(e) => {
                     res.latency_ms = t0.elapsed().as_millis() as u64;
                     res.error = e;
@@ -722,9 +894,14 @@ impl AiSwitcher {
                 }
             };
             res.latency_ms = t0.elapsed().as_millis() as u64;
-            res.substituted = ref_ips.is_empty() || !same_ip_set(&[ip.clone()], &ref_ips);
+            res.substituted = !ref_ips.is_empty() && !same_ip_set(&ips, &ref_ips);
+            let Some(ip) = ips.first() else {
+                res.error = "no A record".into();
+                results.push(res);
+                continue;
+            };
 
-            match check_region_block(domain, &ip, self.protect.as_ref()) {
+            match check_region_block(domain, ip, self.protect.as_ref()) {
                 Ok(true) => {
                     res.region_blocked = true;
                     res.error = "region blocked".into();
@@ -749,8 +926,16 @@ impl AiSwitcher {
 
         let chosen = selected.or(fallback);
         let active_str = if let Some((idx, id)) = chosen {
-            *self.active_idx.lock().unwrap_or_else(|e| e.into_inner()) = idx;
-            id.to_string()
+            let mut active = self.active_idx.lock().unwrap_or_else(|e| e.into_inner());
+            if active.1 == start_gen {
+                active.0 = idx;
+                id.to_string()
+            } else {
+                self.providers
+                    .get(active.0)
+                    .map(|p| p.id.to_string())
+                    .unwrap_or_default()
+            }
         } else {
             String::new()
         };
@@ -786,11 +971,24 @@ impl AiSwitcher {
             results: Vec<HostRes>,
         }
 
-        let results: Vec<HostRes> = thread::scope(|scope| {
-            let handles: Vec<_> = targets
-                .iter()
-                .map(|host| {
-                    scope.spawn(move || {
+        let results: Vec<HostRes> = if targets.is_empty() {
+            Vec::new()
+        } else {
+            let worker_count = targets.len().min(MAX_PROBE_CONCURRENCY).max(1);
+            let next_idx = AtomicUsize::new(0);
+            let slots: Vec<Mutex<Option<HostRes>>> =
+                (0..targets.len()).map(|_| Mutex::new(None)).collect();
+            thread::scope(|scope| {
+                for _ in 0..worker_count {
+                    let targets = &targets;
+                    let next_idx = &next_idx;
+                    let slots = &slots;
+                    scope.spawn(move || loop {
+                        let idx = next_idx.fetch_add(1, Ordering::Relaxed);
+                        if idx >= targets.len() {
+                            break;
+                        }
+                        let host = &targets[idx];
                         let t0 = Instant::now();
                         let ref_ips = self.reference_ipv4s(host);
                         let mut res = HostRes {
@@ -811,16 +1009,17 @@ impl AiSwitcher {
 
                         for (i, p) in self.providers.iter().enumerate() {
                             let Some(ref r) = self.resolvers[i] else { continue };
-                            match r.lookup_ipv4(host) {
-                                Ok(ip) if !ip.is_empty() => {
-                                    if !ref_ips.is_empty() && same_ip_set(&[ip.clone()], &ref_ips) {
+                            match r.lookup_ipv4s(host) {
+                                Ok(ips) if !ips.is_empty() => {
+                                    let first_ip = ips[0].clone();
+                                    if !ref_ips.is_empty() && same_ip_set(&ips, &ref_ips) {
                                         if passthrough.is_none() {
-                                            passthrough = Some((p.id, ip));
+                                            passthrough = Some((p.id, first_ip));
                                         }
                                         continue;
                                     }
                                     res.substituted = !ref_ips.is_empty();
-                                    picked = Some((p.id, ip));
+                                    picked = Some((p.id, first_ip));
                                     break;
                                 }
                                 Ok(_) => {}
@@ -831,8 +1030,13 @@ impl AiSwitcher {
                         let chosen = picked.or(passthrough);
                         res.latency_ms = t0.elapsed().as_millis() as u64;
                         let Some((prov, ip)) = chosen else {
-                            res.error = if last_err.is_empty() { "no DNS answer".into() } else { last_err };
-                            return res;
+                            res.error = if last_err.is_empty() {
+                                "no DNS answer".into()
+                            } else {
+                                last_err
+                            };
+                            *slots[idx].lock().unwrap_or_else(|e| e.into_inner()) = Some(res);
+                            continue;
                         };
                         res.provider = prov.to_string();
                         res.ip = ip.clone();
@@ -845,12 +1049,15 @@ impl AiSwitcher {
                             Ok(false) => res.ok = true,
                         }
                         res.latency_ms = t0.elapsed().as_millis() as u64;
-                        res
-                    })
-                })
-                .collect();
-            handles.into_iter().filter_map(|h| h.join().ok()).collect()
-        });
+                        *slots[idx].lock().unwrap_or_else(|e| e.into_inner()) = Some(res);
+                    });
+                }
+            });
+            slots
+                .into_iter()
+                .filter_map(|m| m.into_inner().unwrap_or_else(|e| e.into_inner()))
+                .collect()
+        };
 
         serde_json::to_string(&Payload { results }).unwrap_or_else(|_| "{}".into())
     }
@@ -881,7 +1088,13 @@ where
             }
         };
         match exchange_udp(addr, query) {
-            Ok(resp) if resp.len() >= 12 && resp[0] == query[0] && resp[1] == query[1] => {
+            Ok(resp)
+                if resp.len() >= 12
+                    && resp[0] == query[0]
+                    && resp[1] == query[1]
+                    && (resp[2] & 0x80) != 0
+                    && (resp[2] & 0x02) == 0 =>
+            {
                 let first = extract_first_ipv4(&resp).map(|ip| ip.to_string()).unwrap_or_default();
                 let rc = rcode(&resp);
                 note(&domain, server, &format!("type={qtype} rcode={rc} ip={first}"));

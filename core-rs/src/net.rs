@@ -5,9 +5,15 @@ use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::os::fd::FromRawFd;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub type ProtectFn = Arc<dyn Fn(i32) -> bool + Send + Sync>;
+
+pub fn clear_timeouts(stream: &TcpStream) -> io::Result<()> {
+    stream.set_read_timeout(None)?;
+    stream.set_write_timeout(None)?;
+    Ok(())
+}
 
 fn to_sockaddr(addr: SocketAddr) -> (libc::sockaddr_storage, libc::socklen_t, i32) {
     let mut storage: libc::sockaddr_storage = unsafe { std::mem::zeroed() };
@@ -75,8 +81,11 @@ pub fn connect_tcp_protected(
 
     // Non-blocking connect so timeout is strictly respected.
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFL, 0) };
-    if flags >= 0 {
-        unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) };
+    if flags < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+        return Err(io::Error::last_os_error());
     }
 
     let rc = unsafe {
@@ -88,21 +97,44 @@ pub fn connect_tcp_protected(
     };
     if rc != 0 {
         let err = io::Error::last_os_error();
-        if err.raw_os_error() != Some(libc::EINPROGRESS) {
+        if err.raw_os_error() != Some(libc::EINPROGRESS)
+            && err.raw_os_error() != Some(libc::EINTR)
+        {
             return Err(err);
         }
-        let mut pfd = libc::pollfd {
-            fd,
-            events: libc::POLLOUT,
-            revents: 0,
+        let deadline = if timeout.is_zero() {
+            None
+        } else {
+            Instant::now().checked_add(timeout)
         };
-        let timeout_ms = timeout.as_millis().min(i32::MAX as u128) as i32;
-        let pr = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
-        if pr == 0 {
-            return Err(io::Error::new(io::ErrorKind::TimedOut, "tcp connect timeout"));
-        }
-        if pr < 0 {
-            return Err(io::Error::last_os_error());
+        loop {
+            let timeout_ms = match deadline {
+                Some(dl) => {
+                    let rem = dl.saturating_duration_since(Instant::now());
+                    if rem.is_zero() {
+                        return Err(io::Error::new(io::ErrorKind::TimedOut, "tcp connect timeout"));
+                    }
+                    rem.as_millis().clamp(1, i32::MAX as u128) as i32
+                }
+                None => -1,
+            };
+            let mut pfd = libc::pollfd {
+                fd,
+                events: libc::POLLOUT,
+                revents: 0,
+            };
+            let pr = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
+            if pr == 0 {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "tcp connect timeout"));
+            }
+            if pr < 0 {
+                let pe = io::Error::last_os_error();
+                if pe.raw_os_error() == Some(libc::EINTR) {
+                    continue;
+                }
+                return Err(pe);
+            }
+            break;
         }
         let mut so_err: libc::c_int = 0;
         let mut optlen = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
@@ -124,8 +156,8 @@ pub fn connect_tcp_protected(
     }
 
     // Restore blocking mode for normal TcpStream read/write with SO_*TIMEO.
-    if flags >= 0 {
-        unsafe { libc::fcntl(fd, libc::F_SETFL, flags) };
+    if unsafe { libc::fcntl(fd, libc::F_SETFL, flags) } < 0 {
+        return Err(io::Error::last_os_error());
     }
     let _ = unsafe {
         let one: libc::c_int = 1;
@@ -139,8 +171,9 @@ pub fn connect_tcp_protected(
     };
 
     let stream = unsafe { TcpStream::from_raw_fd(close_guard.release()) };
-    stream.set_read_timeout(Some(timeout))?;
-    stream.set_write_timeout(Some(timeout))?;
+    let io_timeout = if timeout.is_zero() { None } else { Some(timeout) };
+    stream.set_read_timeout(io_timeout)?;
+    stream.set_write_timeout(io_timeout)?;
     Ok(stream)
 }
 
@@ -157,9 +190,24 @@ pub fn connect_tcp_host_protected(
     if addrs.is_empty() {
         return Err(io::Error::new(io::ErrorKind::NotFound, "no addresses"));
     }
+    let deadline = if timeout.is_zero() {
+        None
+    } else {
+        Instant::now().checked_add(timeout)
+    };
     let mut last_err = io::Error::new(io::ErrorKind::Other, "connect failed");
     for addr in addrs {
-        match connect_tcp_protected(addr, timeout, protect) {
+        let rem = match deadline {
+            Some(dl) => {
+                let r = dl.saturating_duration_since(Instant::now());
+                if r.is_zero() {
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, "tcp connect timeout"));
+                }
+                r
+            }
+            None => Duration::ZERO,
+        };
+        match connect_tcp_protected(addr, rem, protect) {
             Ok(s) => return Ok(s),
             Err(e) => last_err = e,
         }
@@ -211,8 +259,9 @@ pub fn connect_udp_protected(
 ) -> io::Result<UdpSocket> {
     let sock = bind_udp_protected(addr.is_ipv6(), 0, protect)?;
     sock.connect(addr)?;
-    sock.set_read_timeout(Some(timeout))?;
-    sock.set_write_timeout(Some(timeout))?;
+    let io_timeout = if timeout.is_zero() { None } else { Some(timeout) };
+    sock.set_read_timeout(io_timeout)?;
+    sock.set_write_timeout(io_timeout)?;
     Ok(sock)
 }
 

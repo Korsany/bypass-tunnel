@@ -202,10 +202,20 @@ pub struct Policy {
     pub blacklist: ListGroup,
     #[serde(default, deserialize_with = "null_list_group")]
     pub whitelist: ListGroup,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_vec_service")]
     pub services: Option<Vec<ServiceRule>>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_vec_custom")]
     pub custom: Option<Vec<CustomRule>>,
+}
+
+fn null_vec_service<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<ServiceRule>>, D::Error> {
+    let opt = Option::<Vec<Option<ServiceRule>>>::deserialize(d)?;
+    Ok(opt.map(|v| v.into_iter().map(Option::unwrap_or_default).collect()))
+}
+
+fn null_vec_custom<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<CustomRule>>, D::Error> {
+    let opt = Option::<Vec<Option<CustomRule>>>::deserialize(d)?;
+    Ok(opt.map(|v| v.into_iter().map(Option::unwrap_or_default).collect()))
 }
 
 fn is_empty_filter(f: &FilterMode) -> bool {
@@ -411,12 +421,34 @@ impl<'de> Deserialize<'de> for NormalizedValue {
             fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
                 let mut out = serde_json::Map::new();
                 while let Some((k, v)) = map.next_entry::<String, NormalizedValue>()? {
-                    out.insert(k.to_lowercase(), v.0);
+                    let lk = k.to_lowercase();
+                    match out.get_mut(&lk) {
+                        Some(existing) => merge_json_value(existing, v.0),
+                        None => {
+                            out.insert(lk, v.0);
+                        }
+                    }
                 }
                 Ok(NormalizedValue(serde_json::Value::Object(out)))
             }
         }
         d.deserialize_any(V)
+    }
+}
+
+fn merge_json_value(dst: &mut serde_json::Value, src: serde_json::Value) {
+    match (dst, src) {
+        (serde_json::Value::Object(dm), serde_json::Value::Object(sm)) => {
+            for (k, v) in sm {
+                match dm.get_mut(&k) {
+                    Some(existing) => merge_json_value(existing, v),
+                    None => {
+                        dm.insert(k, v);
+                    }
+                }
+            }
+        }
+        (dst, src) => *dst = src,
     }
 }
 
@@ -431,7 +463,9 @@ pub fn parse_policy_json(raw: &str) -> Result<Policy, String> {
     }
     let doms = p.ai.domains.get_or_insert_with(Vec::new);
     for req in REQUIRED_AI_DOMAINS {
-        doms.push((*req).to_string());
+        if !doms.iter().any(|d| d.eq_ignore_ascii_case(req)) {
+            doms.push((*req).to_string());
+        }
     }
     Ok(p)
 }
@@ -660,7 +694,13 @@ fn match_cidr_list(cidrs: &[String], ip: IpAddr) -> bool {
 }
 
 fn cidr_contains(raw: &str, ip: IpAddr) -> bool {
-    let Some((addr_s, bits_s)) = raw.trim().split_once('/') else { return false };
+    let Some((addr_s, bits_s)) = raw.split_once('/') else { return false };
+    if bits_s.is_empty()
+        || !bits_s.bytes().all(|b| b.is_ascii_digit())
+        || (bits_s.len() > 1 && bits_s.starts_with('0'))
+    {
+        return false;
+    }
     let Ok(net) = addr_s.parse::<IpAddr>() else { return false };
     let Ok(bits) = bits_s.parse::<u8>() else { return false };
     match (net, ip) {

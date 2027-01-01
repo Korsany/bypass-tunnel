@@ -48,9 +48,38 @@ const HAPPY_EYEBALLS_WAIT: Duration = Duration::from_millis(450);
 const DIRECT_COOLDOWN: Duration = Duration::from_secs(300);
 const WORKER_DNS_TTL: Duration = Duration::from_secs(300);
 
+const BRIDGE_WRITE_TIMEOUT: Duration = Duration::from_secs(15);
+
 fn fill_random(buf: &mut [u8]) -> Result<(), String> {
-    let mut f = std::fs::File::open("/dev/urandom").map_err(|e| format!("open urandom: {e}"))?;
-    f.read_exact(buf).map_err(|e| format!("read urandom: {e}"))
+    let mut off = 0;
+    while off < buf.len() {
+        let n = unsafe {
+            libc::getrandom(
+                buf[off..].as_mut_ptr() as *mut libc::c_void,
+                buf.len() - off,
+                0,
+            )
+        };
+        if n > 0 {
+            off += n as usize;
+            continue;
+        }
+        if n < 0 {
+            let err = io::Error::last_os_error();
+            if err.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            if err.raw_os_error() == Some(libc::ENOSYS) {
+                let mut f = std::fs::File::open("/dev/urandom")
+                    .map_err(|e| format!("open urandom: {e}"))?;
+                return f
+                    .read_exact(&mut buf[off..])
+                    .map_err(|e| format!("read urandom: {e}"));
+            }
+            return Err(format!("getrandom: {err}"));
+        }
+    }
+    Ok(())
 }
 
 fn dc_default_ip(dc_id: i32, test_dc: bool) -> Option<&'static str> {
@@ -192,7 +221,7 @@ fn generate_relay_handshake(proto_tag: [u8; 4], dc_idx: i16) -> Result<RelayHand
     let mut tail_plain = [0u8; 8];
     tail_plain[..4].copy_from_slice(&proto_tag);
     tail_plain[4..6].copy_from_slice(&dc_idx.to_le_bytes());
-    let _ = fill_random(&mut tail_plain[6..8]);
+    fill_random(&mut tail_plain[6..8])?;
 
     let mut init_packet = rnd;
     for i in 0..8 {
@@ -237,6 +266,7 @@ struct WsConn {
     tls: StreamOwned<ClientConnection, TcpStream>,
     rx_buf: Vec<u8>,
     frag: Vec<u8>,
+    pending_pongs: Vec<Vec<u8>>,
     closed: bool,
 }
 
@@ -254,13 +284,15 @@ impl WsConn {
         }
         .map_err(|e| format!("ws tcp {target_host}: {e}"))?;
         tune_tcp(&tcp);
+        let _ = tcp.set_read_timeout(Some(timeout));
+        let _ = tcp.set_write_timeout(Some(timeout));
 
         let sni = ServerName::try_from(domain.to_string()).map_err(|e| e.to_string())?;
         let conn = ClientConnection::new(tls_client_config(), sni).map_err(|e| e.to_string())?;
         let mut tls = StreamOwned::new(conn, tcp);
 
         let mut key_bytes = [0u8; 16];
-        let _ = fill_random(&mut key_bytes);
+        fill_random(&mut key_bytes)?;
         let ws_key = base64::engine::general_purpose::STANDARD.encode(key_bytes);
 
         let req = format!(
@@ -272,7 +304,11 @@ impl WsConn {
         let mut buf = Vec::with_capacity(1024);
         let mut tmp = [0u8; 1024];
         let header_end = loop {
-            let n = tls.read(&mut tmp).map_err(|e| format!("ws upgrade read: {e}"))?;
+            let n = match tls.read(&mut tmp) {
+                Ok(n) => n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(format!("ws upgrade read: {e}")),
+            };
             if n == 0 {
                 return Err("EOF during WS upgrade".into());
             }
@@ -292,11 +328,15 @@ impl WsConn {
         if status_line.split_whitespace().nth(1) != Some("101") {
             return Err(format!("unexpected WS status: {status_line}"));
         }
+        // Clear handshake timeouts so idle connections are not killed after 2.2s/4.0s.
+        let _ = tls.sock.set_read_timeout(None);
+        let _ = tls.sock.set_write_timeout(None);
         let leftover = buf[header_end + 4..].to_vec();
         Ok(Self {
             tls,
             rx_buf: leftover,
             frag: Vec::new(),
+            pending_pongs: Vec::new(),
             closed: false,
         })
     }
@@ -305,8 +345,14 @@ impl WsConn {
         if self.closed {
             return Err(io::Error::new(io::ErrorKind::BrokenPipe, "ws closed"));
         }
+        if opcode >= 0x08 && payload.len() > 125 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "WS control frame payload exceeds 125 bytes",
+            ));
+        }
         let mut mask = [0u8; 4];
-        let _ = fill_random(&mut mask);
+        fill_random(&mut mask).map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
         let n = payload.len();
         let mut frame = Vec::with_capacity(14 + n);
         frame.push(0x80 | opcode);
@@ -326,11 +372,35 @@ impl WsConn {
             frame[off + i] = payload[i] ^ mask[i & 3];
         }
         self.tls.write_all(&frame)?;
-        self.tls.flush()
+        loop {
+            match self.tls.flush() {
+                Ok(()) => return Ok(()),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            }
+        }
     }
 
     fn write_binary(&mut self, payload: &[u8]) -> io::Result<()> {
         self.write_frame(WS_OP_BINARY, payload)
+    }
+
+    fn flush_pongs(&mut self) -> io::Result<()> {
+        if self.pending_pongs.is_empty() {
+            return Ok(());
+        }
+        let pongs = std::mem::take(&mut self.pending_pongs);
+        let _ = self.tls.sock.set_nonblocking(false);
+        let _ = self.tls.sock.set_write_timeout(Some(BRIDGE_WRITE_TIMEOUT));
+        let mut res = Ok(());
+        for payload in pongs {
+            if let Err(e) = self.write_frame(WS_OP_PONG, &payload) {
+                res = Err(e);
+                break;
+            }
+        }
+        let _ = self.tls.sock.set_nonblocking(true);
+        res
     }
 
     fn try_pop_frame(&mut self) -> Result<Option<Vec<u8>>, io::Error> {
@@ -385,7 +455,13 @@ impl WsConn {
             }
             match op {
                 WS_OP_PING => {
-                    let _ = self.write_frame(WS_OP_PONG, &data);
+                    if data.len() > 125 {
+                        return Err(io::Error::new(io::ErrorKind::InvalidData, "WS ping too large"));
+                    }
+                    if self.pending_pongs.len() >= 64 {
+                        self.pending_pongs.remove(0);
+                    }
+                    self.pending_pongs.push(data);
                 }
                 WS_OP_PONG => continue,
                 WS_OP_CLOSE => return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "ws close")),
@@ -504,6 +580,21 @@ impl WsPool {
     where
         F: Fn() -> Result<WsConn, String>,
     {
+        struct RefillGuard<'a> {
+            pool: &'a WsPool,
+            key: DcKey,
+        }
+        impl Drop for RefillGuard<'_> {
+            fn drop(&mut self) {
+                self.pool
+                    .state
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .refilling
+                    .remove(&self.key);
+            }
+        }
+        let _guard = RefillGuard { pool: self, key };
         for _ in 0..POOL_PER_KEY {
             {
                 let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -522,7 +613,11 @@ impl WsPool {
             }
             st.idle.entry(key).or_default().push(PooledWs { conn: ws, created: Instant::now() });
         }
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).refilling.remove(&key);
+    }
+
+    fn reopen(&self) {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.closed = false;
     }
 
     fn close_all(&self) {
@@ -749,78 +844,107 @@ impl SharedProxy {
         };
         tune_tcp(&upstream);
         let Ok(mut rh) = generate_relay_handshake(ch.proto_tag, ch.dc_idx) else { return };
+        let _ = upstream.set_write_timeout(Some(BRIDGE_WRITE_TIMEOUT));
         if upstream.write_all(&rh.init_packet).is_err() {
             return;
         }
+        let _ = client.set_read_timeout(None);
+        let _ = client.set_write_timeout(Some(BRIDGE_WRITE_TIMEOUT));
+        let _ = upstream.set_read_timeout(None);
+        let _ = upstream.set_write_timeout(Some(BRIDGE_WRITE_TIMEOUT));
         bridge_client_tcp(client, upstream, ch, &mut rh);
     }
 }
 
 /// Single-thread non-blocking poll() bridge between Telegram client TCP and rustls WsConn.
 fn bridge_client_ws(mut client: TcpStream, mut ws: WsConn, mut ch: ClientHandshake, mut rh: RelayHandshake) {
+    let _ = client.set_read_timeout(None);
+    let _ = client.set_write_timeout(Some(BRIDGE_WRITE_TIMEOUT));
+    let _ = ws.tls.sock.set_read_timeout(None);
+    let _ = ws.tls.sock.set_write_timeout(Some(BRIDGE_WRITE_TIMEOUT));
     let _ = client.set_nonblocking(true);
     let _ = ws.tls.sock.set_nonblocking(true);
     let mut cbuf = [0u8; 32 * 1024];
     let mut wbuf = [0u8; 32 * 1024];
 
-    loop {
+    'bridge: loop {
         let mut fds = [
             libc::pollfd { fd: client.as_raw_fd(), events: libc::POLLIN, revents: 0 },
             libc::pollfd { fd: ws.tls.sock.as_raw_fd(), events: libc::POLLIN, revents: 0 },
         ];
         let pr = unsafe { libc::poll(fds.as_mut_ptr(), 2, 1000) };
         if pr < 0 {
-            break;
+            if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            break 'bridge;
         }
         // client -> WS
         match client.read(&mut cbuf) {
-            Ok(0) => break,
+            Ok(0) => break 'bridge,
             Ok(n) => {
                 let chunk = &mut cbuf[..n];
                 ch.client_dec.apply_keystream(chunk);
                 rh.relay_enc.apply_keystream(chunk);
                 let _ = ws.tls.sock.set_nonblocking(false);
+                let _ = ws.tls.sock.set_write_timeout(Some(BRIDGE_WRITE_TIMEOUT));
                 let ok = ws.write_binary(chunk).is_ok();
                 let _ = ws.tls.sock.set_nonblocking(true);
                 if !ok {
-                    break;
+                    break 'bridge;
                 }
             }
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
-            Err(_) => break,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock || e.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => break 'bridge,
         }
         // WS -> client
         loop {
             match ws.tls.read(&mut wbuf) {
-                Ok(0) => return,
+                Ok(0) => break 'bridge,
                 Ok(n) => ws.rx_buf.extend_from_slice(&wbuf[..n]),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
-                Err(_) => return,
+                Err(_) => break 'bridge,
             }
         }
         loop {
             match ws.try_pop_frame() {
                 Ok(Some(mut msg)) => {
+                    if ws.flush_pongs().is_err() {
+                        break 'bridge;
+                    }
                     if !msg.is_empty() {
                         rh.relay_dec.apply_keystream(&mut msg);
                         ch.client_enc.apply_keystream(&mut msg);
                         let _ = client.set_nonblocking(false);
+                        let _ = client.set_write_timeout(Some(BRIDGE_WRITE_TIMEOUT));
                         let ok = client.write_all(&msg).is_ok();
                         let _ = client.set_nonblocking(true);
                         if !ok {
-                            return;
+                            break 'bridge;
                         }
                     }
                 }
-                Ok(None) => break,
-                Err(_) => return,
+                Ok(None) => {
+                    if ws.flush_pongs().is_err() {
+                        break 'bridge;
+                    }
+                    break;
+                }
+                Err(_) => break 'bridge,
             }
         }
     }
     ws.close();
+    let _ = client.shutdown(std::net::Shutdown::Both);
 }
 
 fn bridge_client_tcp(client: TcpStream, upstream: TcpStream, ch: ClientHandshake, rh: &mut RelayHandshake) {
+    let _ = client.set_read_timeout(None);
+    let _ = client.set_write_timeout(Some(BRIDGE_WRITE_TIMEOUT));
+    let _ = upstream.set_read_timeout(None);
+    let _ = upstream.set_write_timeout(Some(BRIDGE_WRITE_TIMEOUT));
+
     let Ok(mut c_r) = client.try_clone() else { return };
     let mut c_w = client;
     let Ok(mut u_r) = upstream.try_clone() else { return };
@@ -833,42 +957,67 @@ fn bridge_client_tcp(client: TcpStream, upstream: TcpStream, ch: ClientHandshake
 
     let t1 = thread::spawn(move || {
         let mut buf = [0u8; 32 * 1024];
+        let mut had_err = false;
         loop {
             match c_r.read(&mut buf) {
-                Ok(0) | Err(_) => break,
+                Ok(0) => break,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => {
+                    had_err = true;
+                    break;
+                }
                 Ok(n) => {
                     let chunk = &mut buf[..n];
                     enc_c2u.apply_keystream(chunk);
                     rel_enc.apply_keystream(chunk);
                     if u_w.write_all(chunk).is_err() {
+                        had_err = true;
                         break;
                     }
                 }
             }
         }
-        let _ = u_w.shutdown(std::net::Shutdown::Write);
+        if had_err {
+            let _ = c_r.shutdown(std::net::Shutdown::Both);
+            let _ = u_w.shutdown(std::net::Shutdown::Both);
+        } else {
+            let _ = u_w.shutdown(std::net::Shutdown::Write);
+        }
     });
     let mut buf = [0u8; 32 * 1024];
+    let mut had_err = false;
     loop {
         match u_r.read(&mut buf) {
-            Ok(0) | Err(_) => break,
+            Ok(0) => break,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => {
+                had_err = true;
+                break;
+            }
             Ok(n) => {
                 let chunk = &mut buf[..n];
                 rel_dec.apply_keystream(chunk);
                 enc_u2c.apply_keystream(chunk);
                 if c_w.write_all(chunk).is_err() {
+                    had_err = true;
                     break;
                 }
             }
         }
     }
-    let _ = c_w.shutdown(std::net::Shutdown::Write);
+    if had_err {
+        let _ = u_r.shutdown(std::net::Shutdown::Both);
+        let _ = c_w.shutdown(std::net::Shutdown::Both);
+    } else {
+        let _ = c_w.shutdown(std::net::Shutdown::Write);
+    }
     let _ = t1.join();
 }
 
 pub struct TgwsProxy {
     shared: Arc<SharedProxy>,
     running: Arc<AtomicBool>,
+    op_lock: Mutex<()>,
     listen: Mutex<String>,
     thread: Mutex<Option<JoinHandle<()>>>,
 }
@@ -891,11 +1040,23 @@ impl TgwsProxy {
             .cf_worker_domains
             .into_iter()
             .map(|raw| {
-                raw.trim()
+                let s = raw
+                    .trim()
                     .trim_start_matches("https://")
-                    .trim_start_matches("http://")
-                    .trim_end_matches('/')
-                    .to_string()
+                    .trim_start_matches("http://");
+                let s = s.split(['/', '?', '#']).next().unwrap_or(s);
+                let s = if let Some(r) = s.strip_prefix('[') {
+                    r.split(']').next().unwrap_or(r)
+                } else if let Some((h, port)) = s.rsplit_once(':') {
+                    if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) {
+                        h
+                    } else {
+                        s
+                    }
+                } else {
+                    s
+                };
+                s.trim().to_string()
             })
             .filter(|s| !s.is_empty())
             .collect();
@@ -916,12 +1077,14 @@ impl TgwsProxy {
                 worker_ip_cache: Mutex::new(HashMap::new()),
             }),
             running: Arc::new(AtomicBool::new(false)),
+            op_lock: Mutex::new(()),
             listen: Mutex::new(listen),
             thread: Mutex::new(None),
         })
     }
 
     pub fn start(&self) -> Result<String, String> {
+        let _op = self.op_lock.lock().unwrap_or_else(|e| e.into_inner());
         if self.running.load(Ordering::Acquire) {
             return Ok(self.proxy_link());
         }
@@ -930,6 +1093,7 @@ impl TgwsProxy {
         let actual = ln.local_addr().map_err(|e| e.to_string())?.to_string();
         ln.set_nonblocking(true).map_err(|e| e.to_string())?;
         *self.listen.lock().unwrap_or_else(|e| e.into_inner()) = actual;
+        self.shared.pool.reopen();
         self.running.store(true, Ordering::Release);
 
         if !self.shared.test_dc {
@@ -948,7 +1112,7 @@ impl TgwsProxy {
                         let s = shared.clone();
                         thread::spawn(move || s.handle_client(stream));
                     }
-                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock || e.kind() == io::ErrorKind::Interrupted => {
                         thread::sleep(Duration::from_millis(50));
                     }
                     Err(_) => break,
@@ -960,6 +1124,7 @@ impl TgwsProxy {
     }
 
     pub fn stop(&self) {
+        let _op = self.op_lock.lock().unwrap_or_else(|e| e.into_inner());
         if !self.running.swap(false, Ordering::AcqRel) {
             return;
         }

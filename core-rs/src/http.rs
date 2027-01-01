@@ -7,7 +7,10 @@ use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+const MAX_REDIRECTS: usize = 5;
+const MAX_INTERIM_RESPONSES: usize = 8;
 
 #[derive(Debug, Clone)]
 pub struct HttpResponse {
@@ -41,19 +44,37 @@ pub fn parse_url(raw: &str) -> Result<ParsedUrl, String> {
     } else {
         return Err(format!("unsupported URL scheme: {raw}"));
     };
-    let (authority, path) = match rest.find('/') {
-        Some(i) => (&rest[..i], rest[i..].to_string()),
+    let auth_end = rest.find(|c| c == '/' || c == '?' || c == '#');
+    let (authority_raw, path) = match auth_end {
+        Some(i) => {
+            let tail = &rest[i..];
+            let no_frag = tail.split('#').next().unwrap_or(tail);
+            let p = if no_frag.is_empty() {
+                "/".to_string()
+            } else if no_frag.starts_with('?') {
+                format!("/{no_frag}")
+            } else {
+                no_frag.to_string()
+            };
+            (&rest[..i], p)
+        }
         None => (rest, "/".to_string()),
+    };
+    let authority = match authority_raw.rsplit_once('@') {
+        Some((_, hostport)) => hostport,
+        None => authority_raw,
     };
     let default_port = if https { 443 } else { 80 };
     let (host, port) = if let Some(r) = authority.strip_prefix('[') {
         let end = r.find(']').ok_or_else(|| format!("bad IPv6 host: {raw}"))?;
         let h = r[..end].to_string();
         let after = &r[end + 1..];
-        let p = if let Some(ps) = after.strip_prefix(':') {
+        let p = if after.is_empty() {
+            default_port
+        } else if let Some(ps) = after.strip_prefix(':') {
             ps.parse::<u16>().map_err(|_| format!("bad port: {raw}"))?
         } else {
-            default_port
+            return Err(format!("bad IPv6 authority: {raw}"));
         };
         (h, p)
     } else if let Some((h, ps)) = authority.rsplit_once(':') {
@@ -75,6 +96,71 @@ pub fn parse_url(raw: &str) -> Result<ParsedUrl, String> {
     })
 }
 
+fn format_host_header(parsed: &ParsedUrl) -> String {
+    if (parsed.https && parsed.port == 443) || (!parsed.https && parsed.port == 80) {
+        if parsed.host.contains(':') {
+            format!("[{}]", parsed.host)
+        } else {
+            parsed.host.clone()
+        }
+    } else if parsed.host.contains(':') {
+        format!("[{}]:{}", parsed.host, parsed.port)
+    } else {
+        format!("{}:{}", parsed.host, parsed.port)
+    }
+}
+
+fn resolve_redirect_url(base: &ParsedUrl, location: &str) -> Result<String, String> {
+    let loc = location.trim();
+    if loc.is_empty() {
+        return Err("empty redirect Location".into());
+    }
+    let loc = loc.split('#').next().unwrap_or(loc);
+    if loc.starts_with("http://") || loc.starts_with("https://") {
+        return Ok(loc.to_string());
+    }
+    let scheme = if base.https { "https" } else { "http" };
+    let authority = format_host_header(base);
+    if loc.starts_with("//") {
+        return Ok(format!("{scheme}:{loc}"));
+    }
+    if loc.starts_with('/') {
+        return Ok(format!("{scheme}://{authority}{loc}"));
+    }
+    let base_path = base.path.split('?').next().unwrap_or("/");
+    if loc.starts_with('?') {
+        return Ok(format!("{scheme}://{authority}{base_path}{loc}"));
+    }
+    let (rel_path, rel_query) = match loc.split_once('?') {
+        Some((p, q)) => (p, Some(q)),
+        None => (loc, None),
+    };
+    let base_dir = match base_path.rfind('/') {
+        Some(idx) => &base_path[..=idx],
+        None => "/",
+    };
+    let combined = format!("{base_dir}{rel_path}");
+    let mut segs: Vec<&str> = Vec::new();
+    for seg in combined.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                segs.pop();
+            }
+            s => segs.push(s),
+        }
+    }
+    let mut norm = format!("/{}", segs.join("/"));
+    if combined.ends_with('/') && !norm.ends_with('/') {
+        norm.push('/');
+    }
+    if let Some(q) = rel_query {
+        norm.push('?');
+        norm.push_str(q);
+    }
+    Ok(format!("{scheme}://{authority}{norm}"))
+}
+
 pub fn tls_client_config() -> Arc<ClientConfig> {
     static CFG: OnceLock<Arc<ClientConfig>> = OnceLock::new();
     CFG.get_or_init(|| {
@@ -93,6 +179,38 @@ pub fn tls_client_config() -> Arc<ClientConfig> {
     .clone()
 }
 
+fn remaining_timeout(deadline: Option<Instant>) -> Result<Option<Duration>, String> {
+    let Some(dl) = deadline else {
+        return Ok(None);
+    };
+    let rem = dl.saturating_duration_since(Instant::now());
+    if rem.is_zero() {
+        return Err("HTTP timeout".into());
+    }
+    Ok(Some(rem))
+}
+
+trait TimeoutStream: Read + Write {
+    fn set_io_timeout(&mut self, timeout: Option<Duration>) -> io::Result<()>;
+}
+
+impl TimeoutStream for TcpStream {
+    fn set_io_timeout(&mut self, timeout: Option<Duration>) -> io::Result<()> {
+        self.set_read_timeout(timeout)?;
+        self.set_write_timeout(timeout)?;
+        Ok(())
+    }
+}
+
+impl TimeoutStream for StreamOwned<ClientConnection, TcpStream> {
+    fn set_io_timeout(&mut self, timeout: Option<Duration>) -> io::Result<()> {
+        let sock = self.get_mut();
+        sock.set_read_timeout(timeout)?;
+        sock.set_write_timeout(timeout)?;
+        Ok(())
+    }
+}
+
 pub fn request(
     method: &str,
     url: &str,
@@ -103,177 +221,384 @@ pub fn request(
     max_body: usize,
     protect: Option<&ProtectFn>,
 ) -> Result<HttpResponse, String> {
-    let parsed = parse_url(url)?;
-    let tcp = match pinned_ip {
-        Some(ip) => connect_tcp_protected(SocketAddr::new(ip, parsed.port), timeout, protect),
-        None => connect_tcp_host_protected(&parsed.host, parsed.port, timeout, protect),
-    }
-    .map_err(|e| format!("connect {}:{}: {e}", parsed.host, parsed.port))?;
-
-    let host_header = if (parsed.https && parsed.port == 443) || (!parsed.https && parsed.port == 80)
-    {
-        if parsed.host.contains(':') {
-            format!("[{}]", parsed.host)
-        } else {
-            parsed.host.clone()
-        }
-    } else if parsed.host.contains(':') {
-        format!("[{}]:{}", parsed.host, parsed.port)
+    let deadline = if timeout.is_zero() {
+        None
     } else {
-        format!("{}:{}", parsed.host, parsed.port)
+        Instant::now().checked_add(timeout)
     };
+    let mut cur_method = method.to_string();
+    let mut cur_url = url.to_string();
+    let mut cur_pinned = pinned_ip;
+    let mut cur_body = body;
+    let mut drop_content_headers = false;
+    let mut strip_auth_headers = false;
+    let mut redirects = 0usize;
 
-    let mut req = format!("{method} {} HTTP/1.1\r\nHost: {host_header}\r\nConnection: close\r\n", parsed.path);
-    for (k, v) in headers {
-        req.push_str(k);
-        req.push_str(": ");
-        req.push_str(v);
+    loop {
+        let parsed = parse_url(&cur_url)?;
+        let conn_timeout = remaining_timeout(deadline)?.unwrap_or(Duration::ZERO);
+        let tcp = match cur_pinned {
+            Some(ip) => connect_tcp_protected(SocketAddr::new(ip, parsed.port), conn_timeout, protect),
+            None => connect_tcp_host_protected(&parsed.host, parsed.port, conn_timeout, protect),
+        }
+        .map_err(|e| format!("connect {}:{}: {e}", parsed.host, parsed.port))?;
+
+        let host_header = format_host_header(&parsed);
+        let mut req = format!(
+            "{cur_method} {} HTTP/1.1\r\nHost: {host_header}\r\nConnection: close\r\n",
+            parsed.path
+        );
+        for (k, v) in headers {
+            if k.eq_ignore_ascii_case("content-length") {
+                continue;
+            }
+            if drop_content_headers && k.eq_ignore_ascii_case("content-type") {
+                continue;
+            }
+            if strip_auth_headers
+                && (k.eq_ignore_ascii_case("authorization") || k.eq_ignore_ascii_case("cookie"))
+            {
+                continue;
+            }
+            req.push_str(k);
+            req.push_str(": ");
+            req.push_str(v);
+            req.push_str("\r\n");
+        }
+        if !cur_body.is_empty() {
+            req.push_str(&format!("Content-Length: {}\r\n", cur_body.len()));
+        }
         req.push_str("\r\n");
-    }
-    if !body.is_empty() {
-        req.push_str(&format!("Content-Length: {}\r\n", body.len()));
-    }
-    req.push_str("\r\n");
 
-    if parsed.https {
-        let sni = ServerName::try_from(parsed.host.clone())
-            .map_err(|e| format!("invalid SNI {}: {e}", parsed.host))?;
-        let conn = ClientConnection::new(tls_client_config(), sni)
-            .map_err(|e| format!("tls init: {e}"))?;
-        let mut tls = StreamOwned::new(conn, tcp);
-        write_and_read(&mut tls, req.as_bytes(), body, max_body)
-    } else {
-        let mut tcp: TcpStream = tcp;
-        write_and_read(&mut tcp, req.as_bytes(), body, max_body)
+        let expect_body = !cur_method.eq_ignore_ascii_case("HEAD");
+        let resp = if parsed.https {
+            let sni = ServerName::try_from(parsed.host.clone())
+                .map_err(|e| format!("invalid SNI {}: {e}", parsed.host))?;
+            let conn = ClientConnection::new(tls_client_config(), sni)
+                .map_err(|e| format!("tls init: {e}"))?;
+            let mut tls = StreamOwned::new(conn, tcp);
+            write_and_read(&mut tls, req.as_bytes(), cur_body, max_body, expect_body, deadline)?
+        } else {
+            let mut tcp: TcpStream = tcp;
+            write_and_read(&mut tcp, req.as_bytes(), cur_body, max_body, expect_body, deadline)?
+        };
+
+        if matches!(resp.status, 301 | 302 | 303 | 307 | 308) {
+            if let Some(loc) = resp.header("location") {
+                if redirects >= MAX_REDIRECTS {
+                    return Err("too many redirects".into());
+                }
+                let next_url = resolve_redirect_url(&parsed, loc)?;
+                let next_parsed = parse_url(&next_url)?;
+                if !next_parsed.host.eq_ignore_ascii_case(&parsed.host) {
+                    cur_pinned = None;
+                }
+                if !next_parsed.host.eq_ignore_ascii_case(&parsed.host)
+                    || (parsed.https && !next_parsed.https)
+                    || next_parsed.port != parsed.port
+                {
+                    strip_auth_headers = true;
+                }
+                if resp.status == 303
+                    && !cur_method.eq_ignore_ascii_case("GET")
+                    && !cur_method.eq_ignore_ascii_case("HEAD")
+                {
+                    cur_method = "GET".to_string();
+                    cur_body = &[];
+                    drop_content_headers = true;
+                }
+                cur_url = next_url;
+                redirects += 1;
+                continue;
+            }
+        }
+        return Ok(resp);
     }
 }
 
-fn write_and_read<S: Read + Write>(
+fn parse_content_length_value(val: &str, current: &mut Option<usize>) -> Result<(), String> {
+    for part in val.split(',') {
+        let p = part.trim();
+        if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(format!("invalid Content-Length: {val}"));
+        }
+        let parsed = p
+            .parse::<usize>()
+            .map_err(|_| format!("invalid Content-Length: {val}"))?;
+        if let Some(prev) = *current {
+            if prev != parsed {
+                return Err("conflicting Content-Length headers".into());
+            }
+        } else {
+            *current = Some(parsed);
+        }
+    }
+    Ok(())
+}
+
+fn refresh_timeouts<S: TimeoutStream>(
+    stream: &mut S,
+    deadline: Option<Instant>,
+) -> Result<(), String> {
+    let rem = remaining_timeout(deadline)?;
+    stream
+        .set_io_timeout(rem)
+        .map_err(|e| format!("set timeout: {e}"))
+}
+
+fn write_and_read<S: TimeoutStream>(
     stream: &mut S,
     head: &[u8],
     body: &[u8],
     max_body: usize,
+    expect_body: bool,
+    deadline: Option<Instant>,
 ) -> Result<HttpResponse, String> {
+    refresh_timeouts(stream, deadline)?;
     stream.write_all(head).map_err(|e| format!("write head: {e}"))?;
     if !body.is_empty() {
+        refresh_timeouts(stream, deadline)?;
         stream.write_all(body).map_err(|e| format!("write body: {e}"))?;
     }
+    refresh_timeouts(stream, deadline)?;
     stream.flush().map_err(|e| format!("flush: {e}"))?;
 
     let mut raw = Vec::with_capacity(4096);
     let mut chunk = [0u8; 4096];
     let limit = max_body.saturating_add(16 * 1024);
-    let header_end = loop {
-        match stream.read(&mut chunk) {
-            Ok(0) => return Err("unexpected EOF before HTTP headers".into()),
-            Ok(n) => {
-                raw.extend_from_slice(&chunk[..n]);
-                if let Some(pos) = find_header_end(&raw) {
-                    break pos;
-                }
-                if raw.len() > 64 * 1024 {
-                    return Err("HTTP headers too large".into());
-                }
+    let mut search_from = 0usize;
+    let mut interim_count = 0usize;
+
+    let (status, headers, content_len, is_chunked, mut body_raw) = loop {
+        let header_end = loop {
+            if let Some(pos) = find_header_end(&raw, search_from) {
+                break pos;
             }
-            Err(e) => return Err(format!("read headers: {e}")),
+            if raw.len() > 64 * 1024 {
+                return Err("HTTP headers too large".into());
+            }
+            search_from = raw.len().saturating_sub(3);
+            refresh_timeouts(stream, deadline)?;
+            match stream.read(&mut chunk) {
+                Ok(0) => return Err("unexpected EOF before HTTP headers".into()),
+                Ok(n) => raw.extend_from_slice(&chunk[..n]),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(format!("read headers: {e}")),
+            }
+        };
+
+        let head_str = String::from_utf8_lossy(&raw[..header_end]);
+        let mut lines = head_str.split("\r\n");
+        let status_line = lines.next().ok_or("empty HTTP status line")?;
+        let status = status_line
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.parse::<u16>().ok())
+            .ok_or_else(|| format!("bad HTTP status line: {status_line}"))?;
+
+        let after = header_end + 4;
+        if (100..=199).contains(&status) && status != 101 {
+            interim_count += 1;
+            if interim_count > MAX_INTERIM_RESPONSES {
+                return Err("too many 1xx interim responses".into());
+            }
+            raw.drain(..after);
+            search_from = 0;
+            continue;
         }
+
+        let mut headers = Vec::new();
+        let mut content_len: Option<usize> = None;
+        let mut is_chunked = false;
+        for line in lines {
+            if let Some((k, v)) = line.split_once(':') {
+                let key = k.trim().to_string();
+                let val = v.trim().to_string();
+                if key.eq_ignore_ascii_case("content-length") {
+                    parse_content_length_value(&val, &mut content_len)?;
+                } else if key.eq_ignore_ascii_case("transfer-encoding")
+                    && val
+                        .split(',')
+                        .any(|tok| tok.trim().eq_ignore_ascii_case("chunked"))
+                {
+                    is_chunked = true;
+                }
+                headers.push((key, val));
+            }
+        }
+
+        break (status, headers, content_len, is_chunked, raw[after..].to_vec());
     };
 
-    let head_str = String::from_utf8_lossy(&raw[..header_end]);
-    let mut lines = head_str.split("\r\n");
-    let status_line = lines.next().ok_or("empty HTTP status line")?;
-    let status = status_line
-        .split_whitespace()
-        .nth(1)
-        .and_then(|s| s.parse::<u16>().ok())
-        .ok_or_else(|| format!("bad HTTP status line: {status_line}"))?;
-
-    let mut headers = Vec::new();
-    let mut content_len: Option<usize> = None;
-    let mut is_chunked = false;
-    for line in lines {
-        if let Some((k, v)) = line.split_once(':') {
-            let key = k.trim().to_string();
-            let val = v.trim().to_string();
-            if key.eq_ignore_ascii_case("content-length") {
-                content_len = val.parse::<usize>().ok();
-            } else if key.eq_ignore_ascii_case("transfer-encoding")
-                && val.to_ascii_lowercase().contains("chunked")
-            {
-                is_chunked = true;
-            }
-            headers.push((key, val));
-        }
+    if !expect_body || status == 204 || status == 304 {
+        return Ok(HttpResponse {
+            status,
+            headers,
+            body: Vec::new(),
+        });
     }
 
-    let mut body_raw = raw[header_end + 4..].to_vec();
+    // RFC 9112 §6.3: Transfer-Encoding: chunked takes precedence over Content-Length.
+    if is_chunked {
+        let mut hit_limit = false;
+        while body_raw.len() < limit {
+            if body_raw.ends_with(b"\r\n\r\n") && decode_chunked(&body_raw).is_ok() {
+                break;
+            }
+            refresh_timeouts(stream, deadline)?;
+            match stream.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => body_raw.extend_from_slice(&chunk[..n]),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => break,
+                Err(e) => return Err(format!("read body: {e}")),
+            }
+            if body_raw.len() >= limit {
+                hit_limit = true;
+                break;
+            }
+        }
+        let mut dec = if hit_limit || body_raw.len() >= limit {
+            decode_chunked_prefix(&body_raw, max_body)?
+        } else {
+            decode_chunked(&body_raw)?
+        };
+        dec.truncate(max_body);
+        return Ok(HttpResponse {
+            status,
+            headers,
+            body: dec,
+        });
+    }
+
     if let Some(want) = content_len {
         let cap = want.min(max_body);
         while body_raw.len() < cap {
+            refresh_timeouts(stream, deadline)?;
             match stream.read(&mut chunk) {
                 Ok(0) => break,
-                Ok(n) => {
-                    body_raw.extend_from_slice(&chunk[..n]);
-                    if body_raw.len() >= limit {
-                        break;
-                    }
-                }
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock || e.kind() == io::ErrorKind::TimedOut => break,
+                Ok(n) => body_raw.extend_from_slice(&chunk[..n]),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => break,
                 Err(e) => return Err(format!("read body: {e}")),
             }
         }
+        if body_raw.len() < cap {
+            return Err(format!(
+                "truncated HTTP body: got {} of {cap} bytes",
+                body_raw.len()
+            ));
+        }
         body_raw.truncate(cap);
-        return Ok(HttpResponse { status, headers, body: body_raw });
+        return Ok(HttpResponse {
+            status,
+            headers,
+            body: body_raw,
+        });
     }
 
-    // Read until EOF (or max limit) for chunked or close-delimited bodies.
+    // Read until EOF (or max limit) for close-delimited bodies.
     while body_raw.len() < limit {
+        refresh_timeouts(stream, deadline)?;
         match stream.read(&mut chunk) {
             Ok(0) => break,
             Ok(n) => body_raw.extend_from_slice(&chunk[..n]),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => break,
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock || e.kind() == io::ErrorKind::TimedOut => break,
             Err(e) => return Err(format!("read body: {e}")),
         }
     }
 
-    let body = if is_chunked {
-        let mut dec = decode_chunked(&body_raw);
-        dec.truncate(max_body);
-        dec
-    } else {
-        body_raw.truncate(max_body);
-        body_raw
-    };
-    Ok(HttpResponse { status, headers, body })
+    body_raw.truncate(max_body);
+    Ok(HttpResponse {
+        status,
+        headers,
+        body: body_raw,
+    })
 }
 
-fn find_header_end(buf: &[u8]) -> Option<usize> {
-    buf.windows(4).position(|w| w == b"\r\n\r\n")
+fn find_header_end(buf: &[u8], start: usize) -> Option<usize> {
+    let s = start.min(buf.len());
+    buf[s..]
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map(|pos| s + pos)
 }
 
-fn decode_chunked(data: &[u8]) -> Vec<u8> {
+pub(crate) fn decode_chunked(data: &[u8]) -> Result<Vec<u8>, String> {
+    decode_chunked_inner(data, None)
+}
+
+fn decode_chunked_prefix(data: &[u8], max_bytes: usize) -> Result<Vec<u8>, String> {
+    decode_chunked_inner(data, Some(max_bytes))
+}
+
+fn decode_chunked_inner(data: &[u8], max_prefix: Option<usize>) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     let mut pos = 0usize;
     while pos < data.len() {
         let Some(rel) = data[pos..].windows(2).position(|w| w == b"\r\n") else {
-            break;
+            if max_prefix.is_some() {
+                return Ok(out);
+            }
+            return Err("truncated chunk size line".into());
         };
-        let size_line = String::from_utf8_lossy(&data[pos..pos + rel]);
+        let size_line = std::str::from_utf8(&data[pos..pos + rel])
+            .map_err(|_| "non-UTF8 chunk size line".to_string())?;
         let hex_part = size_line.split(';').next().unwrap_or("").trim();
-        let Ok(sz) = usize::from_str_radix(hex_part, 16) else {
-            break;
-        };
+        if hex_part.is_empty() || !hex_part.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(format!("invalid chunk size: {hex_part}"));
+        }
+        let sz = usize::from_str_radix(hex_part, 16)
+            .map_err(|_| format!("chunk size overflow: {hex_part}"))?;
+        pos = pos
+            .checked_add(rel)
+            .and_then(|v| v.checked_add(2))
+            .ok_or_else(|| "chunk offset overflow".to_string())?;
         if sz == 0 {
-            break;
+            let has_empty_trailer = pos
+                .checked_add(2)
+                .and_then(|p2| data.get(pos..p2))
+                == Some(b"\r\n".as_slice());
+            let has_trailer_end = data[pos..].windows(4).any(|w| w == b"\r\n\r\n");
+            if has_empty_trailer || has_trailer_end || max_prefix.is_some() {
+                return Ok(out);
+            }
+            return Err("truncated chunked terminator".into());
         }
-        pos += rel + 2;
-        let end = (pos + sz).min(data.len());
+        let end = pos
+            .checked_add(sz)
+            .ok_or_else(|| "chunk size overflow".to_string())?;
+        if end > data.len() {
+            if let Some(cap) = max_prefix {
+                let avail = data.len() - pos;
+                let need = cap.saturating_sub(out.len()).min(avail);
+                out.extend_from_slice(&data[pos..pos + need]);
+                return Ok(out);
+            }
+            return Err("truncated chunked body".into());
+        }
         out.extend_from_slice(&data[pos..end]);
-        pos = end;
-        if data.get(pos..pos + 2) == Some(b"\r\n") {
-            pos += 2;
+        if let Some(cap) = max_prefix {
+            if out.len() >= cap {
+                out.truncate(cap);
+                return Ok(out);
+            }
         }
+        let after_crlf = end
+            .checked_add(2)
+            .ok_or_else(|| "chunk offset overflow".to_string())?;
+        if data.get(end..after_crlf) != Some(b"\r\n".as_slice()) {
+            if max_prefix.is_some() && end + 2 > data.len() {
+                return Ok(out);
+            }
+            return Err("missing CRLF after chunk data".into());
+        }
+        pos = after_crlf;
     }
-    out
+    if max_prefix.is_some() {
+        Ok(out)
+    } else {
+        Err("missing chunked terminator 0\\r\\n".into())
+    }
 }

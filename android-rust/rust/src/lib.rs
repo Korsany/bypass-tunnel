@@ -117,6 +117,7 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeGlCreated(
         }
         with_ui(|u| {
             u.fruit.invalidate_gl();
+            u.apps_cache.clear();
             u.dirty = true;
         });
     });
