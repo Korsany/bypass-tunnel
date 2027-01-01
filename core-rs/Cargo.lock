@@ -101,6 +101,7 @@ version = "0.1.0"
 dependencies = [
  "awgtun",
  "base64 0.22.1",
+ "cc",
  "libc",
  "rustls",
  "rustls-pki-types",
