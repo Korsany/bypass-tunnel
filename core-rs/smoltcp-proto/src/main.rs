@@ -168,7 +168,10 @@ fn make_proxy_tcp(dst: IpEndpoint, buf_sz: usize) -> tcp::Socket<'static> {
         tcp::SocketBuffer::new(vec![0u8; buf_sz]),
         tcp::SocketBuffer::new(vec![0u8; buf_sz]),
     );
-    s.set_congestion_control(tcp::CongestionControl::Cubic);
+    s.set_congestion_control(tcp::CongestionControl::Reno);
+    s.set_reno_initial_window(10);
+    s.set_reno_appropriate_byte_counting(true);
+    s.set_loss_recovery(true);
     s.set_ack_delay(None);
     s.set_nagle_enabled(false);
     s.listen(dst).unwrap();
@@ -282,7 +285,10 @@ fn bench_tcp(mtu: usize, total_bytes: usize, rtt_ms: i64, loss_bps: u64, dir: Di
         tcp::SocketBuffer::new(vec![0u8; TCP_BUF]),
         tcp::SocketBuffer::new(vec![0u8; TCP_BUF]),
     );
-    c_sock.set_congestion_control(tcp::CongestionControl::Cubic);
+    c_sock.set_congestion_control(tcp::CongestionControl::Reno);
+    c_sock.set_reno_initial_window(10);
+    c_sock.set_reno_appropriate_byte_counting(true);
+    c_sock.set_loss_recovery(true);
     c_sock.set_ack_delay(None);
     c_sock.set_nagle_enabled(false);
     let dst = IpEndpoint::new(IpAddress::v4(1, 1, 1, 1), 443);
@@ -526,7 +532,7 @@ fn test_udp_dns_and_concurrency() {
 
 fn main() {
     let (r0, _) = rss_kb();
-    println!("STACK=smoltcp-0.12 CC=cubic BUF=256KiB RSS_START={r0} KiB");
+    println!("STACK=xray-smoltcp-0.14.4 CC=reno+iw10+abc+sack BUF=256KiB RSS_START={r0} KiB");
 
     test_udp_dns_and_concurrency();
 

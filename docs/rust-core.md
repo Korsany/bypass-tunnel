@@ -91,10 +91,23 @@
     cd core-rs/smoltcp-proto && cargo run --release
     cd ../../core && go run ./cmd/netbench -cc=reno
 
-## Этап 2
-- `config`: перенесён (`core-rs/src/config.rs`), `cargo test` прошёл (9/9 golden + zip).
-  Отличие: порт endpoint именем службы (`host:https`) не поддерживается.
-  Заметка: `.gitignore` исключал `*.conf` — добавлено исключение `!core-rs/tests/golden/*.conf`.
-- `router`: перенесён (`core-rs/src/router.rs`), `cargo test` прошёл (28/28 flow golden + 8/8 JSON parse golden против Go `core/cmd/routergolden`: `null`, незнакомые `action`/`filter_mode`, регистр ключей, дубликаты в порядке документа — last wins, невалидный JSON и wrong-type).
-- `doh` (wire + cache): перенесён (`core-rs/src/doh.rs`), `cargo test` прошёл (2 unit-теста + golden-тест против Go `core/pkg/doh/golden_test.go`: 9 names, 4 questions, 10 responses, 3 replies). Осталось: HTTPS/DoH транспорт, Smart DNS (`aidns.go`), plain DNS (`aiplain.go`).
-- `dpi`, `awg`, `netstack`, `tgws`, `probe`, `warpgen`: не начаты.
+## Этап 2: все модули перенесены + первый pure-Rust APK
+- `config.rs`: `cargo test` (9/9 golden + zip). Отличие: порт endpoint именем службы (`host:https`) не поддерживается.
+- `router.rs`: `cargo test` (28/28 flow golden + 8/8 JSON parse golden против Go).
+- `doh.rs` + `doh_client.rs` + `http.rs` + `net.rs`: wire + кэш (golden против Go) + HTTPS/DoH (`rustls` + `ring` + `webpki-roots`, без `tokio`/`reqwest`), `AiSwitcher`, `plain_then_doh`, UDP+TCP stub.
+- `awg.rs`: `awgtun@0.12.0` (`rev=6992ff75`, `rustc 1.97.0`) без второго встроенного TCP-стека, `Condvar`-парковка keepalive во сне.
+- `dpi.rs` + `build.rs`: встроенный C `ciadpi_bridge` через `cc`, пресеты, `SCM_RIGHTS` protect-сокет, `verify_preset`/`auto_select`.
+- `probe.rs` + `warpgen.rs`: HTTP/SOCKS5-проверка сервисов, автоподбор DPI, генератор Cloudflare WARP `.conf`.
+- `tgws.rs`: MTProto obfuscated2 (`aes`/`ctr`/`sha2`), WebSocket-пул, Happy-Eyeballs, однопоточный `poll()`-мост.
+- `netstack_helpers.rs` + `netstack.rs`: прямой L3 NAT в `AwgTunnel` (без двойной терминации TCP) + DNS:53 перехват + `xray-smoltcp 0.14.4` (`Reno + IW10 + ABC + set_loss_recovery(true)`).
+  - Промежуточный замер `xray-smoltcp 0.14.4` (`Reno+IW10+ABC+SACK`, 256 KiB): `0ms/0%` `3346–3620 MiB/s` (`173–179` ACK-ов), `50ms/1% up`: `22/1784` (vs `gVisor`: `23/1820`), `50ms/3% up`: `51/1822` (vs `gVisor`: `54/1855`), `150ms/1% up`: `22/1784` (vs `gVisor`: `23/1818`). Go-Back-N устранён полностью.
+- `engine.rs` + `android-rust/java/core/*` + `android-rust/rust/src/core_jni.rs` + `android-rust/build-rustcore.sh`: drop-in замена `core.aar` и `libgojni.so`.
+
+### Сравнение размеров APK (`v1.5.1`, arm64-v8a)
+| Сборка | APK | `classes.dex` | Нативная библиотека |
+| --- | ---: | ---: | ---: |
+| Kotlin + Go (`v1.5.1-arm64.apk`) | `6 215 206` Б | `1 692 276` Б | `libgojni.so`: `11 075 000` Б |
+| Rust UI + Go (`v1.5.1-rust-arm64.apk`) | `4 708 655` Б | `113 968` Б | `libgojni.so`: `11 075 000` Б + `libbypass_rust.so`: `897 720` Б |
+| **Rust UI + pure-Rust core (`v1.5.1-rustcore-arm64.apk`)** | **`1 550 568` Б** | **`104 444` Б** | **`libbypass_rust.so`: `2 497 600` Б** (0 Б Go) |
+
+Не проверено на реальном устройстве (`adb` без телефона): старт VPN, `protect(fd)`, L3 NAT через AWG (IPv4/IPv6), скорость/ОЗУ в реальной сети, переключение Wi-Fi↔LTE, `ciadpi`, `tgws`, `Smart DNS`, `speedTestAWG`.

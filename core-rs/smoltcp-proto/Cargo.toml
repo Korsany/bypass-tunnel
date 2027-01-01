@@ -6,7 +6,7 @@ edition = "2021"
 [workspace]
 
 [dependencies]
-smoltcp = { version = "0.12", default-features = false, features = [
+smoltcp = { package = "xray-smoltcp", version = "0.14.4", default-features = false, features = [
     "std",
     "alloc",
     "medium-ip",
@@ -14,6 +14,7 @@ smoltcp = { version = "0.12", default-features = false, features = [
     "proto-ipv6",
     "socket-tcp",
     "socket-tcp-cubic",
+    "socket-tcp-reno",
     "socket-udp",
     "socket-icmp",
 ] }

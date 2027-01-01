@@ -1,3 +1,5 @@
+#[cfg(feature = "rustcore")]
+mod core_jni;
 mod fn_game;
 mod gl;
 #[path = "../../../desktop/gui/src/puzzle.rs"]
