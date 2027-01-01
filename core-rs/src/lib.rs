@@ -5,4 +5,6 @@ pub mod doh_client;
 pub mod dpi;
 pub mod http;
 pub mod net;
+pub mod probe;
 pub mod router;
+pub mod warpgen;
