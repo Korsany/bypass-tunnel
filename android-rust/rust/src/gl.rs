@@ -234,6 +234,12 @@ pub struct Renderer {
     glyphs: HashMap<GlyphKey, GlyphEntry>,
     icons: HashMap<i32, IconEntry>,
 
+    app_atlas_tex: GLuint,
+    app_atlas_x: i32,
+    app_atlas_y: i32,
+    app_atlas_row_h: i32,
+    app_icons: HashMap<String, IconEntry>,
+
     pub w: f32,
     pub h: f32,
     pub scale: f32,
@@ -343,6 +349,11 @@ impl Renderer {
             atlas_row_h: 0,
             glyphs: HashMap::new(),
             icons: HashMap::new(),
+            app_atlas_tex: 0,
+            app_atlas_x: 1,
+            app_atlas_y: 1,
+            app_atlas_row_h: 0,
+            app_icons: HashMap::new(),
             w: 1080.0,
             h: 2400.0,
             scale: 2.75,
@@ -351,6 +362,10 @@ impl Renderer {
 
     pub fn destroy(&mut self) {
         unsafe {
+            if self.app_atlas_tex != 0 {
+                glDeleteTextures(1, &self.app_atlas_tex);
+                self.app_atlas_tex = 0;
+            }
             if self.atlas_tex != 0 {
                 glDeleteTextures(1, &self.atlas_tex);
                 self.atlas_tex = 0;
@@ -646,6 +661,113 @@ impl Renderer {
             glEnableVertexAttribArray(self.t_uv as GLuint);
             glVertexAttribPointer(self.t_pos as GLuint, 2, GL_FLOAT, 0, 16, verts.as_ptr() as *const c_void);
             glVertexAttribPointer(self.t_uv as GLuint, 2, GL_FLOAT, 0, 16, verts.as_ptr().add(2) as *const c_void);
+            glDrawArrays(GL_TRIANGLES, 0, 6);
+        }
+        true
+    }
+
+    pub fn upload_app_icon(&mut self, pkg: &str, w: i32, h: i32, rgba: &[u8]) {
+        if w <= 0 || h <= 0 || rgba.len() < (w * h * 4) as usize || self.app_icons.contains_key(pkg) {
+            return;
+        }
+        if self.app_atlas_tex == 0 {
+            let mut tex: GLuint = 0;
+            unsafe {
+                glGenTextures(1, &mut tex);
+                glBindTexture(GL_TEXTURE_2D, tex);
+                glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+                let empty = vec![0u8; (ATLAS_SIZE * ATLAS_SIZE * 4) as usize];
+                glTexImage2D(
+                    GL_TEXTURE_2D,
+                    0,
+                    GL_RGBA as GLint,
+                    ATLAS_SIZE,
+                    ATLAS_SIZE,
+                    0,
+                    GL_RGBA,
+                    GL_UNSIGNED_BYTE,
+                    empty.as_ptr() as *const c_void,
+                );
+            }
+            self.app_atlas_tex = tex;
+            self.app_atlas_x = 1;
+            self.app_atlas_y = 1;
+            self.app_atlas_row_h = 0;
+        }
+        if self.app_atlas_x + w + 2 >= ATLAS_SIZE {
+            self.app_atlas_x = 1;
+            self.app_atlas_y += self.app_atlas_row_h + 2;
+            self.app_atlas_row_h = 0;
+        }
+        if self.app_atlas_y + h + 2 >= ATLAS_SIZE {
+            return;
+        }
+        let ax = self.app_atlas_x;
+        let ay = self.app_atlas_y;
+        unsafe {
+            glBindTexture(GL_TEXTURE_2D, self.app_atlas_tex);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            glTexSubImage2D(
+                GL_TEXTURE_2D,
+                0,
+                ax,
+                ay,
+                w,
+                h,
+                GL_RGBA,
+                GL_UNSIGNED_BYTE,
+                rgba.as_ptr() as *const c_void,
+            );
+        }
+        self.app_atlas_x += w + 2;
+        if h > self.app_atlas_row_h {
+            self.app_atlas_row_h = h;
+        }
+        self.app_icons.insert(
+            pkg.to_string(),
+            IconEntry {
+                u0: ax as f32 / ATLAS_SIZE as f32,
+                v0: ay as f32 / ATLAS_SIZE as f32,
+                u1: (ax + w) as f32 / ATLAS_SIZE as f32,
+                v1: (ay + h) as f32 / ATLAS_SIZE as f32,
+            },
+        );
+    }
+
+    pub fn draw_app_icon(&self, pkg: &str, x_dp: f32, y_dp: f32, size_dp: f32) -> bool {
+        if self.app_atlas_tex == 0 {
+            return false;
+        }
+        let Some(&ic) = self.app_icons.get(pkg) else {
+            return false;
+        };
+        let x0 = x_dp * self.scale;
+        let y0 = y_dp * self.scale;
+        let x1 = (x_dp + size_dp) * self.scale;
+        let y1 = (y_dp + size_dp) * self.scale;
+        let verts: [f32; 24] = [
+            x0, y0, ic.u0, ic.v0,
+            x1, y0, ic.u1, ic.v0,
+            x0, y1, ic.u0, ic.v1,
+            x1, y0, ic.u1, ic.v0,
+            x1, y1, ic.u1, ic.v1,
+            x0, y1, ic.u0, ic.v1,
+        ];
+        unsafe {
+            glUseProgram(self.rgba_prog);
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, self.app_atlas_tex);
+            glUniform1i(self.g_tex, 0);
+            glUniform2f(self.g_screen, self.w, self.h);
+            glUniform4f(self.g_color, 1.0, 1.0, 1.0, 1.0);
+            glEnableVertexAttribArray(self.g_pos as GLuint);
+            glEnableVertexAttribArray(self.g_uv as GLuint);
+            glVertexAttribPointer(self.g_pos as GLuint, 2, GL_FLOAT, 0, 16, verts.as_ptr() as *const c_void);
+            glVertexAttribPointer(self.g_uv as GLuint, 2, GL_FLOAT, 0, 16, verts.as_ptr().add(2) as *const c_void);
             glDrawArrays(GL_TRIANGLES, 0, 6);
         }
         true

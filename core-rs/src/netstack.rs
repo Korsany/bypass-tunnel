@@ -23,7 +23,7 @@ use smoltcp::wire::{
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -140,6 +140,8 @@ struct SharedRouter {
     cfg: NetstackConfig,
     tun_writer: Arc<TunWriter>,
     nat: Mutex<HashMap<NatKey, NatEntry>>,
+    pending_udp: Mutex<HashMap<u16, mpsc::SyncSender<Vec<u8>>>>,
+    next_ephemeral: AtomicU16,
     running: AtomicBool,
 }
 
@@ -158,6 +160,20 @@ impl SharedRouter {
         let Some((proto, src_ip, src_port, _dst_ip, dst_port)) = parse_l3_l4(&pkt) else {
             return;
         };
+        if proto == 17 {
+            let waiter = self
+                .pending_udp
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&dst_port)
+                .cloned();
+            if let Some(tx) = waiter {
+                if let Some(payload) = extract_udp_payload(&pkt) {
+                    let _ = tx.try_send(payload);
+                    return;
+                }
+            }
+        }
         let key = NatKey {
             proto,
             remote_ip: src_ip,
@@ -335,6 +351,8 @@ struct TcpBridgeState {
     sniff_deadline: Instant,
     to_upstream: Option<mpsc::Sender<Vec<u8>>>,
     from_upstream: Option<mpsc::Receiver<Vec<u8>>>,
+    pending_tx: Vec<u8>,
+    pending_off: usize,
     upstream_eof: bool,
     counter: Arc<TrafficCounter>,
 }
@@ -365,6 +383,8 @@ impl NetstackEngine {
             cfg,
             tun_writer: Arc::new(TunWriter { fd, mu: Mutex::new(()) }),
             nat: Mutex::new(HashMap::new()),
+            pending_udp: Mutex::new(HashMap::new()),
+            next_ephemeral: AtomicU16::new(49152),
             running: AtomicBool::new(true),
         });
 
@@ -453,6 +473,55 @@ impl NetstackEngine {
 
     pub fn on_awg_inbound(&self, pkt: Vec<u8>) {
         self.shared.handle_awg_inbound(pkt);
+    }
+
+    pub fn udp_exchange_awg(
+        &self,
+        awg: &AwgTunnel,
+        dst: SocketAddr,
+        payload: &[u8],
+        timeout: Duration,
+    ) -> Result<Vec<u8>, String> {
+        let local_ip = match dst.ip() {
+            IpAddr::V4(_) => awg.local_ipv4().map(IpAddr::V4),
+            IpAddr::V6(_) => awg.local_ipv6().map(IpAddr::V6),
+        }
+        .ok_or_else(|| "AWG has no matching local IP".to_string())?;
+
+        let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(1);
+        let port = {
+            let mut map = self.shared.pending_udp.lock().unwrap_or_else(|e| e.into_inner());
+            let mut chosen = 0u16;
+            for _ in 0..256 {
+                let raw = self.shared.next_ephemeral.fetch_add(1, Ordering::Relaxed);
+                let p = 49152 + (raw % 11847);
+                if !map.contains_key(&p) {
+                    map.insert(p, tx);
+                    chosen = p;
+                    break;
+                }
+            }
+            if chosen == 0 {
+                return Err("no ephemeral UDP port for AWG DNS".into());
+            }
+            chosen
+        };
+
+        struct PortGuard<'a> {
+            map: &'a Mutex<HashMap<u16, mpsc::SyncSender<Vec<u8>>>>,
+            port: u16,
+        }
+        impl Drop for PortGuard<'_> {
+            fn drop(&mut self) {
+                self.map.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.port);
+            }
+        }
+        let _guard = PortGuard { map: &self.shared.pending_udp, port };
+
+        let pkt = build_udp_packet(local_ip, port, dst.ip(), dst.port(), payload)
+            .ok_or_else(|| "failed to build AWG UDP packet".to_string())?;
+        awg.send_ip(&pkt)?;
+        rx.recv_timeout(timeout).map_err(|_| "AWG UDP timeout".into())
     }
 
     pub fn logger(&self) -> &Arc<FlowLogger> {
@@ -577,6 +646,8 @@ fn run_smoltcp_loop(shared: Arc<SharedRouter>, mtu: usize, pkt_rx: mpsc::Receive
                                         sniff_deadline: Instant::now() + Duration::from_millis(120),
                                         to_upstream: None,
                                         from_upstream: None,
+                                        pending_tx: Vec::new(),
+                                        pending_off: 0,
                                         upstream_eof: false,
                                         counter,
                                     },
@@ -648,10 +719,36 @@ fn run_smoltcp_loop(shared: Arc<SharedRouter>, mtu: usize, pkt_rx: mpsc::Receive
             }
             if let Some(ref rx) = flow.from_upstream {
                 while sock.can_send() {
+                    if flow.pending_off < flow.pending_tx.len() {
+                        match sock.send_slice(&flow.pending_tx[flow.pending_off..]) {
+                            Ok(n) if n > 0 => {
+                                flow.pending_off += n;
+                                flow.counter.add_down(n);
+                                if flow.pending_off >= flow.pending_tx.len() {
+                                    flow.pending_tx.clear();
+                                    flow.pending_off = 0;
+                                }
+                            }
+                            _ => break,
+                        }
+                        continue;
+                    }
                     match rx.try_recv() {
                         Ok(data) if !data.is_empty() => {
-                            if let Ok(n) = sock.send_slice(&data) {
-                                flow.counter.add_down(n);
+                            match sock.send_slice(&data) {
+                                Ok(n) => {
+                                    flow.counter.add_down(n);
+                                    if n < data.len() {
+                                        flow.pending_tx = data;
+                                        flow.pending_off = n;
+                                        break;
+                                    }
+                                }
+                                Err(_) => {
+                                    flow.pending_tx = data;
+                                    flow.pending_off = 0;
+                                    break;
+                                }
                             }
                         }
                         Ok(_) => {}

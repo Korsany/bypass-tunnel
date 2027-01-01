@@ -40,6 +40,7 @@ struct CoreState {
     traffic: Arc<Traffic>,
     ai_plain_first: bool,
     ai_preferred: String,
+    last_ai_dns: String,
     ext_socks_addr: String,
     ext_socks_mode: String,
     github_route: Action,
@@ -62,6 +63,7 @@ impl CoreState {
             traffic: Arc::new(Traffic::new()),
             ai_plain_first: true,
             ai_preferred: String::new(),
+            last_ai_dns: String::new(),
             ext_socks_addr: String::new(),
             ext_socks_mode: "off".into(),
             github_route: Action::Empty,
@@ -333,9 +335,17 @@ pub fn start_router(
     let protect_dns = protect.clone();
     let upstream_dns_c = upstream.clone();
     let resolve_dns: crate::netstack::DnsResolveFn = Arc::new(move |query, is_ai, is_sc| {
-        let (doh_opt, ai_opt, plain_first, awg_opt) = {
+        let (doh_opt, ai_opt, plain_first, pref_id, awg_opt, ns_opt, logger_c) = {
             let st = state().lock().unwrap_or_else(|e| e.into_inner());
-            (st.doh.clone(), st.ai_switcher.clone(), st.ai_plain_first, st.awg.clone())
+            (
+                st.doh.clone(),
+                st.ai_switcher.clone(),
+                st.ai_plain_first,
+                st.ai_preferred.clone(),
+                st.awg.clone(),
+                st.netstack.clone(),
+                st.logger.clone(),
+            )
         };
         if is_sc {
             let sc = Resolver::new(ResolverConfig {
@@ -347,30 +357,40 @@ pub fn start_router(
             return sc.resolve(query);
         }
         if is_ai {
+            let sw = ai_opt.unwrap_or_else(|| Arc::new(AiSwitcher::new(protect_dns.clone())));
             let fallback = |q: &[u8]| -> Result<Vec<u8>, String> {
-                if let Some(sw) = ai_opt.as_ref() {
-                    sw.resolve(q)
-                } else {
-                    let sw = AiSwitcher::new(protect_dns.clone());
-                    sw.resolve(q)
+                let res = sw.resolve(q);
+                if res.is_ok() {
+                    let pid = sw.active_provider_id();
+                    if !pid.is_empty() {
+                        state().lock().unwrap_or_else(|e| e.into_inner()).last_ai_dns = format!("{pid} (DoH)");
+                    }
                 }
+                res
             };
-            if plain_first && awg_opt.is_some() {
-                let p_clone = protect_dns.clone();
-                return plain_then_doh(
-                    query,
-                    GEOHIDE_PLAIN_SERVERS,
-                    |addr, q| {
-                        let sock = crate::net::connect_udp_protected(addr, Duration::from_millis(1500), p_clone.as_ref())
-                            .map_err(|e| e.to_string())?;
-                        sock.send(q).map_err(|e| e.to_string())?;
-                        let mut buf = [0u8; 4096];
-                        let n = sock.recv(&mut buf).map_err(|e| e.to_string())?;
-                        Ok(buf[..n].to_vec())
-                    },
-                    fallback,
-                    |_, _, _| {},
-                );
+            if plain_first && pref_id.is_empty() {
+                if let (Some(awg), Some(ns)) = (awg_opt.as_ref(), ns_opt.as_ref()) {
+                    return plain_then_doh(
+                        query,
+                        GEOHIDE_PLAIN_SERVERS,
+                        |addr, q| ns.udp_exchange_awg(awg, addr, q, Duration::from_millis(1500)),
+                        fallback,
+                        |domain, source, result| {
+                            logger_c.add("dns", "", domain, source, "ai-answer", result);
+                            if result.contains("rcode=0") {
+                                let label = if source == "doh" {
+                                    let pid = sw.active_provider_id();
+                                    if pid.is_empty() { "doh".to_string() } else { format!("{pid} (DoH)") }
+                                } else if source.starts_with("37.221.93.") {
+                                    format!("GeoHide ({})", source.trim_end_matches(":53"))
+                                } else {
+                                    source.to_string()
+                                };
+                                state().lock().unwrap_or_else(|e| e.into_inner()).last_ai_dns = label;
+                            }
+                        },
+                    );
+                }
             }
             return fallback(query);
         }
@@ -435,6 +455,7 @@ pub fn stop_all() {
         let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
         st.github_gen += 1;
         st.github_route = Action::Empty;
+        st.last_ai_dns.clear();
         st.current_mode.clear();
         (
             st.netstack.take(),
@@ -527,16 +548,18 @@ pub fn set_ai_config(plain_first: bool, preferred_provider_id: &str) {
     let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
     st.ai_plain_first = plain_first;
     st.ai_preferred = preferred_provider_id.trim().to_string();
+    st.last_ai_dns.clear();
     if let Some(ref sw) = st.ai_switcher {
         sw.set_preferred_provider(&st.ai_preferred);
     }
 }
 
 pub fn active_ai_dns_provider() -> String {
-    state()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .ai_switcher
+    let st = state().lock().unwrap_or_else(|e| e.into_inner());
+    if !st.last_ai_dns.is_empty() {
+        return st.last_ai_dns.clone();
+    }
+    st.ai_switcher
         .as_ref()
         .map(|s| s.active_provider_id().to_string())
         .unwrap_or_default()

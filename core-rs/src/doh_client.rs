@@ -84,6 +84,7 @@ pub struct ResolverConfig {
     pub max_ttl: Duration,
     pub cache_size: usize,
     pub filter_aaaa: String,
+    pub no_fallback: bool,
     pub protect: Option<ProtectFn>,
 }
 
@@ -97,6 +98,7 @@ impl Default for ResolverConfig {
             max_ttl: Duration::from_secs(600),
             cache_size: 8192,
             filter_aaaa: "auto".into(),
+            no_fallback: false,
             protect: None,
         }
     }
@@ -201,7 +203,9 @@ impl Resolver {
         if cfg.endpoints.is_empty() {
             cfg.endpoints = DEFAULT_ENDPOINTS.iter().map(|s| (*s).to_string()).collect();
         }
-        if cfg.fallbacks.is_empty() {
+        if cfg.no_fallback {
+            cfg.fallbacks.clear();
+        } else if cfg.fallbacks.is_empty() {
             cfg.fallbacks = vec!["1.1.1.1".into(), "8.8.8.8".into()];
         }
         if cfg.timeout.is_zero() {
@@ -542,6 +546,7 @@ impl AiSwitcher {
     pub fn new(protect: Option<ProtectFn>) -> Self {
         let ref_resolver = Resolver::new(ResolverConfig {
             endpoints: vec!["https://1.1.1.1/dns-query".into()],
+            no_fallback: true,
             protect: protect.clone(),
             ..Default::default()
         })
@@ -551,6 +556,7 @@ impl AiSwitcher {
             .map(|p| {
                 Resolver::new(ResolverConfig {
                     endpoints: vec![p.endpoint.to_string()],
+                    no_fallback: true,
                     protect: protect.clone(),
                     ..Default::default()
                 })

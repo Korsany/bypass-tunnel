@@ -143,6 +143,31 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeUploadIcon(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeUploadAppIcon(
+    mut env: JNIEnv,
+    _class: JClass,
+    pkg: JString,
+    w: jint,
+    h: jint,
+    rgba: jni::objects::JByteArray,
+) {
+    jni_guard((), || {
+        let pkg_s: String = match env.get_string(&pkg) {
+            Ok(s) => s.into(),
+            Err(_) => return,
+        };
+        let Ok(bytes) = env.convert_byte_array(rgba) else { return };
+        if let Some(lock) = GL.get() {
+            let mut g = lock.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(r) = g.as_mut() {
+                r.upload_app_icon(&pkg_s, w, h, &bytes);
+            }
+        }
+        with_ui(|u| u.dirty = true);
+    });
+}
+
+#[no_mangle]
 pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeGlResize(
     _env: JNIEnv,
     _class: JClass,

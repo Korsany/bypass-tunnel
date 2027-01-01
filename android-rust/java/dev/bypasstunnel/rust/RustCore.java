@@ -63,6 +63,7 @@ public final class RustCore {
     public static native void nativeInit(String dataDir);
     public static native void nativeGlCreated();
     public static native void nativeUploadIcon(int id, int w, int h, byte[] alpha);
+    public static native void nativeUploadAppIcon(String pkg, int w, int h, byte[] rgba);
     public static native void nativeGlResize(int w, int h, float density);
     public static native boolean nativeGlDraw(float dt);
     public static native boolean nativeTouch(int action, float x, float y);

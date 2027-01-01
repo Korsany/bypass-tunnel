@@ -75,6 +75,32 @@ public class MainActivity extends Activity {
         }
     };
 
+    private final java.util.Set<String> uploadedAppIcons = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+
+    private static byte[] renderAppIconRgba(android.graphics.drawable.Drawable d, int sizePx) {
+        android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(sizePx, sizePx, android.graphics.Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas c = new android.graphics.Canvas(bmp);
+        android.graphics.Path clip = new android.graphics.Path();
+        float rad = sizePx * 0.22f;
+        clip.addRoundRect(0f, 0f, sizePx, sizePx, rad, rad, android.graphics.Path.Direction.CW);
+        c.clipPath(clip);
+        d.setBounds(0, 0, sizePx, sizePx);
+        d.draw(c);
+        int[] px = new int[sizePx * sizePx];
+        bmp.getPixels(px, 0, sizePx, 0, 0, sizePx, sizePx);
+        bmp.recycle();
+        byte[] rgba = new byte[px.length * 4];
+        for (int i = 0; i < px.length; i++) {
+            int argb = px[i];
+            int o = i * 4;
+            rgba[o] = (byte) ((argb >>> 16) & 0xFF);
+            rgba[o + 1] = (byte) ((argb >>> 8) & 0xFF);
+            rgba[o + 2] = (byte) (argb & 0xFF);
+            rgba[o + 3] = (byte) ((argb >>> 24) & 0xFF);
+        }
+        return rgba;
+    }
+
     private void uploadDrawableIcon(int id, int resId, int sizePx) {
         try {
             android.graphics.drawable.Drawable d = getDrawable(resId);
@@ -137,6 +163,7 @@ public class MainActivity extends Activity {
             @Override
             public void onSurfaceCreated(GL10 gl, EGLConfig config) {
                 lastFrameNs = System.nanoTime();
+                uploadedAppIcons.clear();
                 RustCore.nativeGlCreated();
                 int iconPx = Math.max(36, Math.min(84, Math.round(24f * density)));
                 uploadDrawableIcon(0, dev.bypasstunnel.app.rust.R.drawable.ic_home, iconPx);
@@ -282,6 +309,34 @@ public class MainActivity extends Activity {
                         JSONArray arr = new JSONArray();
                         for (JSONObject o : list) arr.put(o);
                         pushEvent("apps", arr.toString());
+                        final int iconSz = 48;
+                        final List<String> pkgs = new ArrayList<>(list.size());
+                        for (JSONObject o : list) {
+                            String p = o.optString("pkg", "");
+                            if (!p.isEmpty() && uploadedAppIcons.add(p)) pkgs.add(p);
+                        }
+                        if (!pkgs.isEmpty() && glView != null) {
+                            final List<Object[]> batch = new ArrayList<>(12);
+                            for (int i = 0; i < pkgs.size(); i++) {
+                                String pkg = pkgs.get(i);
+                                try {
+                                    android.graphics.drawable.Drawable d = pm.getApplicationIcon(pkg);
+                                    if (d != null) batch.add(new Object[]{pkg, renderAppIconRgba(d, iconSz)});
+                                } catch (Throwable ignored) {}
+                                if (batch.size() >= 12 || i == pkgs.size() - 1) {
+                                    if (!batch.isEmpty()) {
+                                        final List<Object[]> send = new ArrayList<>(batch);
+                                        batch.clear();
+                                        glView.queueEvent(() -> {
+                                            for (Object[] it : send) {
+                                                RustCore.nativeUploadAppIcon((String) it[0], iconSz, iconSz, (byte[]) it[1]);
+                                            }
+                                            glView.requestRender();
+                                        });
+                                    }
+                                }
+                            }
+                        }
                     } catch (Throwable e) {
                         pushEvent("apps", "[]");
                     }

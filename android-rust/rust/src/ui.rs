@@ -1621,15 +1621,15 @@ impl UiState {
                 if self.apps_loading {
                     r.text("Загружаю список…", mx + 24.0, list_top + 28.0, 13.0, false, C_TEXT2);
                 } else {
-                    let row_h = 48.0;
+                    let row_h = 52.0;
                     self.modal_max_scroll = (filtered.len() as f32 * row_h - list_h).max(0.0);
                     let mut ly = list_top - self.modal_scroll;
                     for a in &filtered {
                         if ly + row_h >= list_top && ly <= list_top + list_h {
                             let chk = self.apps_selected.contains(&a.pkg);
                             r.rect_bordered(
-                                mx + 20.0,
-                                ly + 15.0,
+                                mx + 18.0,
+                                ly + 17.0,
                                 18.0,
                                 18.0,
                                 5.0,
@@ -1638,10 +1638,15 @@ impl UiState {
                                 if chk { C_LIGHT } else { C_BORDER },
                             );
                             if chk {
-                                r.text_centered("✓", mx + 29.0, ly + 29.0, 12.0, true, C_INK);
+                                r.text_centered("✓", mx + 27.0, ly + 31.0, 12.0, true, C_INK);
                             }
-                            r.text_ellip(&a.label, mx + 48.0, ly + 21.0, mw - 72.0, 13.5, true, C_TEXT);
-                            r.text_ellip(&a.pkg, mx + 48.0, ly + 37.0, mw - 72.0, 10.5, false, C_TEXT2);
+                            if !r.draw_app_icon(&a.pkg, mx + 44.0, ly + 10.0, 32.0) {
+                                r.rect_bordered(mx + 44.0, ly + 10.0, 32.0, 32.0, 8.0, C_ELEV, 1.0, C_DIV);
+                                let init = a.label.chars().next().unwrap_or('?').to_uppercase().to_string();
+                                r.text_centered(&init, mx + 60.0, ly + 31.0, 14.0, true, C_TEXT2);
+                            }
+                            r.text_ellip(&a.label, mx + 86.0, ly + 23.0, mw - 108.0, 13.5, true, C_TEXT);
+                            r.text_ellip(&a.pkg, mx + 86.0, ly + 39.0, mw - 108.0, 10.5, false, C_TEXT2);
                             r.rect(mx + 20.0, ly + row_h - 1.0, mw - 40.0, 1.0, 0.0, C_DIV);
                             self.add_hit(mx + 16.0, ly, mw - 32.0, row_h, true, false, HitAction::ToggleApp(a.pkg.clone()));
                         }
