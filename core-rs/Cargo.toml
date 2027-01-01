@@ -27,6 +27,17 @@ aes = "0.8"
 ctr = "0.9"
 sha2 = "0.10"
 hex = "0.4"
+# TCP/UDP userspace stack with opt-in NewReno/SACK loss recovery and IW10
+smoltcp = { package = "xray-smoltcp", version = "0.14.4", default-features = false, features = [
+    "std",
+    "alloc",
+    "medium-ip",
+    "proto-ipv4",
+    "proto-ipv6",
+    "socket-tcp",
+    "socket-tcp-reno",
+    "socket-udp",
+] }
 
 [build-dependencies]
 cc = "1"
