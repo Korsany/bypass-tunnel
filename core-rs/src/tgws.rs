@@ -868,45 +868,8 @@ fn bridge_client_ws(mut client: TcpStream, mut ws: WsConn, mut ch: ClientHandsha
     let mut wbuf = [0u8; 32 * 1024];
 
     'bridge: loop {
-        let mut fds = [
-            libc::pollfd { fd: client.as_raw_fd(), events: libc::POLLIN, revents: 0 },
-            libc::pollfd { fd: ws.tls.sock.as_raw_fd(), events: libc::POLLIN, revents: 0 },
-        ];
-        let pr = unsafe { libc::poll(fds.as_mut_ptr(), 2, 1000) };
-        if pr < 0 {
-            if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
-                continue;
-            }
-            break 'bridge;
-        }
-        // client -> WS
-        match client.read(&mut cbuf) {
-            Ok(0) => break 'bridge,
-            Ok(n) => {
-                let chunk = &mut cbuf[..n];
-                ch.client_dec.apply_keystream(chunk);
-                rh.relay_enc.apply_keystream(chunk);
-                let _ = ws.tls.sock.set_nonblocking(false);
-                let _ = ws.tls.sock.set_write_timeout(Some(BRIDGE_WRITE_TIMEOUT));
-                let ok = ws.write_binary(chunk).is_ok();
-                let _ = ws.tls.sock.set_nonblocking(true);
-                if !ok {
-                    break 'bridge;
-                }
-            }
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock || e.kind() == io::ErrorKind::Interrupted => {}
-            Err(_) => break 'bridge,
-        }
-        // WS -> client
-        loop {
-            match ws.tls.read(&mut wbuf) {
-                Ok(0) => break 'bridge,
-                Ok(n) => ws.rx_buf.extend_from_slice(&wbuf[..n]),
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
-                Err(_) => break 'bridge,
-            }
-        }
+        // Drain any frames already sitting in rx_buf / rustls before blocking in poll().
+        let mut need_immediate_poll = false;
         loop {
             match ws.try_pop_frame() {
                 Ok(Some(mut msg)) => {
@@ -932,6 +895,57 @@ fn bridge_client_ws(mut client: TcpStream, mut ws: WsConn, mut ch: ClientHandsha
                     break;
                 }
                 Err(_) => break 'bridge,
+            }
+        }
+        // Check if rustls still holds unread plaintext records internally.
+        if let Ok(io_state) = ws.tls.conn.process_new_packets() {
+            if io_state.plaintext_bytes_to_read() > 0 {
+                need_immediate_poll = true;
+            }
+        }
+
+        let mut fds = [
+            libc::pollfd { fd: client.as_raw_fd(), events: libc::POLLIN, revents: 0 },
+            libc::pollfd { fd: ws.tls.sock.as_raw_fd(), events: libc::POLLIN, revents: 0 },
+        ];
+        let timeout_ms = if need_immediate_poll { 0 } else { 1000 };
+        let pr = unsafe { libc::poll(fds.as_mut_ptr(), 2, timeout_ms) };
+        if pr < 0 {
+            if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            break 'bridge;
+        }
+        // client -> WS
+        if (fds[0].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR)) != 0 {
+            match client.read(&mut cbuf) {
+                Ok(0) => break 'bridge,
+                Ok(n) => {
+                    let chunk = &mut cbuf[..n];
+                    ch.client_dec.apply_keystream(chunk);
+                    rh.relay_enc.apply_keystream(chunk);
+                    let _ = ws.tls.sock.set_nonblocking(false);
+                    let _ = ws.tls.sock.set_write_timeout(Some(BRIDGE_WRITE_TIMEOUT));
+                    let ok = ws.write_binary(chunk).is_ok();
+                    let _ = ws.tls.sock.set_nonblocking(true);
+                    if !ok {
+                        break 'bridge;
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock || e.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => break 'bridge,
+            }
+        }
+        // WS -> client (also drain when rustls had buffered plaintext)
+        if need_immediate_poll || (fds[1].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR)) != 0 {
+            loop {
+                match ws.tls.read(&mut wbuf) {
+                    Ok(0) => break 'bridge,
+                    Ok(n) => ws.rx_buf.extend_from_slice(&wbuf[..n]),
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(_) => break 'bridge,
+                }
             }
         }
     }

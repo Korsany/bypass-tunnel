@@ -173,7 +173,7 @@ pub fn tls_client_config() -> Arc<ClientConfig> {
             .expect("ring supports TLS 1.2/1.3")
             .with_root_certificates(roots)
             .with_no_client_auth();
-        cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
+        cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
         Arc::new(cfg)
     })
     .clone()
@@ -277,7 +277,31 @@ pub fn request(
             let conn = ClientConnection::new(tls_client_config(), sni)
                 .map_err(|e| format!("tls init: {e}"))?;
             let mut tls = StreamOwned::new(conn, tcp);
-            write_and_read(&mut tls, req.as_bytes(), cur_body, max_body, expect_body, deadline)?
+            while tls.conn.is_handshaking() {
+                refresh_timeouts(&mut tls, deadline)?;
+                match tls.conn.complete_io(&mut tls.sock) {
+                    Ok(_) => {}
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(e) => return Err(format!("tls handshake: {e}")),
+                }
+            }
+            if tls.conn.alpn_protocol() == Some(b"h2".as_slice()) {
+                crate::h2::request_h2(
+                    &mut tls,
+                    &cur_method,
+                    &parsed,
+                    &host_header,
+                    headers,
+                    cur_body,
+                    max_body,
+                    expect_body,
+                    drop_content_headers,
+                    strip_auth_headers,
+                    deadline,
+                )?
+            } else {
+                write_and_read(&mut tls, req.as_bytes(), cur_body, max_body, expect_body, deadline)?
+            }
         } else {
             let mut tcp: TcpStream = tcp;
             write_and_read(&mut tcp, req.as_bytes(), cur_body, max_body, expect_body, deadline)?
