@@ -75,15 +75,18 @@ pub fn build_amnezia2_config(iface: &Interface) -> Result<Amnezia2Config, String
 
 pub type InboundIpCallback = Arc<dyn Fn(Vec<u8>) + Send + Sync>;
 
-/// Collects queued pre-handshake packets (I1..I5 + junk) BEFORE `primary`, so TSPU sees
-/// the obfuscation prefix first, matching `amneziawg-go`.
+/// Collects queued pre-handshake packets (`I1..I5` + junk via `poll_outgoing_packet()`)
+/// BEFORE `primary`, matching `awgtun`'s contract and `amneziawg-go`.
 fn drain_pre_then_primary(t: &mut Tunn, out: &mut [u8], primary: Option<Vec<u8>>) -> Vec<Vec<u8>> {
     let mut pkts = Vec::new();
-    while let TunnResult::WriteToNetwork(d) = t.decapsulate(None, &[], out) {
-        pkts.push(d.to_vec());
+    while let Some(pre) = t.poll_outgoing_packet() {
+        pkts.push(pre);
     }
     if let Some(p) = primary {
         pkts.push(p);
+    }
+    while let TunnResult::WriteToNetwork(d) = t.decapsulate(None, &[], out) {
+        pkts.push(d.to_vec());
     }
     pkts
 }
