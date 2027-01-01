@@ -10,7 +10,7 @@ NDK_BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
 BT="$SDK/build-tools/36.0.0"
 PLATFORM="$SDK/platforms/android-36/android.jar"
 AAR="$ROOT/android/app/libs/core.aar"
-OUT_APK="$DIST/BypassTunnel-v1.5.0-rust-arm64.apk"
+OUT_APK="$DIST/BypassTunnel-v1.5.1-rust-arm64.apk"
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -44,6 +45,28 @@ type probeTarget struct {
 	label    string
 	url      string
 	minBytes int64
+	// anyStatus: any HTTP answer passes; the DPI failure here is silence.
+	anyStatus bool
+}
+
+func (t probeTarget) passes(status int, n int64) bool {
+	if t.anyStatus {
+		return status > 0
+	}
+	return status >= 200 && status < 400 && n >= t.minBytes
+}
+
+// probeTimeouts returns TLS handshake and whole-request limits. A -A chain
+// needs several silent timeouts before it reaches its later groups.
+func probeTimeouts(preset string) (handshake, total time.Duration) {
+	args := preset
+	if p := LookupPreset(preset); p != nil {
+		args = p.Args
+	}
+	if strings.Contains(args, " -A") {
+		return 9 * time.Second, 10 * time.Second
+	}
+	return 3 * time.Second, 5 * time.Second
 }
 
 func targetsForService(serviceID string) []probeTarget {
@@ -53,6 +76,7 @@ func targetsForService(serviceID string) []probeTarget {
 		{label: "ytimg", url: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", minBytes: 8 * 1024},
 		// Answers with a short text about the client, not a payload.
 		{label: "googlevideo", url: "https://redirector.googlevideo.com/report_mapping?di=no", minBytes: 16},
+		{label: "youtubei", url: "https://youtubei.googleapis.com/generate_204", anyStatus: true},
 	}
 	dc := []probeTarget{
 		{label: "discord", url: "https://discord.com/api/v9/experiments", minBytes: 100},
@@ -219,6 +243,7 @@ func VerifyPreset(eng *Engine, listenAddr, presetName, cacheDir, serviceID strin
 		bound = listenAddr
 	}
 
+	handshake, total := probeTimeouts(presetName)
 	transport := &http.Transport{
 		TLSClientConfig: &tls.Config{
 			MinVersion: tls.VersionTLS12,
@@ -226,17 +251,17 @@ func VerifyPreset(eng *Engine, listenAddr, presetName, cacheDir, serviceID strin
 		DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
 			return dialSOCKS5IPv4(ctx, bound, addr, protect)
 		},
-		TLSHandshakeTimeout:   3000 * time.Millisecond,
-		ResponseHeaderTimeout: 3500 * time.Millisecond,
+		TLSHandshakeTimeout:   handshake,
+		ResponseHeaderTimeout: total,
 		DisableKeepAlives:     true,
 	}
 	client := &http.Client{
 		Transport: transport,
-		Timeout:   5000 * time.Millisecond,
+		Timeout:   total,
 	}
 
 	start := time.Now()
-	ctx, cancel := context.WithTimeout(context.Background(), 5500*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), total+500*time.Millisecond)
 	defer cancel()
 
 	var (
@@ -285,7 +310,7 @@ func VerifyPreset(eng *Engine, listenAddr, presetName, cacheDir, serviceID strin
 			tr.Status = resp.StatusCode
 			tr.Bytes = n
 			tr.LatencyMs = time.Since(tStart).Milliseconds()
-			ok := resp.StatusCode >= 200 && resp.StatusCode < 400 && n >= t.minBytes
+			ok := t.passes(resp.StatusCode, n)
 			tr.OK = ok
 			if !ok {
 				tr.Error = fmt.Sprintf("http %d (%dB < %dB)", resp.StatusCode, n, t.minBytes)

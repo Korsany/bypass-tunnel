@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub const APP_VERSION: &str = "1.5.0-rust";
+pub const APP_VERSION: &str = "1.5.1-rust";
 
 pub const DEFAULT_DOH: &str =
     "https://1.1.1.1/dns-query,https://1.0.0.1/dns-query,https://cloudflare-dns.com/dns-query,https://dns.google/dns-query";

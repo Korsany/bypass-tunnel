@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -22,6 +23,8 @@ type Target struct {
 	ID       string `json:"id"`
 	URL      string `json:"url"`
 	MinBytes int64  `json:"min_bytes,omitempty"`
+	// AnyStatus passes on any HTTP answer (the DPI failure is silence).
+	AnyStatus bool `json:"any_status,omitempty"`
 }
 
 // Result captures the outcome of probing a single target.
@@ -64,6 +67,7 @@ var DefaultDPITargets = []Target{
 	{ID: "youtube", URL: "https://www.youtube.com/", MinBytes: 16 * 1024},
 	{ID: "youtube_img", URL: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", MinBytes: 8 * 1024},
 	{ID: "youtube_video", URL: "https://redirector.googlevideo.com/report_mapping?di=no", MinBytes: 16},
+	{ID: "youtubei", URL: "https://youtubei.googleapis.com/generate_204", AnyStatus: true},
 	{ID: "discord", URL: "https://discord.com/api/v9/experiments", MinBytes: 100},
 	{ID: "discord_cdn", URL: "https://cdn.discordapp.com/embed/avatars/0.png", MinBytes: 500},
 }
@@ -157,6 +161,9 @@ func probeOne(ctx context.Context, client *http.Client, target Target, timeout t
 	res.Bytes = n
 	res.LatencyMs = time.Since(started).Milliseconds()
 	res.OK = resp.StatusCode >= 200 && resp.StatusCode < 400 && n >= target.MinBytes
+	if target.AnyStatus {
+		res.OK = true
+	}
 	if !res.OK && resp.StatusCode >= 200 && resp.StatusCode < 400 && n < target.MinBytes {
 		res.Error = fmt.Sprintf("short body: %d < %d bytes", n, target.MinBytes)
 	}
@@ -197,9 +204,6 @@ func newHTTPClient(socks5Addr string, timeout time.Duration, protect ProtectFunc
 	return &http.Client{
 		Transport: transport,
 		Timeout:   timeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
 	}
 }
 
@@ -247,7 +251,11 @@ func AutoSelectDPIPreset(
 			continue
 		}
 
-		results := ProbeAll(ctx, targets, listenAddr, timeout, nil)
+		presetTimeout := timeout
+		if strings.Contains(preset.Args, " -A") && presetTimeout < 10*time.Second {
+			presetTimeout = 10 * time.Second
+		}
+		results := ProbeAll(ctx, targets, listenAddr, presetTimeout, nil)
 		passed := 0
 		var latSum int64
 		var byteSum int64

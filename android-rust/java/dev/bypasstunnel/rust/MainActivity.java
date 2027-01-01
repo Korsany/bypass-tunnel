@@ -57,7 +57,7 @@ public class MainActivity extends Activity {
     private static final int REQ_EXPORT_LOG = 104;
     private static final int REQ_EXPORT_BACKUP = 105;
     private static final int REQ_IMPORT_BACKUP = 106;
-    private static final String APP_VER = "1.5.0";
+    private static final String APP_VER = "1.5.1";
 
     private GLSurfaceView glView;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -595,8 +595,10 @@ public class MainActivity extends Activity {
                 bg.execute(() -> {
                     try {
                         JSONObject s = new JSONObject(RustCore.nativeGetSettingsJson());
-                        String doms = "discord".equals(svc) ? s.optString("dpi_dc_domains", "") : s.optString("dpi_yt_domains", "");
-                        String rawCands = Core.dpiCandidateStrategiesJSON(svc);
+                        String listenAddr = s.optString("dpi_addr", "127.0.0.1:1080");
+                        if (listenAddr.trim().isEmpty()) listenAddr = "127.0.0.1:1080";
+                        String sni = "www.gosuslugi.ru";
+                        String rawCands = Core.dpiCandidateStrategiesJSON(sni);
                         JSONArray arr = new JSONArray(rawCands);
                         int total = arr.length();
                         String bestCmd = "";
@@ -607,9 +609,9 @@ public class MainActivity extends Activity {
                             String strat = item instanceof JSONObject
                                 ? ((JSONObject) item).optString("args", ((JSONObject) item).optString("strategy", item.toString()))
                                 : String.valueOf(item);
-                            String resRaw = Core.verifyDPIStrategyJSON(svc, doms, strat, getCacheDir().getAbsolutePath(), null);
+                            String resRaw = Core.verifyDPIStrategyJSON(strat, svc, listenAddr, getCacheDir().getAbsolutePath(), null);
                             JSONObject res = new JSONObject(resRaw);
-                            int ok = res.optInt("ok_count", res.optBoolean("ok", false) ? 1 : 0);
+                            int ok = res.optInt("passed", res.optBoolean("ok", false) ? 1 : 0);
                             int tot = Math.max(1, res.optInt("total", 1));
                             int pct = (ok * 100) / tot;
                             if (pct > bestPct || (pct == bestPct && bestCmd.isEmpty() && pct > 0)) {

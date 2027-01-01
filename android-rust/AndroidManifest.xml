@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="dev.bypasstunnel.app.rust"
-    android:versionCode="25"
-    android:versionName="1.5.0-rust">
+    android:versionCode="26"
+    android:versionName="1.5.1-rust">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="36" />
 

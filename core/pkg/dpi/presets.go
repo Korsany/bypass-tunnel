@@ -24,9 +24,9 @@ var DefaultPresets = []Preset{
 			"-A torst,ssl_err -q1 -r1+s " +
 			"-A torst,ssl_err -o1 -r-5+se " +
 			"-A torst,ssl_err -r1+s -d1 " +
-			"-A torst,ssl_err -s1 -f-1 -n www.gosuslugi.ru -Qr -t4 " +
+			"-A torst,ssl_err -f-1 -n www.gosuslugi.ru -Qr -r6 -t4 " +
 			"-A torst,ssl_err -f-1 -n www.google.com -Qr -r6 -t6 " +
-			"-A torst,ssl_err -s1 -f-1 -n www.google.com -Qr -t8",
+			"-A torst,ssl_err -f-1 -n www.google.com -Qr -r1+s -t8",
 	},
 	{
 		ID:          "yt_multisplit",
@@ -36,7 +36,7 @@ var DefaultPresets = []Preset{
 	},
 	{
 		ID:          "fake_ttl4_s1",
-		Title:       "Fake TTL 4 + Split 1 (рекомендуемый)",
+		Title:       "Fake TTL 4 + Split 1",
 		Description: "Fake TLS с SNI www.google.com, TTL=4 и split по 1 байту",
 		Args:        "-s1 -f-1 -n www.google.com -Qr -t4 -a1",
 	},

@@ -307,7 +307,7 @@ pre.mono-box{
       <div class="brand-title">Bypass Tunnel</div>
       <div class="brand-meta">
         <button id="sideSub" class="ver-pill" type="button" title="Проверить обновления">
-          <span class="upd-dot"></span><span id="sideVerText">v1.5.0</span>
+          <span class="upd-dot"></span><span id="sideVerText">v1.5.1</span>
         </button>
         <span id="sidePriv" class="priv-tag">user</span>
       </div>
@@ -721,7 +721,7 @@ pre.mono-box{
       <div class="card">
         <div class="row-nowrap">
           <div class="card-title">Bypass Tunnel</div>
-          <span id="aboutVer" class="badge active">v1.5.0</span>
+          <span id="aboutVer" class="badge active">v1.5.1</span>
         </div>
         <div class="hint">Лёгкий desktop-клиент с единым ядром (AmneziaWG, Smart DNS, ciadpi, zapret2, tg-ws-proxy).</div>
         <div class="row">
@@ -751,7 +751,7 @@ pre.mono-box{
   <div class="modal">
     <div class="row-between">
       <div class="modal-title">Обновление</div>
-      <span id="updModalVer" class="badge">v1.5.0</span>
+      <span id="updModalVer" class="badge">v1.5.1</span>
     </div>
     <div id="updModalText" class="hint">Проверяю обновления с GitHub Releases…</div>
     <div class="row" style="justify-content:flex-end;margin-top:4px">
@@ -957,7 +957,7 @@ function applyResponse(r) {
 
   const st = state.status;
   const on = !!st.running;
-  const ver = st.version || "1.5.0";
+  const ver = st.version || "1.5.1";
   $("#sideVerText").textContent = `v${ver}`;
   $("#sidePriv").textContent = st.elevated ? "root" : "user";
   $("#sideSub").classList.toggle("upd", !!state.updAvail);
@@ -1038,7 +1038,7 @@ function applyUpdate(d) {
   if (!d) return;
   state.updAvail = !!d.available;
   const st = state.status;
-  const cur = d.current || st.version || "1.5.0";
+  const cur = d.current || st.version || "1.5.1";
   if (d.available) {
     state.updUrl = d.url || "";
     state.updAsset = d.asset_url || "";
