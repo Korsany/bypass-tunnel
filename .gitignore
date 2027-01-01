@@ -22,6 +22,7 @@ local.properties
 *.zip
 !core/cmd/bypassd/awg-configs-base.zip
 !examples/*.conf
+!core-rs/tests/golden/*.conf
 secrets.json
 telemetry.properties
 server/
