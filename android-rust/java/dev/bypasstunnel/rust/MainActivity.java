@@ -1,7 +1,6 @@
 package dev.bypasstunnel.rust;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
@@ -741,87 +740,139 @@ public class MainActivity extends Activity {
         "  },\n" +
         "};\n";
 
+    private void styleChip(TextView tv, boolean active) {
+        tv.setGravity(android.view.Gravity.CENTER);
+        tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        tv.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        tv.setPadding(dp(12), dp(8), dp(12), dp(8));
+        if (active) {
+            tv.setTextColor(Color.parseColor("#111111"));
+            tv.setBackground(roundedBg("#EDEDED", 12f, null, 0f));
+        } else {
+            tv.setTextColor(Color.parseColor("#BDBDBD"));
+            tv.setBackground(roundedBg("#202020", 12f, "#343434", 1f));
+        }
+    }
+
     private void showFeedbackDialog() {
-        float d = getResources().getDisplayMetrics().density;
-        int pad = (int) (16 * d);
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(pad, pad / 2, pad, 0);
+        final String[] kindLabels = {"Отзыв", "Баг", "Идея"};
+        final String[] kindKeys = {"review", "bug", "idea"};
+        final int[] selKind = {0};
+        final int[] selRate = {5};
 
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        android.widget.Spinner spKind = new android.widget.Spinner(this);
-        spKind.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, new String[]{"Отзыв", "Баг", "Идея"}));
-        spKind.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        android.widget.Spinner spRate = new android.widget.Spinner(this);
-        spRate.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, new String[]{"5★", "4★", "3★", "2★", "1★"}));
-        spRate.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(spKind);
-        row.addView(spRate);
-        box.addView(row);
+        LinearLayout card = makeDarkDialogCard("Отправить отзыв", null);
 
-        EditText et = new EditText(this);
-        et.setHint("Напиши отзыв, баг или идею…");
-        et.setTextColor(Color.parseColor("#F2F2F2"));
-        et.setHintTextColor(Color.parseColor("#777777"));
-        et.setBackgroundColor(Color.parseColor("#272727"));
-        et.setPadding(pad, pad, pad, pad);
-        et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        et.setMinLines(3);
-        et.setMaxLines(6);
-        box.addView(et);
+        LinearLayout kindRow = new LinearLayout(this);
+        kindRow.setOrientation(LinearLayout.HORIZONTAL);
+        TextView[] kindViews = new TextView[kindLabels.length];
+        for (int i = 0; i < kindLabels.length; i++) {
+            final int idx = i;
+            TextView tv = new TextView(this);
+            tv.setText(kindLabels[i]);
+            styleChip(tv, i == 0);
+            tv.setOnClickListener(v -> {
+                selKind[0] = idx;
+                for (int j = 0; j < kindViews.length; j++) styleChip(kindViews[j], j == idx);
+            });
+            kindViews[i] = tv;
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            if (i < kindLabels.length - 1) lp.rightMargin = dp(6);
+            kindRow.addView(tv, lp);
+        }
+        LinearLayout.LayoutParams klp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        klp.bottomMargin = dp(10);
+        card.addView(kindRow, klp);
 
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Отправить отзыв")
-            .setView(box)
-            .setPositiveButton("Отправить", (dlg, w) -> {
-                final String msg = et.getText().toString().trim();
-                if (msg.length() < 3) {
-                    toast("Минимум 3 символа");
-                    return;
-                }
-                final String[] kindKeys = {"review", "bug", "idea"};
-                final String kind = kindKeys[Math.max(0, Math.min(2, spKind.getSelectedItemPosition()))];
-                final int rating = 5 - Math.max(0, Math.min(4, spRate.getSelectedItemPosition()));
-                bg.execute(() -> {
-                    String base = RustTelemetryConfig.STATS_BASE.replaceAll("/+$", "");
-                    String fpath = RustTelemetryConfig.STATS_F;
-                    if (!base.isEmpty() && !fpath.isEmpty()) {
-                        try {
-                            JSONObject payload = new JSONObject()
-                                .put("install_id", java.util.UUID.randomUUID().toString())
-                                .put("app_version", APP_VER + "-rust")
-                                .put("kind", kind)
-                                .put("rating", rating)
-                                .put("message", msg.length() > 2000 ? msg.substring(0, 2000) : msg);
-                            HttpURLConnection conn = (HttpURLConnection) new URL(base + fpath).openConnection();
-                            conn.setRequestMethod("POST");
-                            conn.setDoOutput(true);
-                            conn.setConnectTimeout(6000);
-                            conn.setReadTimeout(6000);
-                            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-                            byte[] bytes = payload.toString().getBytes(StandardCharsets.UTF_8);
-                            conn.setFixedLengthStreamingMode(bytes.length);
-                            try (OutputStream os = conn.getOutputStream()) { os.write(bytes); }
-                            int code = conn.getResponseCode();
-                            conn.disconnect();
-                            if (code >= 200 && code < 300) toast("Спасибо! Отзыв отправлен");
-                            else toast("Ошибка отправки: HTTP " + code);
-                        } catch (Throwable e) {
-                            toast("Не отправилось: " + e.getMessage());
-                        }
-                    } else {
-                        String url = "https://github.com/Korsany/bypass-tunnel/issues/new?title="
-                            + Uri.encode("Rust Beta Feedback") + "&body=" + Uri.encode(msg);
-                        main.post(() -> {
-                            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
-                            catch (Throwable ignored) {}
-                        });
+        LinearLayout rateRow = new LinearLayout(this);
+        rateRow.setOrientation(LinearLayout.HORIZONTAL);
+        TextView[] rateViews = new TextView[5];
+        for (int i = 0; i < 5; i++) {
+            final int rating = 5 - i;
+            TextView tv = new TextView(this);
+            tv.setText(rating + "★");
+            styleChip(tv, rating == 5);
+            tv.setOnClickListener(v -> {
+                selRate[0] = rating;
+                for (int j = 0; j < rateViews.length; j++) styleChip(rateViews[j], (5 - j) == rating);
+            });
+            rateViews[i] = tv;
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            if (i < 4) lp.rightMargin = dp(6);
+            rateRow.addView(tv, lp);
+        }
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rlp.bottomMargin = dp(12);
+        card.addView(rateRow, rlp);
+
+        EditText et = makeDarkInput("", "Напиши отзыв, баг или идею…", true, 3, 7);
+        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        elp.bottomMargin = dp(16);
+        card.addView(et, elp);
+
+        LinearLayout btns = new LinearLayout(this);
+        btns.setOrientation(LinearLayout.HORIZONTAL);
+        TextView btnCancel = makeDialogBtn("Отмена", false, false);
+        TextView btnSend = makeDialogBtn("Отправить", true, false);
+        LinearLayout.LayoutParams blp1 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        blp1.rightMargin = dp(8);
+        LinearLayout.LayoutParams blp2 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        btns.addView(btnCancel, blp1);
+        btns.addView(btnSend, blp2);
+        card.addView(btns);
+
+        android.app.Dialog dlg = buildDarkDialog(card, true);
+        btnCancel.setOnClickListener(v -> dlg.dismiss());
+        btnSend.setOnClickListener(v -> {
+            final String msg = et.getText().toString().trim();
+            if (msg.length() < 3) {
+                toast("Минимум 3 символа");
+                return;
+            }
+            final String kind = kindKeys[selKind[0]];
+            final int rating = selRate[0];
+            dlg.dismiss();
+            bg.execute(() -> {
+                String base = RustTelemetryConfig.STATS_BASE.replaceAll("/+$", "");
+                String fpath = RustTelemetryConfig.STATS_F;
+                if (!base.isEmpty() && !fpath.isEmpty()) {
+                    try {
+                        JSONObject payload = new JSONObject()
+                            .put("install_id", java.util.UUID.randomUUID().toString())
+                            .put("app_version", APP_VER + "-rust")
+                            .put("kind", kind)
+                            .put("rating", rating)
+                            .put("message", msg.length() > 2000 ? msg.substring(0, 2000) : msg);
+                        HttpURLConnection conn = (HttpURLConnection) new URL(base + fpath).openConnection();
+                        conn.setRequestMethod("POST");
+                        conn.setDoOutput(true);
+                        conn.setConnectTimeout(6000);
+                        conn.setReadTimeout(6000);
+                        conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                        byte[] bytes = payload.toString().getBytes(StandardCharsets.UTF_8);
+                        conn.setFixedLengthStreamingMode(bytes.length);
+                        try (OutputStream os = conn.getOutputStream()) { os.write(bytes); }
+                        int code = conn.getResponseCode();
+                        conn.disconnect();
+                        if (code >= 200 && code < 300) toast("Спасибо! Отзыв отправлен");
+                        else toast("Ошибка отправки: HTTP " + code);
+                    } catch (Throwable e) {
+                        toast("Не отправилось: " + e.getMessage());
                     }
-                });
-            })
-            .setNegativeButton("Отмена", null)
-            .show();
+                } else {
+                    String url = "https://github.com/Korsany/bypass-tunnel/issues/new?title="
+                        + Uri.encode("Rust Beta Feedback") + "&body=" + Uri.encode(msg);
+                    main.post(() -> {
+                        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
+                        catch (Throwable ignored) {}
+                    });
+                }
+            });
+        });
+        dlg.show();
+        et.requestFocus();
     }
 
     private int dp(float v) {

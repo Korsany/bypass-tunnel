@@ -163,7 +163,9 @@ struct SharedRouter {
     tun_writer: Arc<TunWriter>,
     nat: Mutex<HashMap<NatKey, NatEntry>>,
     pending_udp: Mutex<HashMap<(SocketAddr, u16), mpsc::SyncSender<Vec<u8>>>>,
+    pending_tcp: Mutex<HashMap<(SocketAddr, u16), mpsc::SyncSender<Vec<u8>>>>,
     next_ephemeral: AtomicU16,
+    next_tcp_ephemeral: AtomicU16,
     dns_inflight: AtomicUsize,
     running: AtomicBool,
 }
@@ -208,6 +210,18 @@ impl SharedRouter {
                     let _ = tx.try_send(payload);
                     return;
                 }
+            }
+        } else if proto == 6 {
+            let pkey = (SocketAddr::new(src_ip, src_port), dst_port);
+            let sender = self
+                .pending_tcp
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&pkey)
+                .cloned();
+            if let Some(tx) = sender {
+                let _ = tx.try_send(pkt);
+                return;
             }
         }
         let key = NatKey {
@@ -493,7 +507,9 @@ impl NetstackEngine {
             tun_writer: tun_writer.clone(),
             nat: Mutex::new(HashMap::new()),
             pending_udp: Mutex::new(HashMap::new()),
+            pending_tcp: Mutex::new(HashMap::new()),
             next_ephemeral: AtomicU16::new(49152),
+            next_tcp_ephemeral: AtomicU16::new(61000),
             dns_inflight: AtomicUsize::new(0),
             running: AtomicBool::new(true),
         });
@@ -1230,6 +1246,7 @@ fn start_tcp_upstream(shared: &Arc<SharedRouter>, flow: &mut TcpBridgeState, sni
         let host_s = if !domain.is_empty() { domain.clone() } else { dst_ip.to_string() };
         let dst_str = format!("{dst_ip}:{dst_port}");
         let mut ext_failed = false;
+        let mut pending_awg: Option<(Arc<AwgTunnel>, IpAddr, String)> = None;
 
         let conn_and_route: Option<(TcpStream, &'static str, String)> = (|| {
             if use_ext {
@@ -1268,6 +1285,18 @@ fn start_tcp_upstream(shared: &Arc<SharedRouter>, flow: &mut TcpBridgeState, sni
                     }
                 }
                 Action::Awg => {
+                    if let Some(awg) = (sh.cfg.awg)() {
+                        let local_ip = match dst_ip {
+                            IpAddr::V4(_) => awg.local_ipv4().map(IpAddr::V4),
+                            IpAddr::V6(_) => awg.local_ipv6().map(IpAddr::V6),
+                        };
+                        if let Some(lip) = local_ip {
+                            if awg.is_running() {
+                                pending_awg = Some((awg, lip, format!("{reason}{suffix} (sni)")));
+                                return None;
+                            }
+                        }
+                    }
                     let fb_reason = format!("{reason}{suffix} (awg-sni-fallback)");
                     connect_tcp_protected(
                         SocketAddr::new(dst_ip, dst_port),
@@ -1300,6 +1329,11 @@ fn start_tcp_upstream(shared: &Arc<SharedRouter>, flow: &mut TcpBridgeState, sni
             }
         })();
 
+        if let Some((awg, lip, awg_reason)) = pending_awg {
+            sh.cfg.logger.add("tcp", &app, &domain, &dst_str, "awg", &awg_reason);
+            run_awg_tcp_bridge(&sh, &awg, lip, dst_ip, dst_port, &first, rx_out, tx_in);
+            return;
+        }
         let Some((mut stream, actual_route, actual_reason)) = conn_and_route else {
             sh.cfg.logger.add("tcp", &app, &domain, &dst_str, "fail", &reason);
             return;
@@ -1348,6 +1382,202 @@ fn start_tcp_upstream(shared: &Arc<SharedRouter>, flow: &mut TcpBridgeState, sni
         let _ = writer_handle.join();
     });
     false
+}
+
+fn run_awg_tcp_bridge(
+    shared: &Arc<SharedRouter>,
+    awg: &AwgTunnel,
+    local_ip: IpAddr,
+    dst_ip: IpAddr,
+    dst_port: u16,
+    first: &[u8],
+    rx_out: mpsc::Receiver<Vec<u8>>,
+    tx_in: mpsc::SyncSender<Vec<u8>>,
+) {
+    let dst_sa = SocketAddr::new(dst_ip, dst_port);
+    let (tx_awg, rx_awg) = mpsc::sync_channel::<Vec<u8>>(FLOW_CHAN_CAP);
+    let port = {
+        let nat = shared.nat.lock().unwrap_or_else(|e| e.into_inner());
+        let mut pending = shared.pending_tcp.lock().unwrap_or_else(|e| e.into_inner());
+        let mut chosen = 0u16;
+        for _ in 0..256 {
+            let raw = shared.next_tcp_ephemeral.fetch_add(1, Ordering::Relaxed);
+            let p = 61000 + (raw % 4000);
+            let nkey = NatKey {
+                proto: 6,
+                remote_ip: dst_ip,
+                remote_port: dst_port,
+                local_port: p,
+            };
+            if !pending.contains_key(&(dst_sa, p)) && !nat.contains_key(&nkey) {
+                pending.insert((dst_sa, p), tx_awg);
+                chosen = p;
+                break;
+            }
+        }
+        if chosen == 0 {
+            return;
+        }
+        chosen
+    };
+    struct TcpInterceptGuard<'a> {
+        map: &'a Mutex<HashMap<(SocketAddr, u16), mpsc::SyncSender<Vec<u8>>>>,
+        key: (SocketAddr, u16),
+    }
+    impl Drop for TcpInterceptGuard<'_> {
+        fn drop(&mut self) {
+            self.map.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.key);
+        }
+    }
+    let _guard = TcpInterceptGuard {
+        map: &shared.pending_tcp,
+        key: (dst_sa, port),
+    };
+
+    let t0 = Instant::now();
+    let mtu = awg.mtu() as usize;
+    let mut dev = MemDev {
+        mtu: if (576..=9000).contains(&mtu) { mtu } else { 1280 },
+        rx: VecDeque::new(),
+        tx: VecDeque::new(),
+    };
+    let mut icfg = IfaceConfig::new(HardwareAddress::Ip);
+    icfg.random_seed = (t0.elapsed().as_nanos() as u64) ^ (port as u64) ^ 0xA9C0_1234;
+    let mut iface = Interface::new(icfg, &mut dev, SmolInstant::from_millis(0));
+    let smol_local = to_smol_ip(local_ip);
+    let prefix = match local_ip {
+        IpAddr::V4(_) => 32,
+        IpAddr::V6(_) => 128,
+    };
+    iface.update_ip_addrs(|a| {
+        let _ = a.push(IpCidr::new(smol_local, prefix));
+    });
+    match smol_local {
+        IpAddress::Ipv4(v4) => {
+            let _ = iface.routes_mut().add_default_ipv4_route(v4);
+        }
+        IpAddress::Ipv6(v6) => {
+            let _ = iface.routes_mut().add_default_ipv6_route(v6);
+        }
+    }
+
+    let mut sockets = SocketSet::new(vec![]);
+    let mut sock = tcp::Socket::new(
+        tcp::SocketBuffer::new(vec![0u8; TCP_BUF]),
+        tcp::SocketBuffer::new(vec![0u8; TCP_BUF]),
+    );
+    sock.set_congestion_control(tcp::CongestionControl::Reno);
+    sock.set_reno_initial_window(10);
+    sock.set_reno_appropriate_byte_counting(true);
+    sock.set_loss_recovery(true);
+    let h = sockets.add(sock);
+    let dst_ep = IpEndpoint::new(to_smol_ip(dst_ip), dst_port);
+    if sockets.get_mut::<tcp::Socket>(h).connect(iface.context(), dst_ep, port).is_err() {
+        return;
+    }
+
+    let mut pending_up: Vec<u8> = first.to_vec();
+    let mut pending_up_off = 0usize;
+    let mut up_eof = false;
+    let mut pending_down: Vec<u8> = Vec::new();
+    let mut pending_down_off = 0usize;
+    let mut rx_buf = vec![0u8; 32 * 1024];
+    let mut last_activity = Instant::now();
+
+    while shared.running.load(Ordering::Acquire) && awg.is_running() {
+        if let Ok(p) = rx_awg.recv_timeout(Duration::from_millis(3)) {
+            dev.rx.push_back(p);
+            last_activity = Instant::now();
+            while let Ok(p2) = rx_awg.try_recv() {
+                dev.rx.push_back(p2);
+                if dev.rx.len() >= 64 {
+                    break;
+                }
+            }
+        }
+        let now = SmolInstant::from_micros(t0.elapsed().as_micros() as i64);
+        iface.poll(now, &mut dev, &mut sockets);
+        while let Some(out) = dev.tx.pop_front() {
+            let _ = awg.send_ip(&out);
+            last_activity = Instant::now();
+        }
+
+        let s = sockets.get_mut::<tcp::Socket>(h);
+        // Pump client -> AWG
+        while s.can_send() {
+            if pending_up_off < pending_up.len() {
+                match s.send_slice(&pending_up[pending_up_off..]) {
+                    Ok(n) if n > 0 => {
+                        pending_up_off += n;
+                        last_activity = Instant::now();
+                        if pending_up_off >= pending_up.len() {
+                            pending_up.clear();
+                            pending_up_off = 0;
+                        }
+                    }
+                    _ => break,
+                }
+                continue;
+            }
+            if up_eof {
+                s.close();
+                break;
+            }
+            match rx_out.try_recv() {
+                Ok(data) if !data.is_empty() => {
+                    pending_up = data;
+                    pending_up_off = 0;
+                }
+                Ok(_) => {}
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    up_eof = true;
+                    s.close();
+                    break;
+                }
+            }
+        }
+
+        // Pump AWG -> client
+        if pending_down_off < pending_down.len() {
+            match tx_in.try_send(pending_down[pending_down_off..].to_vec()) {
+                Ok(()) => {
+                    pending_down.clear();
+                    pending_down_off = 0;
+                }
+                Err(mpsc::TrySendError::Full(_)) => {}
+                Err(mpsc::TrySendError::Disconnected(_)) => break,
+            }
+        }
+        while pending_down_off >= pending_down.len() && s.can_recv() {
+            match s.recv_slice(&mut rx_buf) {
+                Ok(n) if n > 0 => {
+                    last_activity = Instant::now();
+                    match tx_in.try_send(rx_buf[..n].to_vec()) {
+                        Ok(()) => {}
+                        Err(mpsc::TrySendError::Full(v)) => {
+                            pending_down = v;
+                            pending_down_off = 0;
+                            break;
+                        }
+                        Err(mpsc::TrySendError::Disconnected(_)) => return,
+                    }
+                }
+                _ => break,
+            }
+        }
+
+        if matches!(s.state(), tcp::State::Closed | tcp::State::TimeWait) {
+            break;
+        }
+        if s.state() == tcp::State::CloseWait && !s.can_recv() && pending_down_off >= pending_down.len() {
+            break;
+        }
+        if last_activity.elapsed() > Duration::from_secs(120) {
+            break;
+        }
+    }
+    drop(tx_in);
 }
 
 fn spawn_udp_upstream(

@@ -1,16 +1,70 @@
 //! Minimal pure-Rust HTTP/1.1 + TLS (rustls + ring + webpki-roots) client.
 //! Avoids pulling in tokio/hyper/reqwest to keep Android .so minimal.
 
+use crate::h2::H2Conn;
 use crate::net::{connect_tcp_host_protected, connect_tcp_protected, ProtectFn};
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
+use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const MAX_REDIRECTS: usize = 5;
 const MAX_INTERIM_RESPONSES: usize = 8;
+const H2_IDLE_TTL: Duration = Duration::from_secs(45);
+const H2_MAX_PER_ORIGIN: usize = 2;
+const H2_MAX_ORIGINS: usize = 16;
+
+type H2PoolKey = (String, u16, Option<IpAddr>, bool);
+
+fn h2_pool() -> &'static Mutex<HashMap<H2PoolKey, Vec<H2Conn>>> {
+    static POOL: OnceLock<Mutex<HashMap<H2PoolKey, Vec<H2Conn>>>> = OnceLock::new();
+    POOL.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn h2_take(key: &H2PoolKey) -> Option<H2Conn> {
+    let mut map = h2_pool().lock().unwrap_or_else(|e| e.into_inner());
+    let list = map.get_mut(key)?;
+    while let Some(conn) = list.pop() {
+        if conn.is_reusable(H2_IDLE_TTL) {
+            if list.is_empty() {
+                map.remove(key);
+            }
+            return Some(conn);
+        }
+    }
+    map.remove(key);
+    None
+}
+
+fn h2_put(key: H2PoolKey, conn: H2Conn) {
+    if !conn.is_reusable(H2_IDLE_TTL) {
+        return;
+    }
+    let mut map = h2_pool().lock().unwrap_or_else(|e| e.into_inner());
+    if !map.contains_key(&key) && map.len() >= H2_MAX_ORIGINS {
+        map.retain(|_, v| {
+            v.retain(|c| c.is_reusable(H2_IDLE_TTL));
+            !v.is_empty()
+        });
+        if map.len() >= H2_MAX_ORIGINS {
+            if let Some(evict) = map
+                .iter()
+                .min_by_key(|(_, v)| v.iter().map(|c| c.last_used).min())
+                .map(|(k, _)| k.clone())
+            {
+                map.remove(&evict);
+            }
+        }
+    }
+    let list = map.entry(key).or_default();
+    list.retain(|c| c.is_reusable(H2_IDLE_TTL));
+    if list.len() < H2_MAX_PER_ORIGIN {
+        list.push(conn);
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct HttpResponse {
@@ -173,6 +227,24 @@ pub fn tls_client_config() -> Arc<ClientConfig> {
             .expect("ring supports TLS 1.2/1.3")
             .with_root_certificates(roots)
             .with_no_client_auth();
+        cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
+        Arc::new(cfg)
+    })
+    .clone()
+}
+
+pub(crate) fn tls_client_config_h2() -> Arc<ClientConfig> {
+    static CFG: OnceLock<Arc<ClientConfig>> = OnceLock::new();
+    CFG.get_or_init(|| {
+        let mut roots = RootCertStore::empty();
+        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        #[allow(deprecated)]
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let mut cfg = ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .expect("ring supports TLS 1.2/1.3")
+            .with_root_certificates(roots)
+            .with_no_client_auth();
         cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
         Arc::new(cfg)
     })
@@ -236,13 +308,6 @@ pub fn request(
 
     loop {
         let parsed = parse_url(&cur_url)?;
-        let conn_timeout = remaining_timeout(deadline)?.unwrap_or(Duration::ZERO);
-        let tcp = match cur_pinned {
-            Some(ip) => connect_tcp_protected(SocketAddr::new(ip, parsed.port), conn_timeout, protect),
-            None => connect_tcp_host_protected(&parsed.host, parsed.port, conn_timeout, protect),
-        }
-        .map_err(|e| format!("connect {}:{}: {e}", parsed.host, parsed.port))?;
-
         let host_header = format_host_header(&parsed);
         let mut req = format!(
             "{cur_method} {} HTTP/1.1\r\nHost: {host_header}\r\nConnection: close\r\n",
@@ -269,25 +334,17 @@ pub fn request(
             req.push_str(&format!("Content-Length: {}\r\n", cur_body.len()));
         }
         req.push_str("\r\n");
-
         let expect_body = !cur_method.eq_ignore_ascii_case("HEAD");
         let resp = if parsed.https {
-            let sni = ServerName::try_from(parsed.host.clone())
-                .map_err(|e| format!("invalid SNI {}: {e}", parsed.host))?;
-            let conn = ClientConnection::new(tls_client_config(), sni)
-                .map_err(|e| format!("tls init: {e}"))?;
-            let mut tls = StreamOwned::new(conn, tcp);
-            while tls.conn.is_handshaking() {
-                refresh_timeouts(&mut tls, deadline)?;
-                match tls.conn.complete_io(&mut tls.sock) {
-                    Ok(_) => {}
-                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                    Err(e) => return Err(format!("tls handshake: {e}")),
-                }
-            }
-            if tls.conn.alpn_protocol() == Some(b"h2".as_slice()) {
-                crate::h2::request_h2(
-                    &mut tls,
+            let pool_key: H2PoolKey = (
+                parsed.host.to_ascii_lowercase(),
+                parsed.port,
+                cur_pinned,
+                protect.is_some(),
+            );
+            let mut reused_resp: Option<HttpResponse> = None;
+            if let Some(mut h2c) = h2_take(&pool_key) {
+                match h2c.request(
                     &cur_method,
                     &parsed,
                     &host_header,
@@ -298,12 +355,70 @@ pub fn request(
                     drop_content_headers,
                     strip_auth_headers,
                     deadline,
-                )?
+                ) {
+                    Ok((r, can_reuse)) => {
+                        if can_reuse {
+                            h2_put(pool_key.clone(), h2c);
+                        }
+                        reused_resp = Some(r);
+                    }
+                    Err(_) => {
+                        // Stale pooled H2 connection; transparently retry with a fresh one.
+                    }
+                }
+            }
+            if let Some(r) = reused_resp {
+                r
             } else {
-                write_and_read(&mut tls, req.as_bytes(), cur_body, max_body, expect_body, deadline)?
+                let conn_timeout = remaining_timeout(deadline)?.unwrap_or(Duration::ZERO);
+                let tcp = match cur_pinned {
+                    Some(ip) => connect_tcp_protected(SocketAddr::new(ip, parsed.port), conn_timeout, protect),
+                    None => connect_tcp_host_protected(&parsed.host, parsed.port, conn_timeout, protect),
+                }
+                .map_err(|e| format!("connect {}:{}: {e}", parsed.host, parsed.port))?;
+
+                let sni = ServerName::try_from(parsed.host.clone())
+                    .map_err(|e| format!("invalid SNI {}: {e}", parsed.host))?;
+                let conn = ClientConnection::new(tls_client_config_h2(), sni)
+                    .map_err(|e| format!("tls init: {e}"))?;
+                let mut tls = StreamOwned::new(conn, tcp);
+                while tls.conn.is_handshaking() {
+                    refresh_timeouts(&mut tls, deadline)?;
+                    match tls.conn.complete_io(&mut tls.sock) {
+                        Ok(_) => {}
+                        Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                        Err(e) => return Err(format!("tls handshake: {e}")),
+                    }
+                }
+                if tls.conn.alpn_protocol() == Some(b"h2".as_slice()) {
+                    let mut h2c = H2Conn::connect(tls, deadline)?;
+                    let (r, can_reuse) = h2c.request(
+                        &cur_method,
+                        &parsed,
+                        &host_header,
+                        headers,
+                        cur_body,
+                        max_body,
+                        expect_body,
+                        drop_content_headers,
+                        strip_auth_headers,
+                        deadline,
+                    )?;
+                    if can_reuse {
+                        h2_put(pool_key, h2c);
+                    }
+                    r
+                } else {
+                    write_and_read(&mut tls, req.as_bytes(), cur_body, max_body, expect_body, deadline)?
+                }
             }
         } else {
-            let mut tcp: TcpStream = tcp;
+            let conn_timeout = remaining_timeout(deadline)?.unwrap_or(Duration::ZERO);
+            let mut tcp: TcpStream = match cur_pinned {
+                Some(ip) => connect_tcp_protected(SocketAddr::new(ip, parsed.port), conn_timeout, protect),
+                None => connect_tcp_host_protected(&parsed.host, parsed.port, conn_timeout, protect),
+            }
+            .map_err(|e| format!("connect {}:{}: {e}", parsed.host, parsed.port))?;
             write_and_read(&mut tcp, req.as_bytes(), cur_body, max_body, expect_body, deadline)?
         };
 

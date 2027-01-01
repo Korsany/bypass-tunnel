@@ -81,6 +81,19 @@ fn is_running_locked(st: &CoreState) -> bool {
     st.awg.as_ref().is_some_and(|a| a.is_running()) || st.netstack.is_some()
 }
 
+type AwgInterceptMap = Mutex<std::collections::HashMap<(SocketAddr, u16), std::sync::mpsc::SyncSender<Vec<u8>>>>;
+
+fn awg_intercepts() -> &'static Arc<AwgInterceptMap> {
+    static MAP: OnceLock<Arc<AwgInterceptMap>> = OnceLock::new();
+    MAP.get_or_init(|| Arc::new(Mutex::new(std::collections::HashMap::new())))
+}
+
+fn next_intercept_port() -> u16 {
+    static PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(61000);
+    let raw = PORT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    61000 + (raw % 4000)
+}
+
 fn lifecycle() -> &'static Mutex<()> {
     static LC: OnceLock<Mutex<()>> = OnceLock::new();
     LC.get_or_init(|| Mutex::new(()))
@@ -320,7 +333,22 @@ pub fn start_awg_netstack(name: &str, config_text: &str, resolved_endpoint: &str
         .or_else(|_| ep_str.to_socket_addrs().ok().and_then(|mut it| it.next()).ok_or("resolve failed"))
         .map_err(|e| format!("bad AWG endpoint {ep_str}: {e}"))?;
 
-    let on_inbound = Arc::new(|pkt: Vec<u8>| {
+    let intercepts = awg_intercepts().clone();
+    let on_inbound = Arc::new(move |pkt: Vec<u8>| {
+        if let Some((proto, src_ip, src_port, dst_port)) = parse_inbound_l4(&pkt) {
+            if proto == 6 {
+                let key = (SocketAddr::new(src_ip, src_port), dst_port);
+                let tx_opt = intercepts
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(&key)
+                    .cloned();
+                if let Some(tx) = tx_opt {
+                    let _ = tx.try_send(pkt);
+                    return;
+                }
+            }
+        }
         let ns = state().lock().unwrap_or_else(|e| e.into_inner()).netstack.clone();
         if let Some(engine) = ns {
             engine.on_awg_inbound(pkt);
@@ -765,19 +793,119 @@ pub fn traffic_json() -> String {
     state().lock().unwrap_or_else(|e| e.into_inner()).traffic.json()
 }
 
-pub fn probe_awg_trace_json(_timeout_ms: i64) -> String {
-    let (has_awg, has_ns) = {
+fn parse_inbound_l4(pkt: &[u8]) -> Option<(u8, IpAddr, u16, u16)> {
+    if pkt.is_empty() {
+        return None;
+    }
+    match pkt[0] >> 4 {
+        4 if pkt.len() >= 20 => {
+            let ihl = ((pkt[0] & 0x0F) as usize) * 4;
+            if ihl < 20 || pkt.len() < ihl + 4 {
+                return None;
+            }
+            let frag = u16::from_be_bytes([pkt[6], pkt[7]]) & 0x1FFF;
+            if frag != 0 {
+                return None;
+            }
+            let proto = pkt[9];
+            let src = IpAddr::V4(Ipv4Addr::new(pkt[12], pkt[13], pkt[14], pkt[15]));
+            let sport = u16::from_be_bytes([pkt[ihl], pkt[ihl + 1]]);
+            let dport = u16::from_be_bytes([pkt[ihl + 2], pkt[ihl + 3]]);
+            Some((proto, src, sport, dport))
+        }
+        6 if pkt.len() >= 44 => {
+            let proto = pkt[6];
+            let mut s = [0u8; 16];
+            s.copy_from_slice(&pkt[8..24]);
+            let src = IpAddr::V6(std::net::Ipv6Addr::from(s));
+            let sport = u16::from_be_bytes([pkt[40], pkt[41]]);
+            let dport = u16::from_be_bytes([pkt[42], pkt[43]]);
+            Some((proto, src, sport, dport))
+        }
+        _ => None,
+    }
+}
+
+pub fn probe_awg_trace_json(timeout_ms: i64) -> String {
+    let t0 = Instant::now();
+    let timeout = Duration::from_millis(timeout_ms.max(2000) as u64);
+    let awg = {
         let st = state().lock().unwrap_or_else(|e| e.into_inner());
-        (st.awg.as_ref().is_some_and(|a| a.is_running()), st.netstack.is_some())
+        st.awg.clone()
     };
-    let err = if has_awg && !has_ns {
-        "trace unavailable without active router"
-    } else if !has_awg {
-        "AWG tunnel not running"
-    } else {
-        "trace probe through active AWG tunnel is unavailable"
+    let Some(awg) = awg else {
+        return serde_json::json!({ "ok": false, "error": "AWG tunnel not running" }).to_string();
     };
-    serde_json::json!({ "ok": false, "error": err }).to_string()
+    if !awg.is_running() {
+        return serde_json::json!({ "ok": false, "error": "AWG tunnel not running" }).to_string();
+    }
+    let Some(local_v4) = awg.local_ipv4() else {
+        return serde_json::json!({ "ok": false, "error": "AWG missing IPv4 address" }).to_string();
+    };
+    // Use well-known Cloudflare anycast IP so probe never leaks DNS or depends on ISP resolver.
+    let dst_ip = Ipv4Addr::new(1, 1, 1, 1);
+    let dst_sa = SocketAddr::new(IpAddr::V4(dst_ip), 443);
+    let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(128);
+    let port = {
+        let mut map = awg_intercepts().lock().unwrap_or_else(|e| e.into_inner());
+        let mut chosen = 0u16;
+        for _ in 0..128 {
+            let p = next_intercept_port();
+            if !map.contains_key(&(dst_sa, p)) {
+                map.insert((dst_sa, p), tx);
+                chosen = p;
+                break;
+            }
+        }
+        if chosen == 0 {
+            return serde_json::json!({ "ok": false, "error": "no free intercept port" }).to_string();
+        }
+        chosen
+    };
+    struct InterceptGuard {
+        key: (SocketAddr, u16),
+    }
+    impl Drop for InterceptGuard {
+        fn drop(&mut self) {
+            awg_intercepts().lock().unwrap_or_else(|e| e.into_inner()).remove(&self.key);
+        }
+    }
+    let _guard = InterceptGuard { key: (dst_sa, port) };
+    let _ = awg.initiate_handshake(false);
+    let mtu = awg.mtu() as usize;
+    match oneshot_https_get_raw(&awg, local_v4, mtu, port, dst_ip, "cloudflare.com", "/cdn-cgi/trace", timeout, 4096, rx) {
+        Ok(raw) => {
+            let body = if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                &raw[pos + 4..]
+            } else {
+                &raw[..]
+            };
+            let text = String::from_utf8_lossy(body);
+            let mut ip = "";
+            let mut loc = "";
+            for line in text.lines() {
+                if let Some(v) = line.strip_prefix("ip=") {
+                    ip = v.trim();
+                }
+                if let Some(v) = line.strip_prefix("loc=") {
+                    loc = v.trim();
+                }
+            }
+            let ms = t0.elapsed().as_millis() as i64;
+            if !ip.is_empty() || !loc.is_empty() {
+                serde_json::json!({
+                    "ok": true,
+                    "ip": ip,
+                    "loc": loc.to_uppercase(),
+                    "latency_ms": ms,
+                })
+                .to_string()
+            } else {
+                serde_json::json!({ "ok": false, "error": "empty trace response" }).to_string()
+            }
+        }
+        Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+    }
 }
 
 struct SpeedTestGuard;
@@ -1029,6 +1157,170 @@ fn drain_tls_reader(
                     *started_rx = Some(Instant::now());
                 }
                 *got_bytes += n;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                *tls_eof = true;
+                return Ok(());
+            }
+            Err(e) => return Err(format!("tls body read: {e}")),
+        }
+    }
+}
+
+fn oneshot_https_get_raw(
+    tunnel: &AwgTunnel,
+    local_ip: Ipv4Addr,
+    mtu: usize,
+    local_port: u16,
+    dst_ip: Ipv4Addr,
+    host: &str,
+    path: &str,
+    timeout: Duration,
+    max_bytes: usize,
+    rx_rx: std::sync::mpsc::Receiver<Vec<u8>>,
+) -> Result<Vec<u8>, String> {
+    let t0 = Instant::now();
+    let mut dev = EphemeralDev {
+        mtu: if (576..=9000).contains(&mtu) { mtu } else { 1280 },
+        rx: VecDeque::new(),
+        tx: VecDeque::new(),
+    };
+    let mut icfg = IfaceConfig::new(HardwareAddress::Ip);
+    icfg.random_seed = (t0.elapsed().as_nanos() as u64) ^ (local_port as u64) ^ 0x72A0_51F3;
+    let mut iface = Interface::new(icfg, &mut dev, SmolInstant::from_millis(0));
+    iface.update_ip_addrs(|a| {
+        let _ = a.push(IpCidr::new(IpAddress::Ipv4(Ipv4Address::from(local_ip)), 32));
+    });
+    let _ = iface.routes_mut().add_default_ipv4_route(Ipv4Address::from(local_ip));
+
+    let mut sockets = SocketSet::new(vec![]);
+    let mut sock = tcp::Socket::new(
+        tcp::SocketBuffer::new(vec![0u8; 64 * 1024]),
+        tcp::SocketBuffer::new(vec![0u8; 16 * 1024]),
+    );
+    sock.set_congestion_control(tcp::CongestionControl::Reno);
+    sock.set_reno_initial_window(10);
+    sock.set_reno_appropriate_byte_counting(true);
+    sock.set_loss_recovery(true);
+    let h = sockets.add(sock);
+    let dst = IpEndpoint::new(IpAddress::Ipv4(Ipv4Address::from(dst_ip)), 443);
+    sockets
+        .get_mut::<tcp::Socket>(h)
+        .connect(iface.context(), dst, local_port)
+        .map_err(|e| format!("tcp connect: {e:?}"))?;
+
+    let sni = ServerName::try_from(host.to_string()).map_err(|e| e.to_string())?;
+    let mut tls = ClientConnection::new(tls_client_config(), sni).map_err(|e| e.to_string())?;
+    let req = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: bypass-tunnel-trace\r\nConnection: close\r\n\r\n");
+    let mut req_sent = false;
+    let mut out_body = Vec::new();
+    let mut buf = vec![0u8; 8192];
+    let mut tls_buf = vec![0u8; 8192];
+    let mut pending_tx: Vec<u8> = Vec::new();
+    let mut pending_tx_off = 0usize;
+    let mut tls_eof = false;
+
+    while t0.elapsed() < timeout {
+        if let Ok(p) = rx_rx.recv_timeout(Duration::from_millis(2)) {
+            dev.rx.push_back(p);
+            while let Ok(p2) = rx_rx.try_recv() {
+                dev.rx.push_back(p2);
+            }
+        }
+        let now = SmolInstant::from_micros(t0.elapsed().as_micros() as i64);
+        iface.poll(now, &mut dev, &mut sockets);
+        while let Some(out) = dev.tx.pop_front() {
+            let _ = tunnel.send_ip(&out);
+        }
+        let s = sockets.get_mut::<tcp::Socket>(h);
+        if s.state() == tcp::State::Established && !req_sent {
+            req_sent = true;
+            tls.writer().write_all(req.as_bytes()).map_err(|e| format!("tls write req: {e}"))?;
+        }
+        while pending_tx_off >= pending_tx.len() && tls.wants_write() {
+            pending_tx.clear();
+            pending_tx_off = 0;
+            tls.write_tls(&mut pending_tx).map_err(|e| format!("tls write: {e}"))?;
+            if pending_tx.is_empty() {
+                break;
+            }
+        }
+        while pending_tx_off < pending_tx.len() && s.can_send() {
+            match s.send_slice(&pending_tx[pending_tx_off..]) {
+                Ok(n) if n > 0 => pending_tx_off += n,
+                _ => break,
+            }
+            if pending_tx_off >= pending_tx.len() {
+                pending_tx.clear();
+                pending_tx_off = 0;
+                if tls.wants_write() {
+                    tls.write_tls(&mut pending_tx).map_err(|e| format!("tls write: {e}"))?;
+                }
+            }
+        }
+        while s.can_recv() {
+            match s.recv_slice(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    let mut slice = &buf[..n];
+                    while !slice.is_empty() {
+                        match tls.read_tls(&mut slice) {
+                            Ok(0) => break,
+                            Ok(_) => {}
+                            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                            Err(e) if e.to_string().contains("message buffer full") => {
+                                tls.process_new_packets().map_err(|pe| format!("tls error: {pe}"))?;
+                                drain_tls_vec(&mut tls, &mut tls_buf, &mut out_body, max_bytes, &mut tls_eof)?;
+                                continue;
+                            }
+                            Err(e) => return Err(format!("tls read: {e}")),
+                        }
+                        tls.process_new_packets().map_err(|e| format!("tls error: {e}"))?;
+                        drain_tls_vec(&mut tls, &mut tls_buf, &mut out_body, max_bytes, &mut tls_eof)?;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        drain_tls_vec(&mut tls, &mut tls_buf, &mut out_body, max_bytes, &mut tls_eof)?;
+        if out_body.len() >= max_bytes || tls_eof {
+            break;
+        }
+        if matches!(s.state(), tcp::State::Closed | tcp::State::TimeWait) {
+            break;
+        }
+        if s.state() == tcp::State::CloseWait && !s.can_recv() && tls_eof {
+            break;
+        }
+    }
+    if out_body.is_empty() {
+        return Err("trace timeout".into());
+    }
+    Ok(out_body)
+}
+
+fn drain_tls_vec(
+    tls: &mut ClientConnection,
+    buf: &mut [u8],
+    out: &mut Vec<u8>,
+    max_bytes: usize,
+    tls_eof: &mut bool,
+) -> Result<(), String> {
+    loop {
+        match tls.reader().read(buf) {
+            Ok(0) => {
+                *tls_eof = true;
+                return Ok(());
+            }
+            Ok(n) => {
+                let room = max_bytes.saturating_sub(out.len());
+                if room > 0 {
+                    out.extend_from_slice(&buf[..n.min(room)]);
+                }
+                if out.len() >= max_bytes {
+                    return Ok(());
+                }
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {

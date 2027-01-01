@@ -1,6 +1,6 @@
-//! Minimal pure-Rust synchronous HTTP/2 (single-stream) client over rustls.
-//! Exists so DoH endpoints that require HTTP/2 (e.g. dns.nullsproxy.com, dns.malw.link)
-//! work directly without pulling in tokio/h2/reqwest.
+//! Minimal pure-Rust synchronous HTTP/2 (single active stream per conn, keep-alive pooled)
+//! client over rustls. Exists so DoH endpoints that require HTTP/2 (e.g. dns.nullsproxy.com,
+//! dns.malw.link) work directly and reuse TLS+H2 connections without tokio/h2/reqwest.
 
 use crate::http::{HttpResponse, ParsedUrl};
 use rustls::{ClientConnection, StreamOwned};
@@ -308,8 +308,6 @@ fn hpack_decode_str(data: &[u8], pos: &mut usize) -> Result<Option<String>, Stri
     let raw = &data[*pos..end];
     *pos = end;
     if huffman {
-        // Non-critical Huffman-encoded header values (status is normally indexed or ASCII digits).
-        // Decode ASCII digits/punctuation if we only need :status or skip cleanly via None.
         return Ok(None);
     }
     Ok(Some(String::from_utf8_lossy(raw).into_owned()))
@@ -337,14 +335,12 @@ fn decode_response_headers(block: &[u8], dyn_table: &mut Vec<(String, String)>) 
     while pos < block.len() {
         let b = block[pos];
         let (name_opt, val_opt, index_new) = if (b & 0x80) != 0 {
-            // Indexed Header Field
             let idx = hpack_decode_int(block, &mut pos, 7)?;
             match lookup(idx, dyn_table) {
                 Some((k, v)) => (Some(k), Some(v), false),
                 None => (None, None, false),
             }
         } else if (b & 0xC0) == 0x40 {
-            // Literal Header Field with Incremental Indexing
             let idx = hpack_decode_int(block, &mut pos, 6)?;
             let name = if idx == 0 {
                 hpack_decode_str(block, &mut pos)?
@@ -354,14 +350,12 @@ fn decode_response_headers(block: &[u8], dyn_table: &mut Vec<(String, String)>) 
             let val = hpack_decode_str(block, &mut pos)?;
             (name, val, true)
         } else if (b & 0xE0) == 0x20 {
-            // Dynamic Table Size Update
             let new_size = hpack_decode_int(block, &mut pos, 5)?;
             if new_size == 0 {
                 dyn_table.clear();
             }
             continue;
         } else {
-            // Literal without Indexing / Never Indexed
             let idx = hpack_decode_int(block, &mut pos, 4)?;
             let name = if idx == 0 {
                 hpack_decode_str(block, &mut pos)?
@@ -393,200 +387,261 @@ fn decode_response_headers(block: &[u8], dyn_table: &mut Vec<(String, String)>) 
     Ok((status, headers))
 }
 
-pub(crate) fn request_h2(
-    tls: &mut StreamOwned<ClientConnection, TcpStream>,
-    method: &str,
-    parsed: &ParsedUrl,
-    authority: &str,
-    headers: &[(&str, &str)],
-    body: &[u8],
-    max_body: usize,
-    expect_body: bool,
-    drop_content_headers: bool,
-    strip_auth_headers: bool,
-    deadline: Option<Instant>,
-) -> Result<HttpResponse, String> {
-    // 1. Send client preface + SETTINGS (ENABLE_PUSH=0, INITIAL_WINDOW_SIZE=1MB) + conn WINDOW_UPDATE.
-    let mut settings_payload = [0u8; 12];
-    settings_payload[0..2].copy_from_slice(&2u16.to_be_bytes()); // SETTINGS_ENABLE_PUSH
-    settings_payload[2..6].copy_from_slice(&0u32.to_be_bytes());
-    settings_payload[6..8].copy_from_slice(&4u16.to_be_bytes()); // SETTINGS_INITIAL_WINDOW_SIZE
-    settings_payload[8..12].copy_from_slice(&INIT_WINDOW.to_be_bytes());
+/// Reusable single-active-stream HTTP/2 connection kept alive in `http.rs`.
+pub(crate) struct H2Conn {
+    tls: StreamOwned<ClientConnection, TcpStream>,
+    next_stream_id: u32,
+    dyn_table: Vec<(String, String)>,
+    goaway: bool,
+    pub(crate) last_used: Instant,
+}
 
-    let mut init_buf = Vec::with_capacity(CLIENT_PREFACE.len() + 9 + 12 + 9 + 4);
-    init_buf.extend_from_slice(CLIENT_PREFACE);
-    init_buf.extend_from_slice(&[0, 0, 12, FRAME_SETTINGS, 0, 0, 0, 0, 0]);
-    init_buf.extend_from_slice(&settings_payload);
-    // Increase connection receive window from 64KB default to 1MB + 64KB.
-    init_buf.extend_from_slice(&[0, 0, 4, FRAME_WINDOW_UPDATE, 0, 0, 0, 0, 0]);
-    init_buf.extend_from_slice(&INIT_WINDOW.to_be_bytes());
-    write_all_dl(tls, &init_buf, deadline)?;
+impl H2Conn {
+    pub(crate) fn connect(
+        mut tls: StreamOwned<ClientConnection, TcpStream>,
+        deadline: Option<Instant>,
+    ) -> Result<Self, String> {
+        let mut settings_payload = [0u8; 12];
+        settings_payload[0..2].copy_from_slice(&2u16.to_be_bytes()); // SETTINGS_ENABLE_PUSH = 0
+        settings_payload[2..6].copy_from_slice(&0u32.to_be_bytes());
+        settings_payload[6..8].copy_from_slice(&4u16.to_be_bytes()); // SETTINGS_INITIAL_WINDOW_SIZE = 1MB
+        settings_payload[8..12].copy_from_slice(&INIT_WINDOW.to_be_bytes());
 
-    // 2. Send request HEADERS on stream 1.
-    let hdr_block = encode_req_headers(
-        method,
-        parsed,
-        authority,
-        headers,
-        body.len(),
-        drop_content_headers,
-        strip_auth_headers,
-    );
-    let hdr_flags = FLAG_END_HEADERS | if body.is_empty() { FLAG_END_STREAM } else { 0 };
-    write_frame(tls, FRAME_HEADERS, hdr_flags, 1, &hdr_block, deadline)?;
+        let mut init_buf = Vec::with_capacity(CLIENT_PREFACE.len() + 9 + 12 + 9 + 4);
+        init_buf.extend_from_slice(CLIENT_PREFACE);
+        init_buf.extend_from_slice(&[0, 0, 12, FRAME_SETTINGS, 0, 0, 0, 0, 0]);
+        init_buf.extend_from_slice(&settings_payload);
+        init_buf.extend_from_slice(&[0, 0, 4, FRAME_WINDOW_UPDATE, 0, 0, 0, 0, 0]);
+        init_buf.extend_from_slice(&INIT_WINDOW.to_be_bytes());
+        write_all_dl(&mut tls, &init_buf, deadline)?;
 
-    // 3. Send request DATA frames if body is non-empty.
-    if !body.is_empty() {
-        let mut off = 0usize;
-        while off < body.len() {
-            let end = (off + MAX_DATA_CHUNK).min(body.len());
-            let flags = if end == body.len() { FLAG_END_STREAM } else { 0 };
-            write_frame(tls, FRAME_DATA, flags, 1, &body[off..end], deadline)?;
-            off = end;
-        }
+        Ok(Self {
+            tls,
+            next_stream_id: 1,
+            dyn_table: Vec::new(),
+            goaway: false,
+            last_used: Instant::now(),
+        })
     }
 
-    // 4. Read frames until END_STREAM on stream 1 (or max_body reached).
-    let mut dyn_table: Vec<(String, String)> = Vec::new();
-    let mut status = 0u16;
-    let mut resp_headers: Vec<(String, String)> = Vec::new();
-    let mut resp_body = Vec::new();
-    let mut header_block = Vec::new();
-    let mut in_headers = false;
-    let mut headers_end_stream = false;
-    let mut got_final_headers = false;
+    pub(crate) fn is_reusable(&self, max_idle: Duration) -> bool {
+        !self.goaway
+            && self.next_stream_id < 0x4000_0000
+            && self.last_used.elapsed() < max_idle
+    }
 
-    loop {
-        let (ftype, flags, stream_id, payload) = read_frame(tls, deadline)?;
-        match ftype {
-            FRAME_SETTINGS => {
-                if (flags & FLAG_ACK) == 0 {
-                    write_frame(tls, FRAME_SETTINGS, FLAG_ACK, 0, &[], deadline)?;
-                }
+    pub(crate) fn request(
+        &mut self,
+        method: &str,
+        parsed: &ParsedUrl,
+        authority: &str,
+        headers: &[(&str, &str)],
+        body: &[u8],
+        max_body: usize,
+        expect_body: bool,
+        drop_content_headers: bool,
+        strip_auth_headers: bool,
+        deadline: Option<Instant>,
+    ) -> Result<(HttpResponse, bool), String> {
+        let my_stream = self.next_stream_id;
+        self.next_stream_id = self.next_stream_id.saturating_add(2);
+
+        let hdr_block = encode_req_headers(
+            method,
+            parsed,
+            authority,
+            headers,
+            body.len(),
+            drop_content_headers,
+            strip_auth_headers,
+        );
+        let hdr_flags = FLAG_END_HEADERS | if body.is_empty() { FLAG_END_STREAM } else { 0 };
+        write_frame(&mut self.tls, FRAME_HEADERS, hdr_flags, my_stream, &hdr_block, deadline)?;
+
+        if !body.is_empty() {
+            let mut off = 0usize;
+            while off < body.len() {
+                let end = (off + MAX_DATA_CHUNK).min(body.len());
+                let flags = if end == body.len() { FLAG_END_STREAM } else { 0 };
+                write_frame(&mut self.tls, FRAME_DATA, flags, my_stream, &body[off..end], deadline)?;
+                off = end;
             }
-            FRAME_PING => {
-                if (flags & FLAG_ACK) == 0 && payload.len() == 8 {
-                    write_frame(tls, FRAME_PING, FLAG_ACK, 0, &payload, deadline)?;
-                }
-            }
-            FRAME_WINDOW_UPDATE => {}
-            FRAME_RST_STREAM if stream_id == 1 => {
-                let code = if payload.len() >= 4 {
-                    u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]])
-                } else {
-                    0
-                };
-                return Err(format!("HTTP/2 RST_STREAM code={code}"));
-            }
-            FRAME_GOAWAY => {
-                let last_id = if payload.len() >= 4 {
-                    u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]]) & 0x7FFF_FFFF
-                } else {
-                    0
-                };
-                if !got_final_headers && last_id < 1 {
-                    return Err("HTTP/2 GOAWAY before response".into());
-                }
-                if got_final_headers {
-                    break;
-                }
-            }
-            FRAME_HEADERS if stream_id == 1 => {
-                let mut slice = payload.as_slice();
-                let mut pad_len = 0usize;
-                if (flags & FLAG_PADDED) != 0 {
-                    if slice.is_empty() {
-                        return Err("HTTP/2 bad padded HEADERS".into());
+        }
+
+        let mut status = 0u16;
+        let mut resp_headers: Vec<(String, String)> = Vec::new();
+        let mut resp_body = Vec::new();
+        let mut header_block = Vec::new();
+        let mut in_headers = false;
+        let mut headers_end_stream = false;
+        let mut got_final_headers = false;
+        let mut truncated = false;
+
+        loop {
+            let (ftype, flags, stream_id, payload) = read_frame(&mut self.tls, deadline)?;
+            match ftype {
+                FRAME_SETTINGS => {
+                    if (flags & FLAG_ACK) == 0 {
+                        write_frame(&mut self.tls, FRAME_SETTINGS, FLAG_ACK, 0, &[], deadline)?;
                     }
-                    pad_len = slice[0] as usize;
-                    slice = &slice[1..];
                 }
-                if (flags & FLAG_PRIORITY) != 0 {
-                    if slice.len() < 5 {
-                        return Err("HTTP/2 short priority HEADERS".into());
+                FRAME_PING => {
+                    if (flags & FLAG_ACK) == 0 && payload.len() == 8 {
+                        write_frame(&mut self.tls, FRAME_PING, FLAG_ACK, 0, &payload, deadline)?;
                     }
-                    slice = &slice[5..];
                 }
-                if pad_len > slice.len() {
-                    return Err("HTTP/2 HEADERS pad overflow".into());
+                FRAME_WINDOW_UPDATE => {}
+                FRAME_RST_STREAM if stream_id == my_stream => {
+                    let code = if payload.len() >= 4 {
+                        u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]])
+                    } else {
+                        0
+                    };
+                    return Err(format!("HTTP/2 RST_STREAM code={code}"));
                 }
-                let frag = &slice[..slice.len() - pad_len];
-                header_block.clear();
-                header_block.extend_from_slice(frag);
-                headers_end_stream = (flags & FLAG_END_STREAM) != 0;
-                if (flags & FLAG_END_HEADERS) != 0 {
-                    let (st, hdrs) = decode_response_headers(&header_block, &mut dyn_table)?;
-                    header_block.clear();
-                    if (100..=199).contains(&st) && st != 101 && !headers_end_stream {
-                        continue;
+                FRAME_GOAWAY => {
+                    self.goaway = true;
+                    let last_id = if payload.len() >= 4 {
+                        u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]]) & 0x7FFF_FFFF
+                    } else {
+                        0
+                    };
+                    if !got_final_headers && last_id < my_stream {
+                        return Err("HTTP/2 GOAWAY before response".into());
                     }
-                    status = st;
-                    resp_headers = hdrs;
-                    got_final_headers = true;
-                    if headers_end_stream || !expect_body || status == 204 || status == 304 {
-                        break;
-                    }
-                } else {
-                    in_headers = true;
-                }
-            }
-            FRAME_CONTINUATION if stream_id == 1 && in_headers => {
-                if header_block.len() + payload.len() > MAX_HEADER_BLOCK {
-                    return Err("HTTP/2 header block too large".into());
-                }
-                header_block.extend_from_slice(&payload);
-                if (flags & FLAG_END_HEADERS) != 0 {
-                    in_headers = false;
-                    let (st, hdrs) = decode_response_headers(&header_block, &mut dyn_table)?;
-                    header_block.clear();
-                    if (100..=199).contains(&st) && st != 101 && !headers_end_stream {
-                        continue;
-                    }
-                    status = st;
-                    resp_headers = hdrs;
-                    got_final_headers = true;
-                    if headers_end_stream || !expect_body || status == 204 || status == 304 {
+                    if got_final_headers {
                         break;
                     }
                 }
-            }
-            FRAME_DATA if stream_id == 1 => {
-                let mut slice = payload.as_slice();
-                if (flags & FLAG_PADDED) != 0 {
-                    if slice.is_empty() {
-                        return Err("HTTP/2 bad padded DATA".into());
+                FRAME_HEADERS if stream_id == my_stream => {
+                    let mut slice = payload.as_slice();
+                    let mut pad_len = 0usize;
+                    if (flags & FLAG_PADDED) != 0 {
+                        if slice.is_empty() {
+                            return Err("HTTP/2 bad padded HEADERS".into());
+                        }
+                        pad_len = slice[0] as usize;
+                        slice = &slice[1..];
                     }
-                    let pad = slice[0] as usize;
-                    slice = &slice[1..];
-                    if pad > slice.len() {
-                        return Err("HTTP/2 DATA pad overflow".into());
+                    if (flags & FLAG_PRIORITY) != 0 {
+                        if slice.len() < 5 {
+                            return Err("HTTP/2 short priority HEADERS".into());
+                        }
+                        slice = &slice[5..];
                     }
-                    slice = &slice[..slice.len() - pad];
+                    if pad_len > slice.len() {
+                        return Err("HTTP/2 HEADERS pad overflow".into());
+                    }
+                    let frag = &slice[..slice.len() - pad_len];
+                    header_block.clear();
+                    header_block.extend_from_slice(frag);
+                    headers_end_stream = (flags & FLAG_END_STREAM) != 0;
+                    if (flags & FLAG_END_HEADERS) != 0 {
+                        let (st, hdrs) = decode_response_headers(&header_block, &mut self.dyn_table)?;
+                        header_block.clear();
+                        if (100..=199).contains(&st) && st != 101 && !headers_end_stream {
+                            continue;
+                        }
+                        status = st;
+                        resp_headers = hdrs;
+                        got_final_headers = true;
+                        if headers_end_stream || !expect_body || status == 204 || status == 304 {
+                            if !headers_end_stream && (!expect_body || status == 204 || status == 304) {
+                                truncated = true;
+                            }
+                            break;
+                        }
+                    } else {
+                        in_headers = true;
+                    }
                 }
-                let room = max_body.saturating_sub(resp_body.len());
-                if room > 0 && !slice.is_empty() {
-                    let take = room.min(slice.len());
-                    resp_body.extend_from_slice(&slice[..take]);
+                FRAME_CONTINUATION if stream_id == my_stream && in_headers => {
+                    if header_block.len() + payload.len() > MAX_HEADER_BLOCK {
+                        return Err("HTTP/2 header block too large".into());
+                    }
+                    header_block.extend_from_slice(&payload);
+                    if (flags & FLAG_END_HEADERS) != 0 {
+                        in_headers = false;
+                        let (st, hdrs) = decode_response_headers(&header_block, &mut self.dyn_table)?;
+                        header_block.clear();
+                        if (100..=199).contains(&st) && st != 101 && !headers_end_stream {
+                            continue;
+                        }
+                        status = st;
+                        resp_headers = hdrs;
+                        got_final_headers = true;
+                        if headers_end_stream || !expect_body || status == 204 || status == 304 {
+                            if !headers_end_stream && (!expect_body || status == 204 || status == 304) {
+                                truncated = true;
+                            }
+                            break;
+                        }
+                    }
                 }
-                if (flags & FLAG_END_STREAM) != 0 || resp_body.len() >= max_body {
-                    break;
+                FRAME_DATA if stream_id == my_stream => {
+                    let mut slice = payload.as_slice();
+                    if (flags & FLAG_PADDED) != 0 {
+                        if slice.is_empty() {
+                            return Err("HTTP/2 bad padded DATA".into());
+                        }
+                        let pad = slice[0] as usize;
+                        slice = &slice[1..];
+                        if pad > slice.len() {
+                            return Err("HTTP/2 DATA pad overflow".into());
+                        }
+                        slice = &slice[..slice.len() - pad];
+                    }
+                    let room = max_body.saturating_sub(resp_body.len());
+                    if room > 0 && !slice.is_empty() {
+                        let take = room.min(slice.len());
+                        resp_body.extend_from_slice(&slice[..take]);
+                    }
+                    let end_stream = (flags & FLAG_END_STREAM) != 0;
+                    if end_stream {
+                        break;
+                    }
+                    if resp_body.len() >= max_body {
+                        truncated = true;
+                        break;
+                    }
+                    if !payload.is_empty() {
+                        let inc = (payload.len() as u32).to_be_bytes();
+                        let _ = write_frame(&mut self.tls, FRAME_WINDOW_UPDATE, 0, 0, &inc, deadline);
+                        let _ = write_frame(&mut self.tls, FRAME_WINDOW_UPDATE, 0, my_stream, &inc, deadline);
+                    }
                 }
-                if !payload.is_empty() {
-                    let inc = (payload.len() as u32).to_be_bytes();
-                    let _ = write_frame(tls, FRAME_WINDOW_UPDATE, 0, 0, &inc, deadline);
-                    let _ = write_frame(tls, FRAME_WINDOW_UPDATE, 0, 1, &inc, deadline);
+                // Ignore late frames from previous completed streams, keep decoding HPACK
+                // headers if any came from a prior stream so dynamic table stays synced.
+                FRAME_HEADERS if stream_id < my_stream && (flags & FLAG_END_HEADERS) != 0 => {
+                    let mut slice = payload.as_slice();
+                    let mut pad_len = 0usize;
+                    if (flags & FLAG_PADDED) != 0 && !slice.is_empty() {
+                        pad_len = slice[0] as usize;
+                        slice = &slice[1..];
+                    }
+                    if (flags & FLAG_PRIORITY) != 0 && slice.len() >= 5 {
+                        slice = &slice[5..];
+                    }
+                    if pad_len <= slice.len() {
+                        let _ = decode_response_headers(&slice[..slice.len() - pad_len], &mut self.dyn_table);
+                    }
                 }
+                _ => {}
             }
-            _ => {}
         }
-    }
 
-    if status == 0 {
-        return Err("HTTP/2 missing :status".into());
+        if status == 0 {
+            return Err("HTTP/2 missing :status".into());
+        }
+        self.last_used = Instant::now();
+        let can_reuse = !truncated && !self.goaway && self.next_stream_id < 0x4000_0000;
+        Ok((
+            HttpResponse {
+                status,
+                headers: resp_headers,
+                body: resp_body,
+            },
+            can_reuse,
+        ))
     }
-    Ok(HttpResponse {
-        status,
-        headers: resp_headers,
-        body: resp_body,
-    })
 }

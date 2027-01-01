@@ -1,7 +1,7 @@
 package dev.bypasstunnel.rust;
 
 import android.app.Activity;
-import android.app.AlertDialog;
+import android.app.Dialog;
 import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProvider;
@@ -16,6 +16,7 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.VpnService;
 import android.os.Build;
 import android.os.Bundle;
@@ -478,12 +479,89 @@ public final class RustWidgets {
 
         renderPreview.run();
 
-        new AlertDialog.Builder(ctx, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Настройка виджетов")
-            .setView(root)
-            .setPositiveButton("Сохранить", (dlg, w) -> saveStyle(ctx, style))
-            .setNegativeButton("Отмена", null)
-            .show();
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(0xFF141414);
+        cardBg.setCornerRadius(22 * d);
+        cardBg.setStroke((int) Math.max(1f, d), 0xFF2A2A2A);
+
+        LinearLayout card = new LinearLayout(ctx);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(cardBg);
+        card.setPadding((int) (20 * d), (int) (18 * d), (int) (20 * d), (int) (18 * d));
+
+        TextView tvTitle = new TextView(ctx);
+        tvTitle.setText("Настройка виджетов");
+        tvTitle.setTextColor(0xFFF5F5F5);
+        tvTitle.setTextSize(17f);
+        tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.bottomMargin = (int) (10 * d);
+        card.addView(tvTitle, tlp);
+
+        root.setPadding(0, 0, 0, (int) (14 * d));
+        card.addView(root);
+
+        android.content.res.ColorStateList greenTint = android.content.res.ColorStateList.valueOf(0xFF4ADE80);
+        if (Build.VERSION.SDK_INT >= 21) {
+            sbOpacity.setProgressTintList(greenTint);
+            sbOpacity.setThumbTintList(greenTint);
+            sbRadius.setProgressTintList(greenTint);
+            sbRadius.setThumbTintList(greenTint);
+        }
+
+        LinearLayout btns = new LinearLayout(ctx);
+        btns.setOrientation(LinearLayout.HORIZONTAL);
+        TextView btnCancel = makeWidgetDialogBtn(ctx, d, "Отмена", false);
+        TextView btnSave = makeWidgetDialogBtn(ctx, d, "Сохранить", true);
+        LinearLayout.LayoutParams blp1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        blp1.rightMargin = (int) (8 * d);
+        LinearLayout.LayoutParams blp2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        btns.addView(btnCancel, blp1);
+        btns.addView(btnSave, blp2);
+        card.addView(btns);
+
+        Dialog dlg = new Dialog(ctx);
+        dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        LinearLayout wrap = new LinearLayout(ctx);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setPadding((int) (18 * d), (int) (18 * d), (int) (18 * d), (int) (18 * d));
+        wrap.addView(card, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        dlg.setContentView(wrap);
+        android.view.Window w = dlg.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            w.setGravity(Gravity.CENTER);
+        }
+        btnCancel.setOnClickListener(v -> dlg.dismiss());
+        btnSave.setOnClickListener(v -> {
+            saveStyle(ctx, style);
+            dlg.dismiss();
+        });
+        dlg.show();
+    }
+
+    private static TextView makeWidgetDialogBtn(Context ctx, float d, String label, boolean primary) {
+        TextView tv = new TextView(ctx);
+        tv.setText(label);
+        tv.setGravity(Gravity.CENTER);
+        tv.setTextSize(13.5f);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setPadding((int) (16 * d), (int) (11 * d), (int) (16 * d), (int) (11 * d));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(14 * d);
+        if (primary) {
+            tv.setTextColor(0xFF111111);
+            bg.setColor(0xFFEDEDED);
+        } else {
+            tv.setTextColor(0xFFD8D8D8);
+            bg.setColor(0xFF242424);
+            bg.setStroke((int) Math.max(1f, d), 0xFF333333);
+        }
+        tv.setBackground(bg);
+        return tv;
     }
 
     private interface BoolConsumer { void accept(boolean v); }

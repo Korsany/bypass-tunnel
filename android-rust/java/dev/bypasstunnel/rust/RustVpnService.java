@@ -635,6 +635,7 @@ public class RustVpnService extends VpnService {
             String label = routingMode;
             String ep = "";
             boolean awgActive = false;
+            boolean awgHasIpv6 = false;
             if (s.optBoolean("enable_awg", true)) {
                 ensureBaseProfiles(this);
                 JSONObject listResp = new JSONObject(RustCore.nativeHandleCmd("list_profiles", "{}"));
@@ -706,6 +707,15 @@ public class RustVpnService extends VpnService {
                         RustCore.nativeHandleCmd("select_profile", new JSONObject().put("name", cand).toString());
                         awgOk = true;
                         awgActive = true;
+                        JSONArray candAddrs = meta.optJSONArray("addresses");
+                        if (candAddrs != null) {
+                            for (int ai = 0; ai < candAddrs.length(); ai++) {
+                                if (candAddrs.optString(ai, "").contains(":")) {
+                                    awgHasIpv6 = true;
+                                    break;
+                                }
+                            }
+                        }
                         break;
                     } catch (Throwable e) {
                         lastErr = e;
@@ -741,6 +751,15 @@ public class RustVpnService extends VpnService {
                     label = selName.replace(".conf", "");
                     awgOk = true;
                     awgActive = true;
+                    JSONArray warpAddrs = meta.optJSONArray("addresses");
+                    if (warpAddrs != null) {
+                        for (int ai = 0; ai < warpAddrs.length(); ai++) {
+                            if (warpAddrs.optString(ai, "").contains(":")) {
+                                awgHasIpv6 = true;
+                                break;
+                            }
+                        }
+                    }
                 }
                 if (!awgOk) {
                     throw lastErr != null ? lastErr : new RuntimeException("Не удалось подключить AmneziaWG");
@@ -766,10 +785,41 @@ public class RustVpnService extends VpnService {
                 .addAddress("10.0.0.2", 24)
                 .addDnsServer("10.0.0.1");
             applyRoutes(b, bypassLan);
-            try {
-                b.addAddress("fd00::2", 64);
-                b.addRoute(bypassLan ? "2000::" : "::", bypassLan ? 3 : 0);
-            } catch (Throwable ignored) {}
+            boolean useIpv6 = awgHasIpv6;
+            if (!useIpv6) {
+                try {
+                    ConnectivityManager cm6 = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+                    Network phys6 = cm6 != null ? findPhysicalNetwork(cm6) : null;
+                    if (cm6 != null && phys6 != null) {
+                        android.net.LinkProperties lp = cm6.getLinkProperties(phys6);
+                        if (lp != null) {
+                            for (android.net.LinkAddress la : lp.getLinkAddresses()) {
+                                java.net.InetAddress ia = la.getAddress();
+                                if (ia instanceof java.net.Inet6Address
+                                    && !ia.isLinkLocalAddress()
+                                    && !ia.isLoopbackAddress()) {
+                                    useIpv6 = true;
+                                    break;
+                                }
+                            }
+                            if (!useIpv6 && android.os.Build.VERSION.SDK_INT >= 29) {
+                                for (android.net.RouteInfo ri : lp.getRoutes()) {
+                                    if (ri.isDefaultRoute() && ri.getDestination().getAddress() instanceof java.net.Inet6Address) {
+                                        useIpv6 = true;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            }
+            if (useIpv6) {
+                try {
+                    b.addAddress("fd00::2", 64);
+                    b.addRoute(bypassLan ? "2000::" : "::", bypassLan ? 3 : 0);
+                } catch (Throwable ignored) {}
+            }
             try { b.addDisallowedApplication(getPackageName()); } catch (Throwable ignored) {}
             if (!"whitelist".equals(s.optString("filter_mode", "blacklist"))) {
                 java.util.Set<String> aiSet = new java.util.HashSet<>();
