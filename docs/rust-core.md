@@ -27,7 +27,15 @@
   Повторить:
       cd core && go build -o /tmp/awgpeer ./cmd/awgpeer
       cd ../core-rs/interop && AWG_PEER=/tmp/awgpeer cargo +1.97.0 run --release
-- Замена gVisor (smoltcp): не начата.
+- Замена gVisor (`smoltcp 0.12.0`, `core-rs/smoltcp-proto`): **тянет с запасом**.
+  - `RSS_START`: `2 196 KiB` (для сравнения Go+gVisor пустой процесс: `7 948 KiB`).
+  - Конкурентность (256 TCP IPv4+IPv6 + 100 UDP, буфер 16 KiB × 2 стороны): `256/256` TCP, `100/100` UDP, `dns_hits=20`, `idle_poll=None` (нет пробуждений в простое), `VmRSS=25 040 KiB` (из них ~16 MiB — сами буферы обоих стеков в тесте).
+  - Скорость 64 MiB TCP (1 поток, буфер 256 KiB, `CongestionControl::Cubic`):
+    - MTU 1280 IPv4: `1 754.2 MiB/s` (`max_pkt=1280`)
+    - MTU 1280 IPv6: `1 547.6 MiB/s` (`max_pkt=1280`)
+    - MTU 1400 IPv4: `2 334.8 MiB/s` (`max_pkt=1400`)
+  - Ограничения/замечания: нужен `set_any_ip(true)` + default route на свой IP; замер скорости/RSS gVisor в одном процессе не завершился (ReadContext завис в тестовом loopback-релее).
+  - Повторить: `cd core-rs/smoltcp-proto && cargo run --release`.
 
 ## Этап 2
 - config: перенесён (core-rs/src/config.rs), `cargo test` прошёл (9/9 golden + zip).
