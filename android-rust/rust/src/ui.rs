@@ -926,9 +926,6 @@ impl UiState {
             y += 72.0;
         }
 
-        if !self.probe_text.is_empty() {
-            y = self.draw_mono_card(r, x, w, y, "Проверка связи", &self.probe_text);
-        }
         if !self.vpn.connecting && !self.vpn.error.is_empty() {
             y = self.draw_mono_card_col(r, x, w, y, "Ошибка", &self.vpn.error, C_ERR);
         }

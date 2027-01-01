@@ -23,6 +23,7 @@ import android.view.MotionEvent;
 import android.view.Window;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 import core.Core;
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
@@ -823,69 +824,215 @@ public class MainActivity extends Activity {
             .show();
     }
 
-    private void showTextDialog(String key, String title, String value, boolean multi) {
-        EditText et = new EditText(this);
-        et.setText(value);
-        et.setTextColor(Color.parseColor("#F2F2F2"));
-        et.setHintTextColor(Color.parseColor("#777777"));
-        et.setBackgroundColor(Color.parseColor("#272727"));
-        int pad = (int) (14 * getResources().getDisplayMetrics().density);
-        et.setPadding(pad, pad, pad, pad);
-        if (multi) {
-            et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-            et.setMinLines(4);
-            et.setMaxLines(8);
-        } else {
-            et.setInputType(InputType.TYPE_CLASS_TEXT);
-            et.setSingleLine(true);
+    private int dp(float v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    private android.graphics.drawable.GradientDrawable roundedBg(String fillHex, float radiusDp, String strokeHex, float strokeDp) {
+        android.graphics.drawable.GradientDrawable gd = new android.graphics.drawable.GradientDrawable();
+        gd.setColor(Color.parseColor(fillHex));
+        gd.setCornerRadius(dp(radiusDp));
+        if (strokeHex != null && strokeDp > 0f) {
+            gd.setStroke(dp(strokeDp), Color.parseColor(strokeHex));
         }
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(title)
-            .setView(et)
-            .setPositiveButton("Сохранить", (d, w) -> {
-                try {
-                    pushEvent("field", new JSONObject()
-                        .put("key", key)
-                        .put("value", et.getText().toString())
-                        .toString());
-                } catch (Throwable ignored) {}
-            })
-            .setNegativeButton("Отмена", null)
-            .show();
+        return gd;
+    }
+
+    private EditText makeDarkInput(String text, String hint, boolean multi, int minLines, int maxLines) {
+        EditText et = new EditText(this);
+        et.setText(text);
+        et.setHint(hint);
+        et.setTextColor(Color.parseColor("#F2F2F2"));
+        et.setHintTextColor(Color.parseColor("#737373"));
+        et.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, multi ? 13.5f : 14.5f);
+        et.setBackground(roundedBg("#202020", 14f, "#343434", 1f));
+        et.setPadding(dp(14), dp(12), dp(14), dp(12));
+        et.setOnFocusChangeListener((v, hasFocus) ->
+            v.setBackground(roundedBg("#202020", 14f, hasFocus ? "#4ADE80" : "#343434", hasFocus ? 1.2f : 1f))
+        );
+        if (multi) {
+            et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            et.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
+            et.setMinLines(minLines);
+            et.setMaxLines(maxLines);
+            et.setHorizontallyScrolling(false);
+        } else {
+            et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            et.setSingleLine(true);
+            et.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        }
+        et.setSelection(et.getText().length());
+        return et;
+    }
+
+    private TextView makeDialogBtn(String label, boolean primary, boolean danger) {
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setGravity(android.view.Gravity.CENTER);
+        tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        tv.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        tv.setPadding(dp(16), dp(11), dp(16), dp(11));
+        if (primary) {
+            tv.setTextColor(Color.parseColor("#111111"));
+            tv.setBackground(roundedBg("#EDEDED", 14f, null, 0f));
+        } else if (danger) {
+            tv.setTextColor(Color.parseColor("#F87171"));
+            tv.setBackground(roundedBg("#261B1B", 14f, "#4A2B2B", 1f));
+        } else {
+            tv.setTextColor(Color.parseColor("#D8D8D8"));
+            tv.setBackground(roundedBg("#242424", 14f, "#333333", 1f));
+        }
+        return tv;
+    }
+
+    private LinearLayout makeDarkDialogCard(String title, Runnable onClear) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(roundedBg("#141414", 22f, "#2A2A2A", 1f));
+        card.setPadding(dp(20), dp(18), dp(20), dp(18));
+
+        LinearLayout hdr = new LinearLayout(this);
+        hdr.setOrientation(LinearLayout.HORIZONTAL);
+        hdr.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText(title);
+        tvTitle.setTextColor(Color.parseColor("#F5F5F5"));
+        tvTitle.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 17f);
+        tvTitle.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        hdr.addView(tvTitle, tlp);
+
+        if (onClear != null) {
+            TextView tvClear = new TextView(this);
+            tvClear.setText("Очистить");
+            tvClear.setTextColor(Color.parseColor("#9A9A9A"));
+            tvClear.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f);
+            tvClear.setPadding(dp(10), dp(6), dp(10), dp(6));
+            tvClear.setBackground(roundedBg("#202020", 10f, "#2E2E2E", 1f));
+            tvClear.setOnClickListener(v -> onClear.run());
+            hdr.addView(tvClear);
+        }
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        hlp.bottomMargin = dp(14);
+        card.addView(hdr, hlp);
+        return card;
+    }
+
+    private android.app.Dialog buildDarkDialog(android.view.View card, boolean showKeyboard) {
+        android.app.Dialog dlg = new android.app.Dialog(this);
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setPadding(dp(18), dp(18), dp(18), dp(18));
+        wrap.addView(card, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        dlg.setContentView(wrap);
+        Window w = dlg.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            w.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+            w.setGravity(android.view.Gravity.CENTER);
+            if (showKeyboard) {
+                w.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+                    | android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            }
+        }
+        return dlg;
+    }
+
+    private void showTextDialog(String key, String title, String value, boolean multi) {
+        EditText et = makeDarkInput(value, multi ? "По одному на строку или через запятую" : "Введите значение…", multi, 4, 9);
+        LinearLayout card = makeDarkDialogCard(title, () -> et.setText(""));
+        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        elp.bottomMargin = dp(16);
+        card.addView(et, elp);
+
+        LinearLayout btns = new LinearLayout(this);
+        btns.setOrientation(LinearLayout.HORIZONTAL);
+        TextView btnCancel = makeDialogBtn("Отмена", false, false);
+        TextView btnSave = makeDialogBtn("Сохранить", true, false);
+        LinearLayout.LayoutParams blp1 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        blp1.rightMargin = dp(8);
+        LinearLayout.LayoutParams blp2 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        btns.addView(btnCancel, blp1);
+        btns.addView(btnSave, blp2);
+        card.addView(btns);
+
+        android.app.Dialog dlg = buildDarkDialog(card, true);
+        Runnable save = () -> {
+            try {
+                pushEvent("field", new JSONObject()
+                    .put("key", key)
+                    .put("value", et.getText().toString())
+                    .toString());
+            } catch (Throwable ignored) {}
+            dlg.dismiss();
+        };
+        btnCancel.setOnClickListener(v -> dlg.dismiss());
+        btnSave.setOnClickListener(v -> save.run());
+        if (!multi) {
+            et.setOnEditorActionListener((v, actionId, event) -> {
+                if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE) {
+                    save.run();
+                    return true;
+                }
+                return false;
+            });
+        }
+        dlg.show();
+        et.requestFocus();
     }
 
     private void showProfileDialog(String name, String content) {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        int pad = (int) (14 * getResources().getDisplayMetrics().density);
-        box.setPadding(pad, pad / 2, pad, pad / 2);
-        EditText en = new EditText(this);
-        en.setText(name);
-        en.setSingleLine(true);
-        EditText ec = new EditText(this);
-        ec.setText(content);
-        ec.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        ec.setMinLines(6);
-        ec.setMaxLines(10);
-        box.addView(en);
-        box.addView(ec);
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(name)
-            .setView(box)
-            .setPositiveButton("Сохранить", (d, w) -> {
-                RustCore.nativeSaveProfile(en.getText().toString(), ec.getText().toString());
-                toast("Профиль сохранён");
+        EditText en = makeDarkInput(name, "Имя профиля", false, 1, 1);
+        EditText ec = makeDarkInput(content, "[Interface] ...", true, 7, 12);
+        ec.setTypeface(android.graphics.Typeface.MONOSPACE);
+        ec.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f);
+
+        LinearLayout card = makeDarkDialogCard(name, null);
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        nlp.bottomMargin = dp(10);
+        card.addView(en, nlp);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        clp.bottomMargin = dp(16);
+        card.addView(ec, clp);
+
+        LinearLayout btns = new LinearLayout(this);
+        btns.setOrientation(LinearLayout.HORIZONTAL);
+        TextView btnDel = makeDialogBtn("Удалить", false, true);
+        TextView btnCancel = makeDialogBtn("Закрыть", false, false);
+        TextView btnSave = makeDialogBtn("Сохранить", true, false);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        dlp.rightMargin = dp(8);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        blp.rightMargin = dp(8);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        btns.addView(btnDel, dlp);
+        btns.addView(btnCancel, blp);
+        btns.addView(btnSave, slp);
+        card.addView(btns);
+
+        android.app.Dialog dlg = buildDarkDialog(card, false);
+        btnCancel.setOnClickListener(v -> dlg.dismiss());
+        btnDel.setOnClickListener(v -> {
+            try {
+                RustCore.nativeHandleCmd("delete_profile", new JSONObject().put("name", name).toString());
+                toast("Профиль удалён");
                 if (glView != null) glView.requestRender();
-            })
-            .setNeutralButton("Удалить", (d, w) -> {
-                try {
-                    RustCore.nativeHandleCmd("delete_profile", new JSONObject().put("name", name).toString());
-                    toast("Профиль удалён");
-                    if (glView != null) glView.requestRender();
-                } catch (Throwable ignored) {}
-            })
-            .setNegativeButton("Закрыть", null)
-            .show();
+            } catch (Throwable ignored) {}
+            dlg.dismiss();
+        });
+        btnSave.setOnClickListener(v -> {
+            RustCore.nativeSaveProfile(en.getText().toString(), ec.getText().toString());
+            toast("Профиль сохранён");
+            if (glView != null) glView.requestRender();
+            dlg.dismiss();
+        });
+        dlg.show();
     }
 
     private void startVpn() {
