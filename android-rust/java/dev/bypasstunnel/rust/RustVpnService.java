@@ -265,7 +265,8 @@ public class RustVpnService extends VpnService {
                     long lostHandle = network.getNetworkHandle();
                     synchronized (sStateLock) {
                         if (!sDesiredOn || lostHandle != lastNetHandle) return;
-                        lastNetHandle = -1L;
+                        // -2 = lost (-1 = never seen): the next network must reconnect.
+                        lastNetHandle = -2L;
                         lastNetKey = "";
                     }
                 }

@@ -263,7 +263,7 @@ impl ProtectServer {
                     events: libc::POLLIN,
                     revents: 0,
                 };
-                let pr = unsafe { libc::poll(&mut pfd, 1, 100) };
+                let pr = unsafe { libc::poll(&mut pfd, 1, 5_000) }; // Drop wakes it by connecting
                 if pr < 0 {
                     if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
                         continue;

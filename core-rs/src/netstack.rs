@@ -44,7 +44,7 @@ const APP_CACHE_TTL: Duration = Duration::from_secs(30);
 const APP_CACHE_EMPTY_TTL: Duration = Duration::from_secs(10);
 
 pub type AppResolverFn = Arc<dyn Fn(i32, &str, u16, &str, u16) -> String + Send + Sync>;
-pub type PolicyFn = Arc<dyn Fn() -> Policy + Send + Sync>;
+pub type PolicyFn = Arc<dyn Fn() -> Arc<Policy> + Send + Sync>;
 pub type CapsFn = Arc<dyn Fn() -> FlowCaps + Send + Sync>;
 pub type AwgFn = Arc<dyn Fn() -> Option<Arc<AwgTunnel>> + Send + Sync>;
 pub type DpiAddrFn = Arc<dyn Fn() -> String + Send + Sync>;
@@ -833,10 +833,26 @@ fn run_smoltcp_loop(shared: Arc<SharedRouter>, mtu: usize, pkt_rx: mpsc::Receive
     let mut tcp_flows: HashMap<FlowKey, TcpBridgeState> = HashMap::new();
     let mut udp_flows: HashMap<FlowKey, UdpBridgeState> = HashMap::new();
     let mut tmp = vec![0u8; 32 * 1024];
+    let mut last_activity = Instant::now();
 
     while shared.running.load(Ordering::Acquire) {
-        // Drain incoming packets with short wait when idle so CPU stays low
-        let batch = if let Ok(pkt) = pkt_rx.recv_timeout(Duration::from_millis(4)) {
+        // No flows: nothing to poll, so sleep until a packet arrives. With flows,
+        // upstream channels are still polled: 4 ms when busy, 40 ms when quiet.
+        let first = if tcp_flows.is_empty() && udp_flows.is_empty() {
+            match pkt_rx.recv() {
+                Ok(p) => Some(p),
+                Err(_) => break,
+            }
+        } else {
+            let wait = if last_activity.elapsed() < Duration::from_millis(500) { 4 } else { 40 };
+            match pkt_rx.recv_timeout(Duration::from_millis(wait)) {
+                Ok(p) => Some(p),
+                Err(mpsc::RecvTimeoutError::Timeout) => None,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        };
+        let batch = if let Some(pkt) = first {
+            last_activity = Instant::now();
             let mut b = vec![pkt];
             while let Ok(p) = pkt_rx.try_recv() {
                 b.push(p);
@@ -1183,6 +1199,7 @@ fn run_smoltcp_loop(shared: Arc<SharedRouter>, mtu: usize, pkt_rx: mpsc::Receive
         let now_end = SmolInstant::from_micros(t0.elapsed().as_micros() as i64);
         iface.poll(now_end, &mut dev, &mut sockets);
         while let Some(out) = dev.tx.pop_front() {
+            last_activity = Instant::now();
             let _ = shared.tun_writer.write_pkt(&out);
         }
     }

@@ -31,7 +31,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 struct CoreState {
-    policy: Policy,
+    policy: Arc<Policy>,
     awg: Option<Arc<AwgTunnel>>,
     doh: Option<Arc<Resolver>>,
     supercell_doh: Option<Arc<Resolver>>,
@@ -56,7 +56,7 @@ struct CoreState {
 impl CoreState {
     fn new() -> Self {
         Self {
-            policy: default_policy("smart"),
+            policy: Arc::new(default_policy("smart")),
             awg: None,
             doh: None,
             supercell_doh: None,
@@ -328,7 +328,7 @@ pub fn get_policy_json(mode: &str) -> Result<String, String> {
 
 pub fn set_policy_json(raw: &str) -> Result<(), String> {
     let p = parse_policy_json(raw)?;
-    state().lock().unwrap_or_else(|e| e.into_inner()).policy = p;
+    state().lock().unwrap_or_else(|e| e.into_inner()).policy = Arc::new(p);
     Ok(())
 }
 
