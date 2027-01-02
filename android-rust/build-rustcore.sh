@@ -15,7 +15,7 @@ VERSION_NAME="${VERSION_NAME:-1.6.0}"
 VERSION_CODE="${VERSION_CODE:-27}"
 if [[ "$RELEASE" == 1 ]]; then
   PKG=dev.bypasstunnel.app
-  OUT_APK="$DIST/BypassTunnel-v$VERSION_NAME-rustcore-arm64.apk"
+  OUT_APK="$DIST/BypassTunnel-v$VERSION_NAME-arm64.apk"
 else
   PKG=dev.bypasstunnel.app.rust
   OUT_APK="$DIST/BypassTunnel-v1.5.1-rustcore-arm64.apk"
