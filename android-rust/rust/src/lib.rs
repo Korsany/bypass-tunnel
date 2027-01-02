@@ -556,7 +556,7 @@ pub extern "system" fn Java_dev_bypasstunnel_rust_RustCore_nativeSetEvent(
                 } else if let Some(e) = v.get("error").and_then(|x| x.as_str()) {
                     e.into()
                 } else {
-                    format!("Актуальная версия (v{}).", if u.upd_latest.is_empty() { "1.5.1" } else { &u.upd_latest })
+                    format!("Актуальная версия (v{}).", if u.upd_latest.is_empty() { state::APP_VERSION } else { &u.upd_latest })
                 };
             }
             _ => {}

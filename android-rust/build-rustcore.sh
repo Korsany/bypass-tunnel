@@ -25,6 +25,11 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 echo "[1/5] Building pure-Rust libbypass_rust.so (UI + bypass-core, no Go!)..."
+if [[ "$RELEASE" == 1 ]]; then
+  export BYPASS_APP_VERSION="$VERSION_NAME"
+else
+  unset BYPASS_APP_VERSION
+fi
 CC_aarch64_linux_android="$NDK_BIN/aarch64-linux-android24-clang" \
 AR_aarch64_linux_android="$NDK_BIN/llvm-ar" \
 CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_BIN/aarch64-linux-android24-clang" \
@@ -58,6 +63,7 @@ cp -r "$AR/java" "$WORK/java"
 cp "$AR/AndroidManifest.xml" "$WORK/AndroidManifest.xml"
 if [[ "$RELEASE" == 1 ]]; then
   sed -i "s/dev\.bypasstunnel\.app\.rust/$PKG/g" "$WORK/AndroidManifest.xml" "$WORK/java/dev/bypasstunnel/rust/"*.java
+  sed -i "s/APP_VER = \"[^\"]*\"/APP_VER = \"$VERSION_NAME\"/" "$WORK/java/dev/bypasstunnel/rust/MainActivity.java"
   sed -i "s/android:versionCode=\"[0-9]*\"/android:versionCode=\"$VERSION_CODE\"/; s/android:versionName=\"[^\"]*\"/android:versionName=\"$VERSION_NAME\"/; s/Bypass Rust/Bypass/g" "$WORK/AndroidManifest.xml"
   sed -i 's/Bypass Tunnel Rust/Bypass Tunnel/' "$WORK/res/values/strings.xml"
   # Keeps the home screen shortcut of the Kotlin app working.
