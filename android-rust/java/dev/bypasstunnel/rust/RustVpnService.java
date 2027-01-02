@@ -547,6 +547,7 @@ public class RustVpnService extends VpnService {
     private void runConnect(int myGen, int attempt) {
         java.util.List<String> warnings = new java.util.ArrayList<>();
         try {
+            ProfileMigration.run(this);
             RustCore.nativeInit(getFilesDir().getAbsolutePath());
             JSONObject s = new JSONObject(RustCore.nativeGetSettingsJson());
             Protector protector = fd -> protect((int) fd);
@@ -1040,18 +1041,7 @@ public class RustVpnService extends VpnService {
     }
 
     public static int ensureBaseProfiles(android.content.Context ctx) {
-        try {
-            JSONObject resp = new JSONObject(RustCore.nativeHandleCmd("list_profiles", "{}"));
-            JSONArray arr = resp.optBoolean("ok", false)
-                ? resp.optJSONObject("data").optJSONArray("profiles")
-                : null;
-            if (arr != null && arr.length() > 0) return 0;
-            try (java.io.InputStream is = ctx.getAssets().open("awg-configs-base.zip")) {
-                return importZipStream(is, true);
-            }
-        } catch (Throwable ignored) {
-            return 0;
-        }
+        return ProfileMigration.refreshBuiltins(ctx);
     }
 
     private static java.util.List<String> splitPkgs(String raw) {

@@ -133,8 +133,8 @@ public class MainActivity extends Activity {
         getWindow().setNavigationBarColor(Color.parseColor("#1A1A1A"));
         getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
 
+        ProfileMigration.run(this);
         RustCore.nativeInit(getFilesDir().getAbsolutePath());
-        RustVpnService.ensureBaseProfiles(this);
 
         if (Build.VERSION.SDK_INT >= 33) {
             try {
@@ -341,12 +341,7 @@ public class MainActivity extends Activity {
             }
             case "import_base_awg":
                 bg.execute(() -> {
-                    try (InputStream is = getAssets().open("awg-configs-base.zip")) {
-                        int count = RustVpnService.importZipStream(is, true);
-                        toast("Загружено профилей: " + count);
-                    } catch (Throwable e) {
-                        toast(String.valueOf(e.getMessage()));
-                    }
+                    toast("Встроенных профилей: " + RustVpnService.ensureBaseProfiles(this));
                 });
                 break;
             case "list_apps":
@@ -1365,7 +1360,22 @@ public class MainActivity extends Activity {
         ec.setTypeface(android.graphics.Typeface.MONOSPACE);
         ec.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f);
 
+        final boolean builtin = ProfileMigration.isBuiltin(this, name);
+        if (builtin) {
+            en.setEnabled(false);
+            ec.setKeyListener(null); // scrollable and selectable, not editable
+        }
         LinearLayout card = makeDarkDialogCard(name, null);
+        if (builtin) {
+            TextView hint = new TextView(this);
+            hint.setText("Встроенный: изменить можно только копию");
+            hint.setTextColor(Color.parseColor("#8F8F8F"));
+            hint.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f);
+            LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            hlp.bottomMargin = dp(10);
+            card.addView(hint, hlp);
+        }
         LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         nlp.bottomMargin = dp(10);
@@ -1379,13 +1389,13 @@ public class MainActivity extends Activity {
         btns.setOrientation(LinearLayout.HORIZONTAL);
         TextView btnDel = makeDialogBtn("Удалить", false, true);
         TextView btnCancel = makeDialogBtn("Закрыть", false, false);
-        TextView btnSave = makeDialogBtn("Сохранить", true, false);
+        TextView btnSave = makeDialogBtn(builtin ? "Копировать" : "Сохранить", true, false);
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         dlp.rightMargin = dp(8);
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         blp.rightMargin = dp(8);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        btns.addView(btnDel, dlp);
+        if (!builtin) btns.addView(btnDel, dlp);
         btns.addView(btnCancel, blp);
         btns.addView(btnSave, slp);
         card.addView(btns);
@@ -1401,8 +1411,9 @@ public class MainActivity extends Activity {
             dlg.dismiss();
         });
         btnSave.setOnClickListener(v -> {
-            RustCore.nativeSaveProfile(en.getText().toString(), ec.getText().toString());
-            toast("Профиль сохранён");
+            String target = builtin ? ProfileMigration.copyName(this, name) : en.getText().toString();
+            RustCore.nativeSaveProfile(target, ec.getText().toString());
+            toast(builtin ? "Создана копия " + target : "Профиль сохранён");
             if (glView != null) glView.requestRender();
             dlg.dismiss();
         });

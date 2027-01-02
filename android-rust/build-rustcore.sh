@@ -9,7 +9,17 @@ NDK="$SDK/ndk/28.2.13676358"
 NDK_BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
 BT="$SDK/build-tools/36.0.0"
 PLATFORM="$SDK/platforms/android-36/android.jar"
-OUT_APK="$DIST/BypassTunnel-v1.5.1-rustcore-arm64.apk"
+# RELEASE=1 builds the update for the main app (same package and key).
+RELEASE="${RELEASE:-0}"
+VERSION_NAME="${VERSION_NAME:-1.6.0}"
+VERSION_CODE="${VERSION_CODE:-27}"
+if [[ "$RELEASE" == 1 ]]; then
+  PKG=dev.bypasstunnel.app
+  OUT_APK="$DIST/BypassTunnel-v$VERSION_NAME-rustcore-arm64.apk"
+else
+  PKG=dev.bypasstunnel.app.rust
+  OUT_APK="$DIST/BypassTunnel-v1.5.1-rustcore-arm64.apk"
+fi
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -44,10 +54,21 @@ cp -f "$ROOT/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher"*.xml "$WORK
 cp -f "$ROOT/android/app/src/main/assets/awg-configs-base.zip" "$WORK/assets/"
 
 mkdir -p "$WORK/compiled" "$WORK/gen"
+cp -r "$AR/java" "$WORK/java"
+cp "$AR/AndroidManifest.xml" "$WORK/AndroidManifest.xml"
+if [[ "$RELEASE" == 1 ]]; then
+  sed -i "s/dev\.bypasstunnel\.app\.rust/$PKG/g" "$WORK/AndroidManifest.xml" "$WORK/java/dev/bypasstunnel/rust/"*.java
+  sed -i "s/android:versionCode=\"[0-9]*\"/android:versionCode=\"$VERSION_CODE\"/; s/android:versionName=\"[^\"]*\"/android:versionName=\"$VERSION_NAME\"/; s/Bypass Rust/Bypass/g" "$WORK/AndroidManifest.xml"
+  sed -i 's/Bypass Tunnel Rust/Bypass Tunnel/' "$WORK/res/values/strings.xml"
+  # Keeps the home screen shortcut of the Kotlin app working.
+  sed -i 's|</application>|    <activity-alias android:name="dev.bypasstunnel.app.MainActivity" android:targetActivity="dev.bypasstunnel.rust.MainActivity" android:exported="true">\n            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>\n        </activity-alias>\n    </application>|' "$WORK/AndroidManifest.xml"
+  # ...and leaves exactly one launcher entry.
+  sed -i '0,/android.intent.category.LAUNCHER/{/android.intent.category.LAUNCHER/d}' "$WORK/AndroidManifest.xml"
+fi
 aapt2 compile --dir "$WORK/res" -o "$WORK/compiled/res.zip"
 aapt2 link \
   -I "$PLATFORM" \
-  --manifest "$AR/AndroidManifest.xml" \
+  --manifest "$WORK/AndroidManifest.xml" \
   -A "$WORK/assets" \
   --java "$WORK/gen" \
   --auto-add-overlay \
@@ -78,10 +99,10 @@ with open("'"$WORK"'/gen/dev/bypasstunnel/rust/RustTelemetryConfig.java", "w", e
     out.write("}\n")
 '
 javac --release 17 -cp "$PLATFORM" -d "$WORK/classes" \
-  "$AR/java/core/"*.java \
-  "$AR/java/dev/bypasstunnel/rust/"*.java \
+  "$WORK/java/core/"*.java \
+  "$WORK/java/dev/bypasstunnel/rust/"*.java \
   "$WORK/gen/dev/bypasstunnel/rust/RustTelemetryConfig.java" \
-  "$WORK/gen/dev/bypasstunnel/app/rust/R.java"
+  "$WORK/gen/${PKG//.//}/R.java"
 
 "$BT/d8" --release --min-api 24 --lib "$PLATFORM" \
   --output "$WORK/dex" \

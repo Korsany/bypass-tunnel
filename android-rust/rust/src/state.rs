@@ -515,7 +515,13 @@ impl AppStore {
         if settings.dpi_gen.max_checks == 0 {
             settings.dpi_gen.max_checks = 20;
         }
-        Self { data_dir, settings }
+        let mut store = Self { data_dir, settings };
+        // A built-in removed by an app update must not stay selected.
+        let sel = store.settings.selected_profile.clone();
+        if !sel.is_empty() && store.read_profile(&sel).is_err() {
+            store.settings.selected_profile = store.list_profiles().first().map(|p| p.name.clone()).unwrap_or_default();
+        }
+        store
     }
 
     pub fn save_settings(&self) -> Result<(), String> {
@@ -527,6 +533,11 @@ impl AppStore {
         self.data_dir.join("profiles")
     }
 
+    /// Read-only profiles shipped in the APK (filled by ProfileMigration.java).
+    pub fn builtin_dir(&self) -> PathBuf {
+        self.data_dir.join("builtin")
+    }
+
     pub fn sanitize_name(name: &str) -> String {
         let base = Path::new(name)
             .file_name()
@@ -534,7 +545,7 @@ impl AppStore {
             .unwrap_or("profile.conf");
         let clean: String = base
             .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ' '))
+            .filter(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '-' | ' '))
             .collect();
         let trimmed = clean.trim();
         if trimmed.is_empty() {
@@ -547,18 +558,19 @@ impl AppStore {
     }
 
     pub fn list_profiles(&self) -> Vec<ProfileMeta> {
-        let mut out = Vec::new();
-        if let Ok(entries) = fs::read_dir(self.profiles_dir()) {
+        let mut out: Vec<ProfileMeta> = Vec::new();
+        // User files first: on a name clash the user's profile wins.
+        for dir in [self.profiles_dir(), self.builtin_dir()] {
+            let Ok(entries) = fs::read_dir(dir) else { continue };
             for e in entries.flatten() {
                 let p = e.path();
                 if p.extension().and_then(|x| x.to_str()) != Some("conf") {
                     continue;
                 }
-                let name = p
-                    .file_name()
-                    .and_then(|x| x.to_str())
-                    .unwrap_or_default()
-                    .to_string();
+                let name = p.file_name().and_then(|x| x.to_str()).unwrap_or_default().to_string();
+                if out.iter().any(|m| m.name == name) {
+                    continue;
+                }
                 let conf = fs::read_to_string(&p).unwrap_or_default();
                 out.push(parse_profile_meta(&name, &conf));
             }
@@ -569,13 +581,31 @@ impl AppStore {
 
     pub fn read_profile(&self, name: &str) -> Result<String, String> {
         let safe = Self::sanitize_name(name);
-        fs::read_to_string(self.profiles_dir().join(safe)).map_err(|e| e.to_string())
+        fs::read_to_string(self.profiles_dir().join(&safe))
+            .or_else(|_| fs::read_to_string(self.builtin_dir().join(&safe)))
+            .map_err(|e| e.to_string())
     }
 
     pub fn save_profile(&mut self, name: &str, content: &str) -> Result<String, String> {
         let safe = Self::sanitize_name(name);
         if !content.contains("[Interface]") || !content.contains("[Peer]") {
             return Err("Некорректный .conf: нужны секции [Interface] и [Peer]".into());
+        }
+        // A built-in name is never shadowed: identical text is a no-op, edits become "_my".
+        let mut safe = safe;
+        if let Ok(base) = fs::read_to_string(self.builtin_dir().join(&safe)) {
+            if !self.profiles_dir().join(&safe).exists() {
+                if base.replace('\r', "").trim() == content.replace('\r', "").trim() {
+                    return Ok(safe);
+                }
+                let stem = safe.trim_end_matches(".conf").to_string();
+                safe = format!("{stem}_my.conf");
+                let mut i = 2;
+                while self.profiles_dir().join(&safe).exists() {
+                    safe = format!("{stem}_my{i}.conf");
+                    i += 1;
+                }
+            }
         }
         fs::write(self.profiles_dir().join(&safe), content).map_err(|e| e.to_string())?;
         if self.settings.selected_profile.is_empty() {
@@ -587,7 +617,11 @@ impl AppStore {
 
     pub fn delete_profile(&mut self, name: &str) -> Result<(), String> {
         let safe = Self::sanitize_name(name);
-        let _ = fs::remove_file(self.profiles_dir().join(&safe));
+        let own = self.profiles_dir().join(&safe);
+        if !own.exists() && self.builtin_dir().join(&safe).exists() {
+            return Err("Встроенный профиль удалить нельзя".into());
+        }
+        let _ = fs::remove_file(own);
         if self.settings.selected_profile == safe {
             self.settings.selected_profile = self
                 .list_profiles()
@@ -622,4 +656,28 @@ pub fn normalize_domain(raw: &str) -> Option<String> {
         return None;
     }
     Some(s.to_string())
+}
+
+#[cfg(test)]
+mod builtin_tests {
+    use super::*;
+
+    #[test]
+    fn builtins_are_read_only() {
+        let dir = std::env::temp_dir().join(format!("bt-builtin-{}", now_millis()));
+        fs::create_dir_all(dir.join("builtin")).unwrap();
+        let base = "[Interface]\n[Peer]\n";
+        fs::write(dir.join("builtin/a.conf"), base).unwrap();
+        let mut s = AppStore::load(dir.clone());
+        assert_eq!(s.list_profiles().len(), 1);
+        assert!(s.delete_profile("a.conf").is_err());
+        assert_eq!(s.save_profile("a.conf", base).unwrap(), "a.conf");
+        assert_eq!(s.list_profiles().len(), 1);
+        assert_eq!(s.save_profile("a.conf", "[Interface]\nx\n[Peer]\n").unwrap(), "a_my.conf");
+        assert_eq!(s.read_profile("a.conf").unwrap(), base);
+        assert_eq!(s.save_profile("Дом", base).unwrap(), "Дом.conf");
+        s.delete_profile("a_my.conf").unwrap();
+        assert_eq!(s.list_profiles().len(), 2);
+        fs::remove_dir_all(dir).unwrap();
+    }
 }
